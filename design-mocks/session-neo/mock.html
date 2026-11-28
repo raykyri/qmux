@@ -158,6 +158,17 @@ svg.i{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .group .zoom{color:var(--text-muted);font-variant-numeric:tabular-nums;min-width:52px;justify-content:center}
 .chrome .spacer{flex:1}
 .canvas-title{font-weight:600;color:var(--text-strong);max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.banner{position:fixed;top:48px;left:50%;transform:translateX(-50%);z-index:29;display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:calc(100vw - 32px);box-sizing:border-box;padding:7px 8px 7px 12px;border-radius:8px;border:1px solid color-mix(in srgb,var(--status-warning-fg) 45%,transparent);background:var(--popover-bg);box-shadow:var(--shadow-sm);font-size:12.5px;color:var(--text-strong)}
+.banner svg{color:var(--status-warning-fg)}
+.outline{position:fixed;top:48px;right:12px;bottom:12px;width:270px;z-index:28;background:var(--popover-bg);border:1px solid var(--surface-divider);border-radius:10px;box-shadow:var(--popover-shadow);display:flex;flex-direction:column;font-size:13px}
+.outline header{padding:10px 12px;font-weight:600;border-bottom:1px solid var(--surface-divider);display:flex;justify-content:space-between;align-items:center}
+.outline ul{list-style:none;margin:0;padding:6px;overflow:auto;display:grid;gap:1px}
+.outline li ul{padding:0 0 0 18px}
+.outline button{width:100%;border:0;background:transparent;text-align:left;display:flex;gap:8px;align-items:center;padding:4px 8px;border-radius:6px;cursor:pointer;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.outline button:hover,.outline button:focus-visible{background:var(--pane-hover-bg);color:var(--text-strong)}
+.node.file.compact{height:auto !important}
+.node.file.compact .scroll,.node.file.compact .source-pill,.node.file.compact .resize,.node.file.compact .tomb{display:none}
+.node.file.compact .node-head{border-bottom:0}
 .attn{display:none;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--status-attention-fg) 40%,transparent);background:var(--attention-soft);color:var(--status-attention-fg);font-size:12.5px;font-weight:600;cursor:pointer}
 .attn.on{display:flex}
 .followup-slot{font-size:11.5px;color:var(--text-faint);padding:0 10px;border:1px dashed var(--surface-border-strong);border-radius:8px;height:28px;display:flex;align-items:center;background:var(--chrome-control-bg)}
@@ -214,7 +225,8 @@ svg.i{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .chat .node-head{border-bottom:0}
 .harness{display:flex}
 .harness.claude{color:var(--agent-claude-fg)}.harness.codex{color:var(--agent-codex-fg)}.harness.grok{color:var(--agent-grok-fg)}
-.running .harness svg{animation:spin 2.4s linear infinite}
+.hbadge{width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font:700 10.5px/1 var(--font-ui);color:currentColor;background:color-mix(in srgb,currentColor 15%,transparent);flex:none}
+.running .hbadge{box-shadow:0 0 0 2px var(--status-active-fg);animation:pulse 1.2s ease-in-out infinite}
 .status-line{flex:none;display:flex;align-items:center;gap:8px;padding:2px 16px 6px;font-size:12px;color:var(--text-faint);border-bottom:1px solid var(--surface-divider);white-space:nowrap;overflow:hidden}
 .status-line b{font-weight:600;color:var(--text-secondary)}
 .transcript{padding:14px 16px 8px;display:flex;flex-direction:column;gap:6px}
@@ -377,7 +389,6 @@ details.act .kids{padding-left:22px;display:grid;gap:1px}
     <div class="viewport" id="viewport" role="application" aria-roledescription="canvas" aria-label="Research canvas. Arrow keys move between cards, Enter opens a card, Escape returns to the canvas.">
       <div class="world" id="world"></div>
     </div>
-    <div class="drag-strip" aria-hidden="true" title="Window drag region (data-tauri-drag-region)"></div>
     <div id="edges"></div>
   </main>
 </div>
@@ -393,8 +404,9 @@ details.act .kids{padding-left:22px;display:grid;gap:1px}
   <div class="group"><button class="sq" id="search-btn" title="Search canvas (⌘F)" aria-label="Search canvas"><svg class="i"><use href="#i-search"/></svg></button></div>
   <div class="spacer"></div>
   <button class="attn" id="attn" title="Show chats waiting for you"></button>
+  <div class="group" id="tray-wrap" hidden><button id="tray-btn" aria-haspopup="menu" title="Files that appeared in this folder without a chat writing them"></button></div>
   <div class="followup-slot" title="Provider usage limits come in a follow-up">Usage limits · later</div>
-  <div class="group"><button class="sq" id="fit-btn" title="Zoom to fit (⇧1)" aria-label="Zoom to fit"><svg class="i"><use href="#i-fit"/></svg></button></div>
+  <div class="group"><button class="sq" id="outline-btn" title="Outline of chats and files" aria-label="Outline" aria-pressed="false"><svg class="i"><use href="#i-list"/></svg></button><button class="sq" id="fit-btn" title="Zoom to fit (⇧1)" aria-label="Zoom to fit"><svg class="i"><use href="#i-fit"/></svg></button></div>
 </div>
 <div id="live" class="sr" aria-live="polite"></div>
 
@@ -406,12 +418,14 @@ details.act .kids{padding-left:22px;display:grid;gap:1px}
     <button class="btn" data-mock="perm">Permission</button>
     <button class="btn" data-mock="plan">Plan approval</button>
     <button class="btn" data-mock="question">Question</button>
-    <button class="btn" data-mock="external">File from outside</button>
+    <button class="btn" data-mock="external">File appears in folder</button>
     <button class="btn" data-mock="edit">Agent edits a file</button>
     <button class="btn" data-mock="ondisk">File deleted on disk</button>
     <button class="btn" data-mock="signedout">Signed-out harness</button>
     <button class="btn" data-mock="crash">CLI crash</button>
-    <button class="btn" data-mock="cloned">Cloned canvas (trust)</button>
+    <button class="btn" data-mock="untrusted">Untrusted folder</button>
+    <button class="btn" data-mock="cloned">Copied canvas</button>
+    <button class="btn" data-mock="expired">Session expired</button>
     <button class="btn" data-mock="json">.qmux-canvas.json</button>
     <button class="btn" data-mock="first">First open</button>
     <button class="btn" data-mock="reset">Reset</button>
@@ -419,6 +433,7 @@ details.act .kids{padding-left:22px;display:grid;gap:1px}
 </div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-left" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
@@ -454,12 +469,15 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const icon = (id, extra = "") => `<svg class="i" ${extra}><use href="#i-${id}"/></svg>`;
 const MIN = 60000;
 const HARNESS = {
-  claude: { label: "Claude Code", short: "Claude", icon: "spark", ready: true, models: ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], efforts: ["Low", "Medium", "High"],
+  claude: { label: "Claude", via: "runs your installed Claude Code", badge: "C", auth: "Claude subscription", ready: true, models: ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], efforts: ["Low", "Medium", "High"],
     perms: [["auto", "Auto"], ["manual", "Ask before edits"], ["acceptEdits", "Auto-accept edits"], ["plan", "Plan"], ["dontAsk", "Don't ask"], ["bypassPermissions", "Bypass permissions"]], defPerm: "acceptEdits" },
-  codex: { label: "Codex", short: "Codex", icon: "codex", ready: true, models: ["Codex default"], efforts: ["Low", "Medium", "High"],
-    perms: [["read-only", "Read only"], ["workspace-write", "Write in workspace"], ["danger-full-access", "Full access"]], defPerm: "workspace-write" },
-  grok: { label: "Grok", short: "Grok", icon: "grok", ready: false, models: ["Grok default"], efforts: [], perms: [["dontAsk", "Don't ask"]], defPerm: "dontAsk" },
+  codex: { label: "Codex", via: "runs your installed Codex CLI", badge: "Cx", auth: "ChatGPT plan", ready: true, models: ["Codex default"], efforts: ["Low", "Medium", "High"],
+    perms: [["read-only", "Read only"], ["workspace-write", "Write in workspace, ask for more"], ["danger-full-access", "Full access"]], defPerm: "workspace-write" },
+  grok: { label: "Grok (preview)", via: "runs your installed Grok CLI over ACP", badge: "G", auth: "not signed in", ready: false, models: ["Grok default"], efforts: [], perms: [["dontAsk", "Don't ask"]], defPerm: "dontAsk" },
 };
+const TERMINAL_ONLY = ["OpenCode", "Cursor", "Devin", "Muse", "Pi", "Antigravity"];
+HARNESS.claude.short = "Claude"; HARNESS.codex.short = "Codex"; HARNESS.grok.short = "Grok";
+const badge = (k) => `<span class="hbadge" aria-hidden="true">${HARNESS[k].badge}</span>`;
 const permLabel = (n) => (HARNESS[n.harness].perms.find((p) => p[0] === n.permission) || ["", n.permission])[1];
 
 /* ---------------- sample data (fictional) ---------------- */
@@ -640,7 +658,8 @@ function requestHTML(n, r) {
   if (r.type === "perm") return `<div class="req" role="group" aria-label="Permission request"><h4>${icon("alert")}${esc(who)} wants to run ${esc(r.tool)}</h4><div><code>${esc(r.detail)}</code></div><div class="req-actions"><button class="btn primary" data-req="allow">Allow once</button><button class="btn" data-req="always">Always allow <code>${esc(r.rule)}</code></button><button class="btn" data-req="deny">Deny</button></div></div>`;
   if (r.type === "plan") return `<div class="req" role="group" aria-label="Plan approval"><h4>${esc(who)} has a plan</h4><div class="plan-body"><ol><li>Email the three installers for site-survey dates.</li><li>Write <b>6 survey prep.md</b> with the fuse and radiator questions.</li><li>Update <b>1 costs</b> once quotes arrive.</li></ol></div><div class="req-actions"><button class="btn primary" data-req="plan-auto">Approve, auto-accept edits</button><button class="btn" data-req="plan-ask">Approve, ask before edits</button><button class="btn" data-req="deny">Keep planning</button></div></div>`;
   if (r.type === "question") return `<div class="req" role="group" aria-label="Question from ${esc(who)}"><h4>${esc(who)} asks</h4><fieldset><legend style="font-weight:600;margin-bottom:4px">Which installers should I contact first?</legend>${["Warmte Noord|6 weeks, mid price", "Groen Klimaat|3 weeks, highest price", "De Pompspecialist|11 weeks, lowest price"].map((o, i) => { const [a, b] = o.split("|"); return `<label><input type="checkbox" name="q-${n.id}" ${i < 2 ? "checked" : ""}><span>${a}<small>${b}</small></span></label>`; }).join("")}</fieldset><div class="req-actions"><button class="btn primary" data-req="answer">Send answer</button><button class="btn" data-req="deny">Skip</button></div></div>`;
-  if (r.type === "trust") return `<div class="req" role="group" aria-label="Trust this chat"><h4>${icon("alert")}This chat came with the folder</h4><div>It asks for <b>Bypass permissions</b> and access to <code>~</code>. Chats from a copied or cloned canvas start with safe settings until you choose otherwise.</div><div class="req-actions"><button class="btn primary" data-req="trust-safe">Use Ask before edits, this folder only</button><button class="btn" data-req="trust-as">Trust as requested…</button></div></div>`;
+  if (r.type === "trust") return `<div class="req" role="group" aria-label="Chat from a copied canvas"><h4>${icon("alert")}This chat came from another copy of this canvas</h4><div>Its history is shown read-only. Sending a message starts a new session here with Ask before edits and this folder only. Settings never travel with a folder.</div><div class="req-actions"><button class="btn primary" data-req="trust-safe">Start a new session here</button><button class="btn" data-req="trust-as">Is this the canvas from <code>~/old/heat-pump</code>?…</button></div></div>`;
+  if (r.type === "expired") return `<div class="req" role="group" aria-label="Session expired"><h4>${icon("alert")}The original session was cleaned up</h4><div>Claude Code deletes sessions after 30 days. qmux kept a copy, so the history above is complete, but the agent can't resume it.</div><div class="req-actions"><button class="btn primary" data-req="continue-history">Continue with this history</button></div></div>`;
   if (r.type === "notready") return `<div class="req" role="group" aria-label="Agent not ready"><h4>${icon("alert")}Claude Code isn't signed in</h4><div>Run <code>claude auth login</code> in a terminal, then send again. Your message is kept.</div><div class="req-actions"><button class="btn primary" data-req="signin">Open a terminal to sign in</button><button class="btn" data-req="switch-codex">Use Codex instead</button></div></div>`;
   return "";
 }
@@ -651,7 +670,7 @@ function placeholderFor(n) {
   if (r?.type === "plan") return `Tell ${who} what to change in the plan`;
   if (r?.type === "question") return "Or type your own answer";
   if (isRunning(n)) return `Queue a message for when ${who} is done`;
-  if (!n.turns.length) return "Ask anything. Markdown files written in this folder appear on the canvas.";
+  if (!n.turns.length) return "Ask anything. Longer answers are written as Markdown files beside this chat.";
   return "Reply…";
 }
 function chatHTML(n) {
@@ -659,12 +678,13 @@ function chatHTML(n) {
   const dirLabel = n.cwd.split("/").pop() + (n.extraDirs.length ? ` +${n.extraDirs.length}` : "");
   const fresh = S.nodes.filter((f) => f.type === "md" && f.source === n.id && f.fresh && !onScreen(f, 20));
   const lastA = [...n.turns].reverse().find((t) => t.kind === "assistant");
-  const statusText = n.git
-    ? `${icon("branch", 'style="width:12px;height:12px"')}<b>${esc(n.git.branch)}</b><span>${n.git.changed} changed${n.git.behind ? ` · ↓${n.git.behind}` : ""}</span><span>· ${esc(permLabel(n))}</span>`
-    : `<span>${esc(permLabel(n))}</span><span>· ${esc(n.model)}</span>${n.turns.length ? `<span>· ${n.context}% context</span>` : ""}`;
+  const web = S.trusted !== false && n.harness !== "grok" ? `<span>· Web on</span>` : `<span>· Web off</span>`;
+  const statusText = n.git && S.trusted !== false
+    ? `${icon("branch", 'style="width:12px;height:12px"')}<b>${esc(n.git.branch)}</b><span>${n.git.changed} changed${n.git.behind ? ` · ↓${n.git.behind}` : ""}</span><span>· ${esc(permLabel(n))}</span>${web}`
+    : `<span>${esc(permLabel(n))}</span><span>· ${esc(n.model)}</span>${web}${n.turns.length ? `<span>· ${n.context}% context</span>` : ""}`;
   return `
   <div class="node-head" data-drag>
-    <span class="harness ${n.harness}" title="${esc(h.label)}${run ? ", working" : ""}">${icon(h.icon)}</span>
+    <span class="harness ${n.harness}" title="${esc(h.label)}, ${esc(h.via)}${run ? ", working" : ""}">${badge(n.harness)}</span>
     <span class="node-title" title="${esc(n.title)}" data-rename>${esc(n.title)}</span>
     ${n.pending.length ? `<span class="chip wait"><span class="mark waiting"></span>Waiting for you</span>` : ""}
     ${n.done ? `<span class="chip done">Done</span>` : ""}
@@ -688,7 +708,7 @@ function chatHTML(n) {
       ${n.harness === "claude" ? `<button class="tool-stack" data-act="tools" aria-haspopup="menu" title="Skills and MCP servers this chat loaded"><span class="icons"><i style="background:#d97757"></i><i style="background:#e8a33d"></i><i style="background:#5b8def"></i><i style="background:#9a6bd1"></i></span>+12</button>` : ""}
       <span class="grow"></span>
       <button class="model-btn" data-act="model" aria-haspopup="dialog">${esc(n.model)}${n.harness !== "grok" ? ` · ${esc(n.effort)}` : ""}${icon("down", 'style="width:12px"')}</button>
-      ${run ? `<button class="send stop" data-act="stop" title="Stop (Esc)" aria-label="Stop">${icon("stop")}</button>` : `<button class="send" data-act="send" aria-disabled="true" aria-label="Send">${icon("up")}</button>`}
+      ${run ? `<button class="send stop" data-act="stop" title="Stop (⌘.)" aria-label="Stop">${icon("stop")}</button>` : `<button class="send" data-act="send" aria-disabled="true" aria-label="Send">${icon("up")}</button>`}
     </div>
   </div>
   <div class="resize" data-resize aria-hidden="true"></div>`;
@@ -724,7 +744,7 @@ function renderNode(n) {
     el.dataset.id = n.id; el.tabIndex = -1; el.setAttribute("role", "group");
     world.appendChild(el); nodeEls.set(n.id, el);
   }
-  el.className = `node ${n.type}${n.minimized ? " minimized" : ""}${isRunning(n) ? " running" : ""}${selection.has(n.id) ? " selected" : ""}${n.done ? " done" : ""}`;
+  el.className = `node ${n.type}${n.compact ? " compact" : ""}${n.minimized ? " minimized" : ""}${isRunning(n) ? " running" : ""}${selection.has(n.id) ? " selected" : ""}${n.done ? " done" : ""}`;
   el.setAttribute("aria-label", n.type === "chat" ? `Chat: ${n.title}${n.pending.length ? ", waiting for you" : isRunning(n) ? ", working" : ""}` : `File: ${n.file}`);
   el.tabIndex = activeCard === n.id ? 0 : -1;
   el.innerHTML = n.type === "chat" ? chatHTML(n) : mdHTML(n);
@@ -760,7 +780,7 @@ function renderSpaces() {
 }
 function renderAll() {
   for (const [id, el] of nodeEls) if (!nodeById(id)) { el.remove(); nodeEls.delete(id); }
-  S.nodes.forEach(renderNode); renderSpaces(); renderSidebar(); renderSelbar(); renderAttention(); applyView();
+  S.nodes.forEach(renderNode); renderSpaces(); renderSidebar(); renderSelbar(); renderAttention(); renderBanner(); renderOutline(); renderTray(); applyView();
 }
 function canvasMark() {
   const chats = S.nodes.filter((n) => n.type === "chat");
@@ -1058,10 +1078,11 @@ document.addEventListener("keydown", (e) => {
   if (ta) {
     const n = nodeById(ta.closest(".node").dataset.id);
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(n, ta); return; }
-    if (e.key === "Escape") { e.preventDefault(); if (isRunning(n)) stop(n); else focusCard(n.id); return; }
+    if (e.key === "Escape") { e.preventDefault(); focusCard(n.id); return; }
     if (e.key === "ArrowUp" && !ta.value && n.queue.length) { e.preventDefault(); const m = n.queue.pop(); ta.value = m; syncSend(ta.closest(".node")); renderNode(n); return; }
     if (!mod) return;
   }
+  if (mod && e.key === ".") { const id = cardEl?.dataset.id || activeCard; const n = id && nodeById(id); if (n && isRunning(n)) { e.preventDefault(); stop(n); } return; }
   // App-level chords that work everywhere in canvas mode
   if (mod && e.shiftKey && e.key.toLowerCase() === "g") { e.preventDefault(); toggleSidebar(); return; }
   if (mod && e.key.toLowerCase() === "t") { e.preventDefault(); newChat(); return; }
@@ -1174,11 +1195,42 @@ function answerRequest(btn) {
   if (k === "deny") n.turns.push({ kind: "act", rows: [["Denied", r.tool || r.type]] });
   if (k === "plan-auto" || k === "plan-ask") { n.permission = k === "plan-auto" ? "acceptEdits" : "manual"; n.turns.push({ kind: "act", rows: [["Plan approved", permLabel(n)]] }); }
   if (k === "answer") { const picked = [...btn.closest(".req").querySelectorAll("input:checked")].map((i) => i.nextElementSibling.firstChild.textContent); n.turns.push({ kind: "act", rows: [["Answered", picked.join(", ") || "(none)"]] }); }
-  if (k === "trust-safe") { n.permission = n.harness === "codex" ? "read-only" : "manual"; n.extraDirs = []; toast("Chat will start with Ask before edits, canvas folder only"); }
+  if (k === "trust-safe") { n.permission = n.harness === "codex" ? "read-only" : "manual"; n.extraDirs = []; toast("Next message starts a new session here with safe settings"); }
+  if (k === "continue-history") { n.turns.push({ kind: "act", rows: [["New session", "seeded from the saved history"]] }); toast("Started a new session seeded from the saved history"); }
   if (k === "trust-as") { n.pending.unshift(r); openTrustDialog(n); return; }
   if (k === "signin") toast("Opens a terminal pane running claude auth login");
   if (k === "switch-codex") { n.harness = "codex"; n.model = "Codex default"; n.permission = "workspace-write"; n.state = "ready"; const ta = nodeEls.get(n.id).querySelector("[data-composer]"); renderNode(n); const t2 = nodeEls.get(n.id).querySelector("[data-composer]"); t2.value = n._draft || ""; syncSend(nodeEls.get(n.id)); t2.focus(); }
   renderNode(n); renderAttention(); renderSidebar();
+}
+
+/* Tidy a lane: newest K files full size beside the chat, older ones as a
+   compact stack of title rows after them. */
+function tidyLane(chat, keep) {
+  const files = S.nodes.filter((f) => f.type === "md" && f.source === chat.id && !spaceOf(f.id));
+  if (!files.length) return;
+  pushUndo();
+  const full = keep ? files.slice(-keep) : [], older = files.slice(0, files.length - full.length);
+  let x = chat.x + chat.w + 40;
+  for (const f of full) { f.compact = false; f.x = x; f.y = chat.y; x += f.w + 40; renderNode(f); }
+  let y = chat.y;
+  for (const f of older) { f.compact = true; f.x = x; f.y = y; renderNode(f); y += 60; }
+  renderSpaces(); renderEdges();
+  if (older.length) toast(`${older.length} older file${older.length > 1 ? "s" : ""} folded into a stack`, "Undo", undo);
+}
+function renderOutline() {
+  const box = $("#outline"); if (!box) return;
+  const chats = S.nodes.filter((n) => n.type === "chat");
+  const loose = S.nodes.filter((n) => n.type === "md" && !chats.some((c) => c.id === n.source));
+  const fileLi = (f) => `<li><button data-goto="${f.id}">${icon("file")}<span>${esc(f.file)}</span></button></li>`;
+  box.querySelector("ul").innerHTML = chats.map((c) => `<li><button data-goto="${c.id}"><span class="harness ${c.harness}">${badge(c.harness)}</span><span>${esc(c.title)}</span></button><ul>${S.nodes.filter((f) => f.source === c.id).map(fileLi).join("")}</ul></li>`).join("") + (loose.length ? `<li><button disabled>${icon("folder")}<span>Other files</span></button><ul>${loose.map(fileLi).join("")}</ul></li>` : "");
+}
+function toggleOutline() {
+  const b = $("#outline-btn");
+  if ($("#outline")) { $("#outline").remove(); b.setAttribute("aria-pressed", "false"); return; }
+  const box = document.createElement("nav"); box.id = "outline"; box.className = "outline"; box.setAttribute("aria-label", "Outline");
+  box.innerHTML = `<header><span>Outline</span><button class="btn" aria-label="Close outline" id="outline-x">${icon("x")}</button></header><ul></ul>`;
+  document.body.appendChild(box); b.setAttribute("aria-pressed", "true"); renderOutline();
+  box.querySelector("#outline-x").addEventListener("click", toggleOutline);
 }
 
 /* Lane placement: a chat's files flow right of it, within its lane (its own
@@ -1199,7 +1251,7 @@ function addFileNode(chat, file, body, external = false) {
   if (chat) ({ pos, home } = placeNear(chat, w, h));
   else { const maxX = Math.max(...S.nodes.map((n) => n.x + n.w)), minY = Math.min(...S.nodes.map((n) => n.y)); const inbox = S.nodes.filter((n) => n.external); pos = { x: maxX + 120, y: minY + inbox.reduce((a, n) => a + n.h + 40, 0) }; }
   const n = { id: "md-" + Math.random().toString(36).slice(2, 7), type: "md", file, body, ...pos, w, h, source: chat && !external ? chat.id : null, external, fresh: true };
-  S.nodes.push(n); if (home) home.members.push(n.id);
+  S.nodes.push(n); if (home) home.members.push(n.id); renderOutline();
   renderNode(n); renderSpaces();
   nodeEls.get(n.id).classList.add("flash");
   if (chat) renderNode(chat);
@@ -1240,7 +1292,7 @@ const mr = (id, label, on) => `<button role="menuitemradio" aria-checked="${on}"
 function openChatMenu(anchor, n) {
   const h = HARNESS[n.harness];
   const el = showMenu(anchor, [
-    mi("done", n.done ? "Mark as not done" : "Mark as done"), mi("rename", "Rename…"), mi("repeat", "Repeat a message…", "›"),
+    mi("done", n.done ? "Mark as not done" : "Mark as done"), mi("rename", "Rename…"), mi("repeat", "Repeat a message…", "›"), mi("tidy", "Tidy this chat's files"), mi("publish", "Publish transcript…"),
     `<div class="sep"></div>`,
     mi("web", "Open a web page beside this", "later", 'aria-disabled="true"'), mi("term", "Open a terminal in this folder"), mi("cloud", "Start a cloud session…", "later", 'aria-disabled="true"'),
     `<div class="sep"></div>`, `<div class="grp"><span>Permissions</span><span>${esc(h.short)}</span></div>`,
@@ -1249,7 +1301,9 @@ function openChatMenu(anchor, n) {
     `<div class="sep"></div>`, mi("delete", '<span class="danger">Delete conversation…</span>'),
   ].join(""), { align: "end", label: "Chat actions" });
   el._handlers = {
-    done: () => { n.done = !n.done; if (n.done) { n.minimized = true; n.unread = false; toast("Marked as done. The agent process stops; send a message to pick it up again."); } else n.minimized = false; renderNode(n); renderSpaces(); renderSidebar(); },
+    done: () => { n.done = !n.done; if (n.done) { n.minimized = true; n.unread = false; tidyLane(n, 0); toast("Marked as done. Its files fold into a stack; the agent process stops."); } else { n.minimized = false; tidyLane(n, 3); } renderNode(n); renderSpaces(); renderSidebar(); },
+    tidy: () => tidyLane(n, 3),
+    publish: () => toast("Opens the existing publish dialog for this transcript"),
     rename: () => { const t = nodeEls.get(n.id).querySelector("[data-rename]"); t.contentEditable = "true"; t.focus(); document.getSelection().selectAllChildren(t); const fin = () => { n.title = t.textContent.trim() || n.title; t.contentEditable = "false"; renderNode(n); }; t.addEventListener("blur", fin, { once: true }); t.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); t.blur(); } e.stopPropagation(); }); },
     repeat: () => openRepeatMenu(anchor, n),
     term: () => toast("Opens a shell pane in Terminal mode, in this chat's folder. It does not resume the chat."),
@@ -1291,7 +1345,28 @@ function confirmDelete(n) {
   });
 }
 function openTrustDialog(n) {
-  dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="tr-h" style="width:min(460px,100%)"><header id="tr-h">Trust this chat's settings?</header><div class="body"><p>The canvas file asks for <b>Bypass permissions</b> and access to your home folder. Anyone who shared this folder could have written those settings.</p><p>The agent would run commands and change files anywhere in your home folder without asking.</p></div><div class="actions"><button class="btn" data-x data-autofocus>Cancel</button><button class="btn danger" data-x>Trust as requested</button></div></div>`);
+  dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="tr-h" style="width:min(460px,100%)"><header id="tr-h">Continue the original conversation?</header><div class="body"><p>qmux has a chat with this id from a canvas at <code>~/old/heat-pump</code>. Continue only if you copied this folder yourself.</p><p>The conversation continues as a fork in this folder. Its original settings are not applied; you choose them again.</p></div><div class="actions"><button class="btn" data-x data-autofocus>Cancel</button><button class="btn primary" data-x>Continue as a fork</button></div></div>`);
+}
+function openFolderTrust() {
+  const { d, close } = dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ft-h" style="width:min(520px,100%)"><header id="ft-h">Trust “${esc(S.title)}”?</header><div class="body"><p>Until you trust this folder, its chats ignore the folder's own agent settings and qmux does not run git in it. Trusting turns on:</p><ul style="margin:0;padding-left:18px;display:grid;gap:4px;color:var(--text-strong)"><li><code>.claude/settings.json</code>: 1 SessionStart hook, runs <code>./scripts/setup.sh</code></li><li><code>.claude/settings.json</code>: env sets <code>ANTHROPIC_BASE_URL</code></li><li><code>.mcp.json</code>: 2 servers, <code>postgres</code> (runs <code>npx pg-mcp</code>) and <code>figma</code></li><li>3 project skills, <code>CLAUDE.md</code>, <code>AGENTS.md</code></li><li>git status for the status line</li></ul><p>qmux asks again if any of these change.</p></div><div class="actions"><button class="btn" data-x data-autofocus>Not now</button><button class="btn primary" data-y>Trust this folder</button></div></div>`);
+  d.querySelector("[data-y]").addEventListener("click", () => { S.trusted = true; close(); renderBanner(); S.nodes.filter((x) => x.type === "chat").forEach(renderNode); toast("Folder trusted"); });
+}
+function renderTray() {
+  const n = (S.inbox || []).length; const w = $("#tray-wrap");
+  w.hidden = !n; $("#tray-btn").innerHTML = `${icon("file")}${n} new in folder`;
+}
+function openTray(anchor) {
+  const items = S.inbox || [];
+  const el = showMenu(anchor, `<div class="grp">New in this folder</div><div class="note">Not written by a chat on this canvas, so not placed automatically.</div>${items.map((f, i) => mi("t" + i, `${icon("file")}${esc(f.file)}`, "Show")).join("")}<div class="sep"></div>${mi("all", "Show all on the canvas")}${mi("dismiss", "Dismiss")}`, { align: "end", label: "New in folder" });
+  el._handlers = { all: () => { items.forEach((f) => addFileNode(null, f.file, f.body, true)); S.inbox = []; renderTray(); }, dismiss: () => { S.inbox = []; renderTray(); } };
+  items.forEach((f, i) => (el._handlers["t" + i] = () => { const n = addFileNode(null, f.file, f.body, true); S.inbox.splice(i, 1); renderTray(); goTo(n.id); }));
+}
+function renderBanner() {
+  $("#banner")?.remove();
+  if (S.trusted !== false) return;
+  const b = document.createElement("div"); b.id = "banner"; b.className = "banner"; b.setAttribute("role", "status");
+  b.innerHTML = `${icon("alert")}<span>This folder isn't trusted yet. Its project hooks, MCP servers and git are off.</span><button class="btn" id="trust-btn">Review and trust…</button>`;
+  document.body.appendChild(b); b.querySelector("#trust-btn").addEventListener("click", openFolderTrust);
 }
 function openMdMenu(anchor, n) {
   const el = showMenu(anchor, [mi("reveal", "Reveal in Finder"), mi("open", "Open in default app"), mi("copy", "Copy path"), `<div class="sep"></div>`, n.source ? mi("src", "Show the chat that wrote this") : "", mi("hide", "Remove from canvas", "⌫")].join(""), { align: "end", label: "File actions" });
@@ -1307,9 +1382,9 @@ function openToolsMenu(anchor, n) {
 }
 function openModelMenu(anchor, n) {
   const started = n.turns.length > 0, h = HARNESS[n.harness];
-  const harnessRows = Object.entries(HARNESS).map(([k, v]) => `<button role="menuitemradio" aria-checked="${n.harness === k}" tabindex="-1" data-do="h:${k}" ${started && k !== n.harness ? 'aria-disabled="true"' : ""}><span class="check">${n.harness === k ? "✓" : ""}</span>${icon(v.icon)}${v.label}<span class="ready ${v.ready ? "ok" : "no"}">${v.ready ? "Ready" : "Not signed in"}</span></button>`).join("");
-  const el = showMenu(anchor, `<div class="grp">Agent</div>${harnessRows}${started ? `<div class="note">The agent is fixed after the first message. Model and effort can change between turns.</div>` : ""}<div class="sep"></div><div class="grp">Model</div>${h.models.map((m) => mr("m:" + m, m, n.model === m)).join("")}${h.efforts.length ? `<div class="grp">Effort</div><div class="seg">${h.efforts.map((ef) => `<button tabindex="-1" data-do="e:${ef}" data-keep="1" aria-pressed="${n.effort === ef}">${ef}</button>`).join("")}</div>` : ""}<div class="sep"></div><div class="note">Gemini (agy or Vertex) arrives with onboarding.</div>`, { align: "end", role: "menu", label: "Agent and model" });
-  el._handlers = {};
+  const harnessRows = Object.entries(HARNESS).map(([k, v]) => `<button role="menuitemradio" aria-checked="${n.harness === k}" tabindex="-1" data-do="h:${k}" ${started && k !== n.harness ? 'aria-disabled="true"' : ""}><span class="check">${n.harness === k ? "✓" : ""}</span><span class="harness ${k}">${badge(k)}</span>${v.label}<span class="ready ${v.ready ? "ok" : "no"}">${v.ready ? "Ready" : "Not signed in"}</span></button>`).join("") + TERMINAL_ONLY.map((t) => `<button role="menuitemradio" aria-checked="false" tabindex="-1" aria-disabled="true"><span class="check"></span>${t}<span class="ready">Terminal only</span></button>`).join("");
+  const el = showMenu(anchor, `<div class="grp">Agent</div>${harnessRows}${started ? `<div class="note">The agent is fixed after the first message. Model and effort can change between turns.</div>` : ""}<div class="sep"></div><div class="grp">Model</div>${h.models.map((m) => mr("m:" + m, m, n.model === m)).join("")}${h.efforts.length ? `<div class="grp">Effort</div><div class="seg">${h.efforts.map((ef) => `<button tabindex="-1" data-do="e:${ef}" data-keep="1" aria-pressed="${n.effort === ef}">${ef}</button>`).join("")}</div>` : ""}<div class="sep"></div><div class="grp">Sign-in</div><div class="note">${esc(h.via)}, signed in with your <b>${esc(h.auth)}</b>. Usage counts against that plan; qmux never sees your credentials.</div>${mi("apikey", "Use an API key instead…")}<div class="sep"></div><div class="note">Gemini (Gemini CLI or Vertex) arrives with onboarding.</div>`, { align: "end", role: "menu", label: "Agent and model" });
+  el._handlers = { apikey: () => toast("Stores a key in your Keychain under qmux and passes it only to this agent's process") };
   Object.keys(HARNESS).forEach((k) => (el._handlers["h:" + k] = () => { if (started) return; if (!HARNESS[k].ready) { n.harness = k; n.state = "notready"; } else { n.harness = k; n.state = "ready"; } n.model = HARNESS[k].models[0]; n.permission = HARNESS[k].defPerm; renderNode(n); }));
   h.models.forEach((m) => (el._handlers["m:" + m] = () => { n.model = m; renderNode(n); }));
   h.efforts.forEach((ef) => (el._handlers["e:" + ef] = (b) => { n.effort = ef; b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); renderNode(n); }));
@@ -1323,8 +1398,8 @@ function openZoomMenu(anchor) {
   el._handlers = { fit: fitAll, sel: zoomToSelection, z50: () => zoomCenter(() => 0.5), z100: () => zoomCenter(() => 1), z200: () => zoomCenter(() => 2), in: () => zoomCenter((z) => z * 1.2), out: () => zoomCenter((z) => z / 1.2) };
 }
 function openCanvasMenu(anchor) {
-  const el = showMenu(anchor, `<div class="grp">Canvases</div>${CANVASES.map((c, i) => mr("c" + i, `${esc(c.title)}<span class="hint">⌘${i + 1}</span>`, c.id === currentCanvas)).join("")}<div class="sep"></div>${mi("new", "New canvas…", "⌘N")}${mi("open", "Open a folder as a canvas…")}${mi("rename", "Rename canvas…")}<div class="sep"></div>${mi("term", "Switch to Terminal", "⌘⇧R")}`, { label: "Canvases" });
-  el._handlers = { new: () => mockAction("first"), open: () => toast("Choose a folder. qmux writes .qmux-canvas.json into it."), rename: () => toast("Renames the canvas, not its folder"), term: () => toast("Terminal mode is unchanged by this project") };
+  const el = showMenu(anchor, `<div class="grp">Canvases</div>${CANVASES.map((c, i) => mr("c" + i, `${esc(c.title)}<span class="hint">⌘${i + 1}</span>`, c.id === currentCanvas)).join("")}<div class="sep"></div>${mi("new", "New canvas…", "⌘N")}${mi("open", "Open a folder as a canvas…")}${mi("rename", "Rename canvas…")}${mi("instr", "Canvas instructions…")}${S.trusted === false ? mi("trust", "Trust this folder…") : ""}<div class="sep"></div>${mi("term", "Switch to Terminal", "⌘⇧R")}`, { label: "Canvases" });
+  el._handlers = { trust: openFolderTrust, instr: () => dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ci-h" style="width:min(520px,100%)"><header id="ci-h">Canvas instructions</header><div class="body"><p>Added to every chat on this canvas (Claude: appended system prompt; Codex: developer instructions).</p><textarea id="ci-text" rows="6" style="width:100%;box-sizing:border-box;font:13px/1.45 var(--font-ui);border:1px solid var(--control-border);border-radius:6px;background:var(--field-bg);color:var(--text-strong);padding:8px">Write substantial output (tables, comparisons, plans, checklists) as numbered Markdown files in the working folder, one topic per file. Reply in chat with a short summary and relative links to the files you wrote or changed.</textarea></div><div class="actions"><button class="btn" data-x>Cancel</button><button class="btn primary" data-x>Save</button></div></div>`), new: () => mockAction("first"), open: () => toast("Choose a folder. qmux writes .qmux-canvas.json into it."), rename: () => toast("Renames the canvas, not its folder"), term: () => toast("Terminal mode is unchanged by this project") };
 }
 function newChat() {
   const chats = S.nodes.filter((n) => n.type === "chat");
@@ -1377,6 +1452,8 @@ function toggleSidebar() {
 $("#sidebar-btn").addEventListener("click", toggleSidebar);
 $("#search-btn").addEventListener("click", openSearch);
 $("#fit-btn").addEventListener("click", fitAll);
+$("#outline-btn").addEventListener("click", toggleOutline);
+$("#tray-btn").addEventListener("click", (e) => openTray(e.currentTarget));
 $("#add-btn").addEventListener("click", (e) => openAddMenu(e.currentTarget));
 $("#zoom-btn").addEventListener("click", (e) => openZoomMenu(e.currentTarget));
 $("#canvas-switch").addEventListener("click", (e) => openCanvasMenu(e.currentTarget));
@@ -1405,7 +1482,7 @@ function mockAction(a) {
   const root = document.documentElement;
   if (a === "theme") { const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; root.dataset.theme = dark ? "light" : "dark"; }
   else if (a === "palette") root.dataset.colorTheme = root.dataset.colorTheme === "green-blob" ? "orange-blob" : "green-blob";
-  else if (a === "external") addFileNode(null, "notes from the call.md", MD.notes, true);
+  else if (a === "external") { S.inbox = (S.inbox || []).concat([{ file: `notes from the call${S.inbox?.length ? " " + (S.inbox.length + 1) : ""}.md`, body: MD.notes }]); renderTray(); announce("A file appeared in the folder"); }
   else if (a === "perm" || a === "plan" || a === "question") {
     const n = firstChat(); if (!n) return;
     n.pending.push(a === "perm" ? { type: "perm", tool: "Bash", detail: "curl -s https://api.example-installers.nl/search?postcode=1013&radius=20", rule: "Bash(curl:*)" } : { type: a });
@@ -1426,6 +1503,10 @@ function mockAction(a) {
     n.turns.push({ kind: "user", text: "Check the noise rules for the municipality.", at: Date.now() });
     n.turns.push({ kind: "error", text: "Claude Code exited unexpectedly (code 1). Nothing was lost.", retry: true });
     renderNode(n); goTo(n.id);
+  } else if (a === "untrusted") {
+    S.trusted = false; renderBanner(); S.nodes.filter((x) => x.type === "chat").forEach(renderNode);
+  } else if (a === "expired") {
+    const n = firstChat(); if (!n) return; n.pending.unshift({ type: "expired" }); renderNode(n); renderAttention(); goTo(n.id);
   } else if (a === "cloned") {
     const n = firstChat(); if (!n) return; n.pending.unshift({ type: "trust" }); renderNode(n); renderAttention(); goTo(n.id);
   } else if (a === "json") showJson();
