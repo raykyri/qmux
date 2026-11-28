@@ -1,0 +1,441 @@
+<title>Session Neo Plan</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column (~760px) with a sticky phase index on wide
+   screens. Palette borrows qmux's orange-blob tokens so the plan reads like
+   the app it describes. */
+:root{
+  --font-ui:"DM Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --bg:#f4f6f5;--surface:#ffffff;--inset:#eef1f0;--fg:#15191a;--fg2:#4a5350;--muted:#6b746f;--line:#dde2df;
+  --accent:#0b7fd1;--accent-soft:rgba(11,127,209,.1);--bubble:#0a7cff;
+  --ok:#2f8a4d;--warn:#9a6f16;--risk:#b4532b;--risk-soft:rgba(180,83,43,.08);--warn-soft:rgba(154,111,22,.09);--ok-soft:rgba(47,138,77,.09);
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#141617;--surface:#1c2022;--inset:#171a1c;--fg:#f1f0e8;--fg2:#c4cbc6;--muted:#8a938e;--line:#2c3133;
+  --accent:#33adff;--accent-soft:rgba(51,173,255,.12);--bubble:#0a84ff;
+  --ok:#81c784;--warn:#d8b878;--risk:#e08a5f;--risk-soft:rgba(224,138,95,.1);--warn-soft:rgba(216,184,120,.1);--ok-soft:rgba(129,199,132,.1);color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141617;--surface:#1c2022;--inset:#171a1c;--fg:#f1f0e8;--fg2:#c4cbc6;--muted:#8a938e;--line:#2c3133;
+  --accent:#33adff;--accent-soft:rgba(51,173,255,.12);--bubble:#0a84ff;
+  --ok:#81c784;--warn:#d8b878;--risk:#e08a5f;--risk-soft:rgba(224,138,95,.1);--warn-soft:rgba(216,184,120,.1);--ok-soft:rgba(129,199,132,.1);color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:400 15px/1.6 var(--font-ui);margin:0;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1120px;margin:0 auto;padding-block:40px 80px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;grid-template-columns:200px minmax(0,1fr);gap:48px}
+nav.toc{position:sticky;top:24px;align-self:start;font-size:13px;display:grid;gap:2px}
+nav.toc a{color:var(--muted);text-decoration:none;padding:3px 8px;border-radius:6px}
+nav.toc a:hover{background:var(--inset);color:var(--fg)}
+nav.toc .h{font-size:11px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);padding:12px 8px 4px}
+main{min-width:0;max-width:780px}
+h1{font-size:34px;line-height:1.15;letter-spacing:-.02em;margin:0 0 8px;text-wrap:balance}
+h2{font-size:23px;letter-spacing:-.01em;margin:56px 0 12px;text-wrap:balance;scroll-margin-top:20px}
+h3{font-size:17px;margin:28px 0 8px;scroll-margin-top:20px}
+h4{font-size:14.5px;margin:18px 0 6px}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 12px;padding-left:20px}li{margin:3px 0}
+code{font:13px var(--font-mono);background:var(--inset);border:1px solid var(--line);border-radius:4px;padding:0 4px;overflow-wrap:anywhere}
+pre{font:12.5px/1.55 var(--font-mono);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;margin:0 0 14px}
+pre code{background:none;border:0;padding:0}
+a{color:var(--accent)}
+.lede{font-size:17px;color:var(--fg2);max-width:640px}
+.meta{font-size:13px;color:var(--muted);display:flex;gap:14px;flex-wrap:wrap;margin:10px 0 24px}
+.meta span{display:inline-flex;align-items:center;gap:6px}
+.status{display:inline-block;font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:2px 8px;border-radius:999px;background:var(--warn-soft);color:var(--warn)}
+.cta{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin:20px 0}
+.cta a.btn{background:var(--bubble);color:#fff;text-decoration:none;font-weight:600;border-radius:999px;padding:8px 16px}
+.cta p{margin:0;color:var(--fg2);font-size:14px;flex:1;min-width:220px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:0 0 14px}
+.card > :last-child{margin-bottom:0}
+.decision{border-left:3px solid var(--accent)}
+.decision .why{color:var(--fg2);font-size:14px}
+.review{background:var(--risk-soft);border:1px solid color-mix(in srgb,var(--risk) 25%,transparent);border-radius:10px;padding:10px 14px;margin:10px 0 16px;font-size:14px}
+.review b:first-child{color:var(--risk);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;display:block;margin-bottom:2px}
+.review ul{margin:4px 0 0}
+.tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:4px;padding:1px 6px;vertical-align:2px;margin-right:4px}
+.tag.keep{background:var(--ok-soft);color:var(--ok)}.tag.del{background:var(--risk-soft);color:var(--risk)}.tag.chg{background:var(--warn-soft);color:var(--warn)}.tag.new{background:var(--accent-soft);color:var(--accent)}
+.tbl{overflow-x:auto;margin:0 0 16px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;vertical-align:top;padding:8px 12px;border-bottom:1px solid var(--line)}
+th{font-weight:600;color:var(--fg2);background:var(--inset);font-size:12.5px}
+tr:last-child td{border-bottom:0}
+td code{font-size:12px}
+.phase{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:4px 20px 14px;margin:0 0 22px}
+.phase > h3{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+.phase > h3 .size{font-size:12px;font-weight:600;color:var(--muted);background:var(--inset);border-radius:999px;padding:2px 9px}
+.exit{font-size:13.5px;color:var(--fg2);border-top:1px dashed var(--line);padding-top:8px;margin-top:10px}
+.exit b{color:var(--fg)}
+.q{display:grid;grid-template-columns:28px 1fr;gap:6px 10px;margin:0 0 14px}
+.q .n{font-weight:700;color:var(--accent);font-variant-numeric:tabular-nums}
+.q .rec{grid-column:2;font-size:14px;color:var(--fg2)}
+figure{margin:0 0 18px}
+figure svg{width:100%;height:auto;display:block;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+figcaption{font-size:13px;color:var(--muted);margin-top:6px}
+.small{font-size:13.5px;color:var(--fg2)}
+.pending{border:1px dashed var(--line);border-radius:12px;padding:14px 16px;color:var(--muted);font-size:14px}
+@media (max-width:860px){.wrap{grid-template-columns:1fr;gap:0}nav.toc{display:none}h1{font-size:28px}}
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="Contents">
+  <span class="h">Plan</span>
+  <a href="#summary">Summary</a>
+  <a href="#decisions">Architecture decisions</a>
+  <a href="#fit">What carries over</a>
+  <a href="#data">Data model</a>
+  <a href="#harness">Harness matrix</a>
+  <span class="h">Phases</span>
+  <a href="#p0">0 · Spikes</a>
+  <a href="#p1">1 · Cutover</a>
+  <a href="#p2">2 · Backend</a>
+  <a href="#p3">3 · Canvas shell</a>
+  <a href="#p4">4 · Chat module</a>
+  <a href="#p5">5 · Spaces, search, a11y</a>
+  <a href="#p6">6 · Hardening</a>
+  <span class="h">Then</span>
+  <a href="#followups">Follow-ups</a>
+  <a href="#questions">Open questions</a>
+  <a href="#reviews">Review log</a>
+</nav>
+
+<main>
+<p class="meta"><span class="status">Draft 1 · pre-review</span><span>Codename session-neo</span><span>Branch <code>claude/neo</code></span><span>28 Nov 2026</span></p>
+<h1>Session Neo: research mode as an agent canvas</h1>
+<p class="lede">Replace qmux's research mode with an infinite canvas. Agent chats float on it, and the Markdown files those agents write appear beside them as cards. Each canvas is a folder. Layout lives in a hidden file inside that folder.</p>
+
+<div class="cta"><a class="btn" href="mock.html">Open the interactive mock</a><p>Pan with the trackpad, pinch or ⌘-scroll to zoom, drag cards by their header, drag on empty canvas to select, ⌘G to group. Send a message in a chat to watch a file appear. Mock controls sit in the bottom-right corner.</p></div>
+
+<h2 id="summary">Summary</h2>
+<ul>
+  <li><b>Hard cutover.</b> Delete the research tree, node, branch, highlight, archive and journal-merge code (about 20k lines of Rust and 15k of TypeScript). Keep only the parts we would write again: the stream-json Claude driver, the JSONL subprocess transport, the turn mapper, readiness probing, title generation and the transcript renderers.</li>
+  <li><b>Headless chats, not hidden terminals.</b> Canvas chats run the agent CLIs in structured mode (Claude <code>stream-json</code>, Codex <code>exec --json</code>). Terminal mode keeps its PTY agents. Today, sending a turn and answering a permission prompt both mean typing keystrokes into a TUI, which does not fit a card with buttons.</li>
+  <li><b>Same transcript as the right pane.</b> Committed turns come from the native transcript file through the existing adapter parsers and tail. The live stream only fills in the reply that is still being written. Cards render with the existing <code>TurnOverlay</code> stack, restyled with message bubbles.</li>
+  <li><b>Canvas = folder.</b> A canvas has a home folder holding <code>.qmux-canvas.json</code>: viewport, card positions, spaces, chat references. The sidebar lists known canvases. A watcher turns new <code>.md</code> files into cards placed beside the chat that wrote them.</li>
+  <li><b>Seven phases:</b> spikes, cutover, backend, canvas shell, chat module, spaces and search, hardening. Each phase leaves the branch building and tested.</li>
+</ul>
+
+<h2 id="decisions">Architecture decisions</h2>
+
+<figure>
+<svg viewBox="0 0 760 364" role="img" aria-label="Data flow: canvas UI talks to Tauri commands, which reach the canvas store, folder watcher and harness runtime. Agent CLIs write native transcripts; the transcript tail turns them into Turn events for chat cards.">
+  <style>
+    .bx{fill:var(--inset);stroke:var(--line)} .bxa{fill:var(--accent-soft);stroke:var(--accent)} .t{fill:var(--fg);font:600 12.5px var(--font-ui)} .s{fill:var(--muted);font:11px var(--font-ui)} .ln{stroke:var(--muted);stroke-width:1.3;fill:none} .lna{stroke:var(--accent);stroke-width:1.5;fill:none}
+  </style>
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--muted)"/></marker></defs>
+  <rect class="bxa" x="20" y="20" width="720" height="70" rx="10"/>
+  <text class="t" x="36" y="44">Canvas UI (src/canvas)</text>
+  <text class="s" x="36" y="62">CanvasStage · ChatCard (TurnOverlay + composer) · FileCard (TranscriptMarkdown) · Space · Sidebar index</text>
+  <text class="s" x="36" y="78">listens to qmux-event: canvas.*, agent.*, turn.*, chat.permission_requested</text>
+  <rect class="bx" x="20" y="130" width="220" height="92" rx="10"/>
+  <text class="t" x="36" y="154">CanvasStore</text>
+  <text class="s" x="36" y="172">.qmux-canvas.json in folder</text>
+  <text class="s" x="36" y="188">atomic write, version, merge</text>
+  <text class="s" x="36" y="204">registry index in state.json</text>
+  <rect class="bx" x="270" y="130" width="220" height="92" rx="10"/>
+  <text class="t" x="286" y="154">FolderWatcher</text>
+  <text class="s" x="286" y="172">notify (FSEvents) + ignore rules</text>
+  <text class="s" x="286" y="188">.md create / change / rename</text>
+  <text class="s" x="286" y="204">attribution from tool events</text>
+  <rect class="bx" x="520" y="130" width="220" height="92" rx="10"/>
+  <text class="t" x="536" y="154">HarnessRuntime</text>
+  <text class="s" x="536" y="172">ChatSession table, queue, reaper</text>
+  <text class="s" x="536" y="188">ClaudeStream · CodexExec drivers</text>
+  <text class="s" x="536" y="204">permission requests, interrupt</text>
+  <rect class="bx" x="520" y="262" width="220" height="74" rx="10"/>
+  <text class="t" x="536" y="286">Agent CLI process</text>
+  <text class="s" x="536" y="304">claude -p stream-json</text>
+  <text class="s" x="536" y="320">codex exec --json / resume</text>
+  <rect class="bx" x="270" y="262" width="220" height="74" rx="10"/>
+  <text class="t" x="286" y="286">Transcript tail (existing)</text>
+  <text class="s" x="286" y="304">native JSONL → adapter parsers</text>
+  <text class="s" x="286" y="320">turn.appended / turn.updated</text>
+  <rect class="bx" x="20" y="262" width="220" height="74" rx="10"/>
+  <text class="t" x="36" y="286">Canvas folder</text>
+  <text class="s" x="36" y="304">*.md files, .qmux-canvas.json</text>
+  <text class="s" x="36" y="320">(and chat working folders)</text>
+  <path class="ln" d="M130 90v38" marker-end="url(#ar)"/><path class="ln" d="M380 90v38" marker-end="url(#ar)"/><path class="ln" d="M630 90v38" marker-end="url(#ar)"/>
+  <path class="ln" d="M630 222v38" marker-end="url(#ar)"/>
+  <path class="ln" d="M520 300h-28" marker-end="url(#ar)"/>
+  <path class="ln" d="M630 336v14H130v-12" marker-end="url(#ar)" stroke-dasharray="4 3"/>
+  <path class="ln" d="M130 262v-38" marker-end="url(#ar)"/>
+  <path class="ln" d="M240 286c20 0 30-40 50-62" marker-end="url(#ar)"/>
+  <path class="ln" d="M270 276h-15V92" marker-end="url(#ar)"/>
+</svg>
+<figcaption>Dashed arrow: the CLI writes Markdown files into the folder. The watcher sees them, and the runtime's tool events tell it which chat wrote them.</figcaption>
+</figure>
+
+<div class="card decision">
+<h4>D1. Canvas chats run headless, through a new HarnessRuntime</h4>
+<p>One long-lived <code>claude -p --input-format stream-json --output-format stream-json</code> process per active Claude chat. It uses the control protocol <code>claude_sdk.rs</code> already implements: initialize, user messages, <code>can_use_tool</code>, interrupt, plus <code>set_model</code> and <code>set_permission_mode</code>, which still need adding. Codex chats run <code>codex exec --json</code> once per turn and continue with <code>exec resume &lt;id&gt;</code>. Both sit behind a <code>HarnessDriver</code> trait, so Gemini (agy or Vertex) can be added during onboarding without touching the UI.</p>
+<p class="why">Why not reuse terminal panes with the terminal hidden: <code>send_agent_turn</code> needs a pane and types text plus Return into the PTY, and permission answers are a literal <code>y</code> or <code>n</code>. Status depends on hook delivery through qmux-cli. A hidden TUI per card costs a PTY, often a Ghostty surface, and screen-state guessing. Research already moved toward headless: <code>should_use_research_sdk</code> defaults to on.</p>
+<p class="why">What changes from research: research ran read-only (<code>--tools</code> allowlist, <code>--safe-mode</code>, <code>--setting-sources=</code>, <code>--strict-mcp-config</code>). Canvas chats are full agents that write files. They load the user's settings, MCP servers, skills and CLAUDE.md, and real permission prompts are shown in the card.</p>
+</div>
+
+<div class="card decision">
+<h4>D2. The native transcript is the source of truth; the stream is a live overlay</h4>
+<p>Committed turns come from the agent's own transcript file (Claude <code>~/.claude/projects/…/&lt;session&gt;.jsonl</code>, Codex rollout files), read by the existing transcript tail and the adapters' <code>parse_transcript_line</code> / <code>resolve_transcript_turns</code>. Stream deltas fill in only the assistant text that is still in flight, keyed by native message id and dropped once the committed turn arrives.</p>
+<p class="why">The chat then shows exactly what the right pane would show for the same session: tool calls, tags, timestamps, interrupted and superseded states. Reopening a canvas after a restart needs no qmux transcript cache. It also avoids a second parser drifting from the first, which is the risk the research <code>TurnMapper</code> carries today.</p>
+</div>
+
+<div class="card decision">
+<h4>D3. A chat is an <code>AgentInfo</code> with <code>runtime: headless</code> and no pane</h4>
+<p>Reusing <code>AgentInfo</code> keeps <code>agent.*</code> events, <code>useQmuxEvents</code> upserts, the queue (<code>turn_queue.rs</code>), composer policy, completion sounds, notifications and title generation. New fields: <code>runtime: "pty" | "headless"</code>, <code>canvasId</code>, <code>chatId</code>. <code>turn_queue</code> delivery branches on runtime: headless turns go to <code>HarnessRuntime::send</code>, not <code>write_pane_detailed</code>. Research SDK runs already created pane-less agents, so the "agent without pane" invariants have been exercised.</p>
+<p class="why">Groups: each canvas gets one internal <code>GroupInfo</code> with <code>scope: Canvas</code> (the old <code>Research</code> variant renamed) and <code>dir</code> set to the canvas folder. That satisfies <code>prepare_agent_workspace</code> and keeps canvas agents out of the terminal sidebar through <code>groupsForScope</code>. Groups are never shown in canvas mode.</p>
+</div>
+
+<div class="card decision">
+<h4>D4. Two layers of persistence: the folder file holds layout, <code>state.json</code> holds the index</h4>
+<p><code>&lt;folder&gt;/.qmux-canvas.json</code> is authoritative for layout, spaces, hidden files and chat references (id, harness, model, native session id, working folder). <code>state.json</code> keeps only a registry for the sidebar (id, path, title, last opened, attention state). Only the Rust backend writes the file: atomically (temp file and rename), debounced at 500 ms, with a <code>version</code>, with unknown fields preserved, and with a content hash so an outside change (git checkout, Dropbox, a second qmux) is detected and merged instead of overwritten.</p>
+<p class="why">The folder stays portable: copy it and the layout comes along. Transcripts stay in the agents' own stores, referenced by session id. A copied folder keeps its canvas id; when the registered path does not match, the copy gets a new id the first time it is opened.</p>
+</div>
+
+<div class="card decision">
+<h4>D5. Cards from a real file watcher, placed by attribution</h4>
+<p>Add the <code>notify</code> crate (FSEvents on macOS) with a debouncer and the <code>ignore</code> crate: skip <code>.git</code>, <code>node_modules</code>, hidden folders and .gitignore'd paths, and stop at nested canvases. Watched roots are the canvas folder plus each chat's working folder and extra folders. A <code>.md</code> file that a chat wrote, known from its Write/Edit/apply_patch tool event, is placed to the right of that chat and gets the "← chat title" pill. Any other new file lands in an "Added outside qmux" column. Markdown files that already existed when the canvas was created are not placed automatically; they are offered from the + menu.</p>
+<p class="why">qmux has no file watcher today; everything polls (the transcript tail at 350 ms). Polling a whole folder tree would be slow and costly on large repos.</p>
+</div>
+
+<div class="card decision">
+<h4>D6. Markdown renders in the webview, not in iframes</h4>
+<p>File cards read content through a new <code>canvas_read_file</code> command, confined to the canvas roots, and render with <code>TranscriptMarkdown</code> (GFM tables, math, mermaid). Relative images and links resolve through a file-server token scoped to the canvas, a new owner kind next to the per-pane tokens. Cards over 1 MB render the first part and offer "Open in default app". Edit is a disabled button with a tooltip.</p>
+<p class="why">The file server's <code>pulldown_cmark</code> HTML preview is built for one iframe pane. Dozens of iframes under a CSS zoom transform would break text selection, theming and performance.</p>
+</div>
+
+<div class="card decision">
+<h4>D7. A small canvas engine of our own, in a separate module</h4>
+<p>A DOM canvas: one transformed world layer, absolutely positioned cards, pointer-event drag, resize, marquee and pan. The mock implements it in about 400 lines. It lives in <code>src/canvas/</code> with its own reducer-style store, so App.tsx (19k lines) only mounts <code>&lt;CanvasStage&gt;</code>. <code>@xyflow/react</code> (MIT) is the alternative we evaluate in phase 0; tldraw is ruled out by its licence. Off-screen cards render as placeholders. Below 45% zoom, chats render a summary (title, status, last message) instead of the full transcript.</p>
+<p class="why">Card contents are complex: scrollable transcripts, text selection, composers, menus. The engine itself is the simple part, and owning it avoids fighting a library over wheel, focus and keyboard handling.</p>
+</div>
+
+<h2 id="fit">What carries over from the session architecture</h2>
+<div class="tbl"><table>
+<tr><th>Piece</th><th>Verdict</th><th>Notes</th></tr>
+<tr><td><code>claude_sdk.rs</code></td><td><span class="tag chg">Generalize</span></td><td>Move to <code>harness/claude_stream.rs</code>. Remove the read-only allowlist and the research flags. Add permission modes, <code>set_model</code>, <code>set_permission_mode</code>, and answering <code>can_use_tool</code> from the UI.</td></tr>
+<tr><td><code>headless_process.rs</code>, Codex/Grok arg builders and event handlers</td><td><span class="tag keep">Keep</span></td><td>Move to <code>harness/</code>. Codex sandbox goes from read-only to the per-chat choice.</td></tr>
+<tr><td><code>research_runtime.rs</code> session table and watchdogs</td><td><span class="tag chg">Rewrite</span></td><td>Keep the pattern (PID gating, interrupt grace, init watchdogs). Drop every node-state call.</td></tr>
+<tr><td>Transcript tail and adapter parsers</td><td><span class="tag keep">Keep</span></td><td>Start a tail for headless agents once the stream's init frame reports the transcript path.</td></tr>
+<tr><td><code>AgentInfo</code>, <code>turn_queue.rs</code>, composer policy</td><td><span class="tag chg">Extend</span></td><td>Add a runtime branch for delivery, interrupt and permission answers.</td></tr>
+<tr><td><code>GroupInfo</code> / workspace scope</td><td><span class="tag chg">Narrow</span></td><td>Rename <code>Research</code> to <code>Canvas</code>. One hidden group per canvas.</td></tr>
+<tr><td><code>TurnOverlay</code>, <code>turnTimeline</code>, <code>TranscriptActivity</code>, <code>TranscriptMarkdown</code>, tag disclosures</td><td><span class="tag keep">Keep</span></td><td>Add a <code>variant="bubble"</code> for chat cards. Make the native-terminal overlay and reader-mode hooks optional.</td></tr>
+<tr><td><code>agentTurnInfoById</code>, turn retention in App.tsx</td><td><span class="tag chg">Extract</span></td><td>Move into a <code>useAgentTranscript(agentId)</code> hook. Canvas cards must count as visible, or <code>shouldRetainAgentTurns</code> drops their turns.</td></tr>
+<tr><td><code>NativeInput</code> (2k lines)</td><td><span class="tag chg">Split</span></td><td>Pull the shared logic out (drafts, gating, slash commands, queue cards) and build a slimmer <code>ChatComposer</code> on it.</td></tr>
+<tr><td>Pane-scoped file tokens</td><td><span class="tag chg">Extend</span></td><td>New token owner <code>canvas:&lt;id&gt;</code> whose roots are the canvas folder and the chats' working and extra folders.</td></tr>
+<tr><td>Readiness probing</td><td><span class="tag chg">Rename</span></td><td><code>research_readiness</code> becomes <code>headless_readiness</code>.</td></tr>
+<tr><td>Title generation</td><td><span class="tag keep">Keep</span></td><td>Titles chats from their first message.</td></tr>
+<tr><td>Research trees, nodes, highlights, archives, folders, inline spine, follow-up prompts, pane-runtime research, <code>research.*</code> events, <code>ResearchDocument.tsx</code></td><td><span class="tag del">Delete</span></td><td>See phase 1.</td></tr>
+</table></div>
+
+<h2 id="data">Data model</h2>
+<p>The mock's "Show .qmux-canvas.json" button prints the live version of this shape.</p>
+<pre><code>{
+  "version": 1,
+  "canvasId": "cnv_8f3a1c2e",           // stable across moves; re-minted on copy
+  "title": "Heat pump retrofit",
+  "viewport": { "x": 120, "y": 110, "zoom": 0.82 },
+  "nodes": [
+    { "id": "n1", "kind": "chat", "chatId": "cht_a", "x": 0, "y": 0, "w": 460, "h": 640, "minimized": false },
+    { "id": "n2", "kind": "file", "path": "1 costs - gas vs heat pump.md",   // relative to canvas folder,
+      "x": 500, "y": 0, "w": 520, "h": 470, "sourceChatId": "cht_a" }      // or absolute outside it
+  ],
+  "spaces": [ { "id": "sp1", "title": "Good to know", "members": ["n3", "n4"] } ],
+  "chats": [
+    { "id": "cht_a", "title": "Compare air-to-water heat pumps…", "harness": "claude",
+      "model": "opus", "permissionMode": "default", "cwd": ".", "extraDirs": ["~/Documents/house"],
+      "nativeSessionId": "1f0c…", "createdAt": "2026-11-27T19:02:11Z", "done": false }
+  ],
+  "hidden": ["notes/old-draft.md"]       // removed from canvas, still on disk
+}</code></pre>
+<ul class="small">
+  <li>Spaces store membership. Their bounds are derived from the members, as in the mock, so a space can never be out of sync with its contents.</li>
+  <li>A file node keyed by path survives a rename only if the watcher reports it as a rename. Otherwise a content-hash match within 2 seconds of the delete stands in for the rename.</li>
+  <li>Registry in <code>state.json</code>: <code>canvases: [{ id, path, title, lastOpenedAt }]</code>. Attention (running, unseen) is derived at runtime from agents.</li>
+</ul>
+
+<h2 id="harness">Harness matrix for v1</h2>
+<div class="tbl"><table>
+<tr><th></th><th>Claude Code</th><th>Codex</th></tr>
+<tr><td>Process</td><td>One long-lived <code>claude -p</code> per chat, bidirectional stream-json</td><td><code>codex exec --json</code> per turn; <code>exec resume &lt;id&gt;</code> for the next</td></tr>
+<tr><td>Live text</td><td>Partial message deltas</td><td>Item events</td></tr>
+<tr><td>Permissions</td><td>Interactive <code>can_use_tool</code>, shown as a card; modes default, acceptEdits, plan, bypassPermissions</td><td>Not interactive in exec. Sandbox choice per chat: read-only, workspace-write, full access</td></tr>
+<tr><td>Stop</td><td>Interrupt control request</td><td>Kill the process tree; the next turn resumes</td></tr>
+<tr><td>Queue while running</td><td>Held by qmux, sent on <code>result</code></td><td>Held by qmux, starts the next exec</td></tr>
+<tr><td>Model switch mid-chat</td><td><code>set_model</code></td><td>Next exec's <code>--model</code></td></tr>
+<tr><td>Extra folders</td><td><code>--add-dir</code></td><td><code>--add-dir</code> (check the minimum version)</td></tr>
+<tr><td>File attribution</td><td>Write / Edit / MultiEdit / NotebookEdit <code>file_path</code></td><td><code>file_change</code> items / apply_patch paths</td></tr>
+</table></div>
+
+<h2>Phases</h2>
+<p class="small">Sizes assume one engineer working with agents. Each phase ends with <code>npm run verify:release</code> passing on the branch. Under each phase, "Self-review" lists the details most likely to throw off the plan.</p>
+
+<section class="phase" id="p0">
+<h3>Phase 0 · Spikes and decisions <span class="size">≈1 week</span></h3>
+<ol>
+  <li><b>Claude stream-json capability check</b> on the current CLI: writable tools under <code>--permission-mode default</code> with <code>--permission-prompt-tool stdio</code>; <code>can_use_tool</code> payloads, including permission suggestions for "always allow"; <code>set_model</code> and <code>set_permission_mode</code>; interrupt; <code>--resume</code> to the same session id; the transcript path in the init frame; whether user settings, MCP and skills load. Record fixtures in <code>src-tauri/fixtures/</code>.</li>
+  <li><b>Codex exec check</b>: <code>exec resume</code> on the installed version, item types for file changes, <code>--add-dir</code>, sandbox flags, and where the rollout file is written so the tail can bind to it.</li>
+  <li><b>Canvas engine in WKWebView</b>: pinch arrives as WebKit <code>gesturestart</code> / <code>gesturechange</code> events, not as Chrome's ctrl+wheel. Check text sharpness at fractional zoom, and frame rate with 10 chat cards and 60 file cards. Compare the custom engine with <code>@xyflow/react</code>.</li>
+  <li><b>Watcher</b>: notify with FSEvents on a 50k-file repo. Measure CPU and how quickly rename events arrive. Check ignore-rule cost.</li>
+  <li>Answer the <a href="#questions">open questions</a>.</li>
+</ol>
+<div class="review"><b>Self-review</b><ul>
+  <li>If <code>can_use_tool</code> does not fire for writable tools in the user's mode, or if loading user settings fires qmux's own hooks into the terminal state machine, D1 needs a fallback. Fallback: pass <code>--settings</code> with hooks disabled for qmux and launch with an explicit <code>--setting-sources user,project,local</code>.</li>
+  <li>Driving the user's own CLI headless under their own login is what research does today. The adversarial pass reviews the terms-of-service side.</li>
+</ul></div>
+<p class="exit"><b>Exit:</b> fixtures checked in, an engine chosen, and the open questions answered.</p>
+</section>
+
+<section class="phase" id="p1">
+<h3>Phase 1 · Hard cutover: remove research <span class="size">≈1.5 weeks</span></h3>
+<h4>1a. Protect user data first</h4>
+<ul>
+  <li>On first launch of the new build, copy <code>state.json</code> to <code>state.pre-neo.json</code> before the first write. Leave <code>.qmux/research-responses/</code> and the <code>research-v1</code> archives in folders untouched. Lenient loading drops unknown keys, so without this backup the next debounced save would erase research data silently.</li>
+  <li>Groups with <code>scope: Research</code> and their agents: retire their panes at load and drop the groups. Make sure no orphaned PTY or SDK process survives.</li>
+  <li>Optional: a one-shot exporter that writes each research tree to a folder of <code>.md</code> files plus a <code>.qmux-canvas.json</code> (see <a href="#questions">question 5</a>).</li>
+</ul>
+<h4>1b. Delete, in dependency order</h4>
+<ol>
+  <li>Frontend surface: <code>src/components/research/*</code>, <code>src/lib/research*.ts</code>, the research blocks in App.tsx (state at 2202–2560, handlers 8125–10140, JSX 17122–17250 and 18591–18760, dialogs 19106–19160), export-to-research menu item, research settings section, the research branches in <code>useQmuxEvents</code>, <code>appShortcuts</code> research remaps, <code>startupHydration</code> research steps, CSS <code>research.css</code>.</li>
+  <li>Backend surface: the 40-odd research Tauri commands in <code>main.rs</code>, <code>research_state.rs</code>, <code>research.rs</code> (keep the atomic snapshot helper if the exporter needs it), the pane-runtime research path in <code>main.rs</code>, <code>sync_research_node_from_agent</code> call sites in <code>state.rs</code>, research gates in <code>pty.rs</code>, <code>turn_queue.rs</code>, <code>pane_lifecycle.rs</code>, <code>completion_sound.rs</code>, <code>native_terminal.rs</code> (Cmd-J/Cmd-O research focus), <code>credentials.rs</code> research previews, legacy migrations.</li>
+  <li>Publishing: remove the <code>researchAnswer</code> / <code>researchTree</code> producers and the proposals commands in the app. <b>Keep the renderers in <code>web/</code></b>, so qmux.app/p/… links people already shared keep working.</li>
+  <li>Recent Activity / Journal: depends on <a href="#questions">question 4</a>.</li>
+  <li>Tests: delete the research test files and the research cases in <code>state/tests.rs</code>. Add a fixture test that loads a pre-neo <code>state.json</code> with research keys and asserts the backup exists, terminal panes survive, and no research group remains.</li>
+</ol>
+<div class="review"><b>Self-review</b><ul>
+  <li>Research is threaded through generic paths: about 40 <code>sync_research_node_from_agent</code> calls, <code>agent_is_research_run</code> gates, and <code>researchRunCount</code> in exit confirmation. Deleting from the outside in (UI, commands, state, then gates) keeps each step compiling. Do not try one big delete.</li>
+  <li>Generic code to move before deleting: <code>claude_sdk.rs</code>, <code>headless_process.rs</code>, <code>TurnMapper</code>, the arg builders, <code>title_generation.rs</code> and readiness. Move them into <code>harness/</code> first and keep their tests green.</li>
+  <li><code>Cmd-Shift-R</code> and <code>Cmd-`</code> still toggle modes. The research tab shows an empty canvas placeholder until phase 3, which is fine on a feature branch but not shippable.</li>
+</ul></div>
+<p class="exit"><b>Exit:</b> branch builds, terminal mode fully works, all remaining tests pass, the legacy-state fixture test passes, and no symbol named <code>research</code> remains outside <code>web/</code> and the migration code.</p>
+</section>
+
+<section class="phase" id="p2">
+<h3>Phase 2 · Backend foundations <span class="size">≈3 weeks</span></h3>
+<h4>2a. Canvas model and store</h4>
+<ul>
+  <li><code>canvas/</code> module: types, load, validation, atomic save, version migration hook, preserving unknown fields, an outside-change detector (mtime plus hash, checked on watcher events and before each save), and a three-way merge of node lists by id (ours wins on geometry, theirs on deletions).</li>
+  <li>Commands: <code>canvas_list</code>, <code>canvas_create(dir?, title)</code> (makes a folder under a default root when <code>dir</code> is absent), <code>canvas_open(dir)</code>, <code>canvas_get</code>, <code>canvas_apply_ops(canvasId, baseRev, ops[])</code>, <code>canvas_rename</code>, <code>canvas_forget</code> (drop from the sidebar index; never deletes the folder), <code>canvas_reveal</code>.</li>
+  <li>Ops: move, resize, add_node, hide_node, set_space, rename_space, set_viewport, set_chat_meta. The frontend applies them optimistically. The backend answers with the new revision or a rebased document.</li>
+  <li>Events: <code>canvas.updated</code>, <code>canvas.file.added|changed|removed|renamed</code>.</li>
+</ul>
+<h4>2b. Folder watcher</h4>
+<ul>
+  <li><code>notify</code> plus <code>notify-debouncer-full</code> and <code>ignore</code>. One watcher per open canvas, torn down when the canvas closes; closed canvases with running chats keep a watcher. File cap: 500 tracked <code>.md</code> files per canvas, with a visible notice above that.</li>
+  <li>Placement runs in the backend, so placement is identical whether the UI is open or not: right of the source chat, first free slot scanning down and then right, never inside a space. Unattributed files go to the "Added outside qmux" column.</li>
+</ul>
+<h4>2c. HarnessRuntime</h4>
+<ul>
+  <li><code>HarnessDriver</code> trait: <code>spawn(spec)</code>, <code>send(text, attachments)</code>, <code>interrupt()</code>, <code>answer_permission(id, decision)</code>, <code>set_model</code>, <code>set_permission_mode</code>, <code>shutdown()</code>, plus an event channel (init, delta, tool_use, tool_result, permission_request, result, error, exit).</li>
+  <li><code>ChatSession</code> table keyed by agent id: lazy spawn on first send, reaping after 15 minutes idle, at most 8 live processes (least recently used is reaped first, never a running one), <code>kill_all</code> on quit, startup watchdogs taken from research.</li>
+  <li><code>turn_queue</code>: headless delivery path. Queue while running, drain on <code>result</code>, cancel queued turns on delete.</li>
+  <li>Permission flow: <code>chat.permission_requested {agentId, requestId, tool, input, suggestions}</code> and the command <code>chat_answer_permission</code>. Status <code>awaitingPermission</code> reuses the existing agent status and attention plumbing.</li>
+  <li>Readiness: rename to <code>headless_readiness</code>. Claude needs the stream-json floor version (2.1.0 today; phase 0 may raise it).</li>
+</ul>
+<h4>2d. Transcript binding and attribution</h4>
+<ul>
+  <li>On the init frame, record <code>nativeSessionId</code> and the transcript path, then start the existing tail for the agent. Stream deltas go out as <code>turn.delta {agentId, nativeMessageId, text}</code>; the frontend drops them once the committed turn arrives.</li>
+  <li>Attribution: tool_use events with a file path inside a watched root record <code>path → chatId</code> for 10 minutes. The watcher looks this up on create.</li>
+</ul>
+<div class="review"><b>Self-review</b><ul>
+  <li>Claude writes the transcript as the turn progresses, but not necessarily at the same moment the stream emits. Expect a 100–500 ms window where the delta overlay and committed turn coexist. The overlay must be keyed by message id, not by position, or text appears twice.</li>
+  <li>An idle reap followed by a resume starts a new process, which may emit a fresh init and re-read settings. Check that <code>--resume</code> keeps the same session id. Otherwise every reap would fork the conversation.</li>
+  <li>Agents can write files with Bash (<code>cat &gt; x.md</code>). Attribution misses those, so they show as "Added outside qmux". Fallback: if exactly one chat in the canvas is running when an unattributed file appears, attribute it to that chat with a "likely" flag.</li>
+  <li>Two chats in the same folder can edit the same file. The card shows the last writer; the pill keeps the first creator. That is acceptable for v1, but say so in the UI.</li>
+  <li>The 200-turn cap per agent in <code>state.rs</code> also applies to chats. Scrolling back past it needs paging from the native transcript. Defer to phase 6; long research chats will hit it.</li>
+</ul></div>
+<p class="exit"><b>Exit:</b> Rust tests cover store round-trip and merge, watcher create/rename/delete, the driver against fake CLIs (as in <code>research_runtime</code> tests), and the queue path. A debug command can run a full chat with no UI.</p>
+</section>
+
+<section class="phase" id="p3">
+<h3>Phase 3 · Canvas shell <span class="size">≈2.5 weeks</span></h3>
+<ul>
+  <li><b>3a. Module layout:</b> <code>src/canvas/{CanvasStage,engine/,cards/,chrome/,store.ts,ops.ts,placement.ts}</code>. App.tsx mounts <code>&lt;CanvasStage canvasId&gt;</code> when the sidebar mode is Research. The sidebar shows the canvas index, with running and unseen dots as in the mock.</li>
+  <li><b>3b. Engine:</b> pan by trackpad scroll, space+drag or middle drag; zoom by pinch (WebKit gesture events), ⌘-scroll or ⌘+/−; <code>Shift-0</code> 100%, <code>Shift-1</code> fit, <code>Shift-2</code> selection. Drag cards by the header; select by click, shift-click and marquee; resize from the corner. Wheel over a scrollable card scrolls the card until it reaches its end.</li>
+  <li><b>3c. Top chrome:</b> canvas switcher, + menu (new chat, show a file from this folder, empty space), zoom menu, search, fit, sidebar toggle. The usage-limits slot stays empty (follow-up).</li>
+  <li><b>3d. File card:</b> header with filename, "New" badge, disabled Edit, ⋯ menu (reveal, open in default app, copy path, show source chat, remove from canvas). Body uses <code>TranscriptMarkdown</code>, live-reloads on change, and keeps scroll position across reloads. Has the source pill.</li>
+  <li><b>3e. Persistence wiring:</b> ops are batched per animation frame and sent with <code>baseRev</code>. Viewport saves on idle.</li>
+  <li><b>3f. Tokens:</b> <code>--canvas-bg</code>, <code>--space-bg</code>, <code>--node-*</code>, <code>--message-primary-bg/fg</code> (iMessage blue: <code>#0a7cff</code> light, <code>#0a84ff</code> dark), <code>--message-secondary-bg/fg</code> (<code>#e9e9eb</code> / <code>#26262a</code>) in <code>tokens.css</code> for both color themes. Card chrome goes in <code>src/styles/components/canvas-node.css</code>, and catalog entries in <code>?ui-catalog=1</code>.</li>
+</ul>
+<div class="review"><b>Self-review</b><ul>
+  <li>WKWebView may have magnification on. Pinch must be captured and <code>preventDefault</code>'d, or the whole webview zooms. Verify in the phase 0 spike, not here.</li>
+  <li>Text inside a scaled layer re-rasterizes on every zoom step. If phase 0 shows blur or jank, render at integer-ish zoom stops during gestures and snap to crisp afterwards.</li>
+  <li>Menus inside cards must portal out of the transformed layer, using the existing <code>PopoverPortal</code> and <code>useAnchoredPopover</code>, or they scale with the canvas.</li>
+  <li>Native Ghostty terminals never appear in canvas mode, so overlay-region registration is not needed. "Open a terminal beside this" switches to terminal mode.</li>
+</ul></div>
+<p class="exit"><b>Exit:</b> a canvas with file cards and spaces can be created, opened, panned, zoomed and rearranged, and it reloads identically after a restart.</p>
+</section>
+
+<section class="phase" id="p4">
+<h3>Phase 4 · Chat module <span class="size">≈3 weeks</span></h3>
+<ul>
+  <li><b>4a. Extract</b> the per-agent transcript projection out of App.tsx into <code>useAgentTranscript(agentId)</code>: turns, normalization, thinking state, queue, transcript notices. Make terminal mode use the same hook, so both surfaces stay identical.</li>
+  <li><b>4b. ChatCard:</b> header (harness icon that spins while working, title with inline rename, unread dot, folder chip "name +N", minimize, ⋯), status line (git branch, changes and behind count from <code>worktree_status</code> when in a repo; otherwise permission mode and model), <code>TurnOverlay variant="bubble"</code>, and the composer.</li>
+  <li><b>4c. Transcript parity:</b> user messages as right-aligned primary bubbles, assistant prose without a bubble, tool calls and activity groups collapsible, leading <code>&lt;tags&gt;</code> collapsed to a chip, "x ago" timestamps on the 30-second tick, interrupted and superseded states, links to files in this canvas jump to their card.</li>
+  <li><b>4d. Composer:</b> placeholder "Queue a message for when Claude is done" while running; Enter to send or queue, Shift-Enter for a newline, Esc to stop; queued messages as removable cards; attach (files as @path mentions, images as content blocks for Claude); model picker built on <code>LauncherSelect</code> (harness fixed after the first message, model switchable); MCP and skills stack from the init frame; dictation stubbed.</li>
+  <li><b>4e. Permission card:</b> Allow once, Always allow (written back through the CLI's own permission rules, using the suggestions in the request), Deny. The chat shows "Waiting for you" and the canvas dot turns attention-colored.</li>
+  <li><b>4f. ⋯ menu</b>, matching the screenshot: Mark as done, Rename…, Repeat a message…, Open a web page beside this (disabled, follow-up), Open a terminal beside this (shell pane in the chat's folder), Start a cloud session… (disabled), Permissions submenu, Delete conversation… with a confirmation that says files stay and the agent's history stays.</li>
+  <li><b>4g. First-message experience:</b> a new canvas opens with one chat centered and its composer focused. So does a canvas whose last chat was deleted. The default harness is the last one used, falling back to <code>preferredReadyAdapter</code>.</li>
+  <li><b>4h. Titles and attention:</b> title generated from the first message, completion sound and notification when the window is unfocused, running and unseen counts on the mode toggle.</li>
+</ul>
+<div class="review"><b>Self-review</b><ul>
+  <li><code>TurnOverlay</code> assumes it owns a tall pane: sticky user messages, a 132 px bottom pad for the floating composer, scroll stores keyed by pane. The bubble variant needs those as props. Budget time for this; it is the main coupling risk in phase 4.</li>
+  <li><code>linkActions</code> are pane-scoped (<code>linkActionsForPane</code>). Chats need a canvas-scoped implementation: open file → its card, open URL → system browser for now.</li>
+  <li>Splitting <code>NativeInput</code> risks regressions in terminal mode. Extract pure helpers first and leave terminal mode on the old component until the new composer is proven.</li>
+</ul></div>
+<p class="exit"><b>Exit:</b> multi-turn Claude and Codex chats run on the canvas with queueing, stopping, permissions and file cards appearing, and survive a restart.</p>
+</section>
+
+<section class="phase" id="p5">
+<h3>Phase 5 · Spaces, search, keyboard, undo <span class="size">≈1.5 weeks</span></h3>
+<ul>
+  <li><b>Spaces:</b> ⌘G groups the selection, ⇧⌘G ungroups, double-click a title to rename, drag a card into a space to add it, ⌥-drag out to remove, drag the title to move the whole space. A floating selection bar offers the same actions.</li>
+  <li><b>Search (⌘F):</b> chat titles, transcript text and file contents on the current canvas. Enter flies to the card.</li>
+  <li><b>Keyboard and a11y:</b> Tab moves between cards in reading order; arrow keys nudge the selection (Shift for 10×); Enter focuses a chat's composer; Escape clears the selection. Visible focus and ARIA labels on every card and control. Menus use <code>useListbox</code> and close on Tab.</li>
+  <li><b>Undo:</b> ⌘Z / ⇧⌘Z for layout ops only (move, resize, group, hide). Never for messages or files.</li>
+  <li><b>Shortcuts and Ghostty:</b> add every new ⌘ chord to the qmux classifier in <code>QmuxTerminalView.performKeyEquivalent</code>, and add <code>keybind …=unbind</code> for any of them Ghostty binds by default (check ⌘G, ⌘F and ⌘Z against the pinned Ghostty). Bare Shift-digit zooms only fire when no text field has focus.</li>
+</ul>
+<div class="review"><b>Self-review</b><ul>
+  <li>The user's message holds back "grouping of artifacts created inside a canvas" and also asks for selecting and grouping in v1. This plan reads it as: manual spaces in v1; automatic grouping and branching later. See <a href="#questions">question 8</a>.</li>
+</ul></div>
+<p class="exit"><b>Exit:</b> every interaction in the mock works in the app with a keyboard path.</p>
+</section>
+
+<section class="phase" id="p6">
+<h3>Phase 6 · Hardening and release prep <span class="size">≈2 weeks</span></h3>
+<ul>
+  <li>Performance budget: 10 chats and 150 file cards stay at 60 fps panning on an M1. Off-screen virtualization and the low-zoom summary mode do the work.</li>
+  <li>Transcript paging past 200 turns, loading older turns from the native file on scroll.</li>
+  <li>Recovery: CLI crash mid-turn (error row plus Retry), folder moved or deleted (the canvas shows "folder missing" with Locate…), metadata file corrupt (keep the bad copy as <code>.qmux-canvas.json.bad</code>, start fresh, tell the user), two qmux instances (the second opens read-only).</li>
+  <li>README and Settings → Agents: rename the "Research" column to "Canvas", stating which harnesses support it.</li>
+  <li>Manual QA script mirroring the mock's flows.</li>
+</ul>
+<p class="exit"><b>Exit:</b> a release candidate that can replace main's research mode.</p>
+</section>
+
+<p class="small"><b>Total:</b> about 14–15 weeks of focused work. Phases 3 and 4 can overlap once 2c is stable.</p>
+
+<h2 id="followups">Follow-ups (not in v1)</h2>
+<ul>
+  <li><b>Onboarding</b> that gets the user to validated working local agents: Claude, Codex, Gemini (through agy and through a Vertex API key).</li>
+  <li><b>Artifact highlights, branching and automatic grouping</b>, plus richer interactions inside the canvas. These get mocked as later iterations.</li>
+  <li><b>Links and pages on the canvas:</b> drag an HTML file or link onto the canvas, or paste a link, and it is added to a space.</li>
+  <li><b>Omnibox:</b> the first chat box becomes an omnibox. A pasted link is fetched, parsed with kepano's Defuddle, and placed as a base artifact. A later step lets the user build on and branch from it.</li>
+  <li><b>Usage limits</b> in the top bar, ideally each provider's real limits (Claude, Codex, and others).</li>
+  <li>Markdown editing (the Edit button), web page cards ("Open a web page beside this"), cloud sessions, dictation.</li>
+  <li>Codex through <code>app-server</code> for interactive approvals and mid-turn steering; ACP as a possible common protocol.</li>
+  <li>Handing a canvas chat off to a terminal TUI (<code>claude --resume</code>) with a lock, so only one side drives the session.</li>
+</ul>
+
+<h2 id="questions">Open questions</h2>
+<div class="q"><span class="n">1</span><b>Can a chat work in a folder other than the canvas folder?</b><span class="rec">Recommendation: yes. The screenshots show a chat in <code>full-app +1</code>. The canvas has a home folder for the metadata file; a chat defaults to it but may pick another folder at creation. Files written there are referenced by absolute path.</span></div>
+<div class="q"><span class="n">2</span><b>Metadata file name and git.</b><span class="rec">Recommendation: <code>.qmux-canvas.json</code> at the folder root. When the folder is inside a git repo, add it to <code>.git/info/exclude</code> (local, not committed) unless the user opts to share it.</span></div>
+<div class="q"><span class="n">3</span><b>Should the folder carry a transcript snapshot, so a canvas copied to another machine still shows its chats?</b><span class="rec">Recommendation: no for v1. Rely on native transcripts and store only session ids.</span></div>
+<div class="q"><span class="n">4</span><b>Recent Activity / Journal.</b> It is mounted only on the research surface. Keep it as its own view, or delete it with research?<span class="rec">Recommendation: delete, after an export of the journal entries to Markdown. Links and notes become canvas artifacts in the links follow-up.</span></div>
+<div class="q"><span class="n">5</span><b>Legacy research data:</b> back up and ignore, or convert each tree into a canvas folder?<span class="rec">Recommendation: back up in phase 1; build a converter only if you have trees worth keeping. It costs about 3 days.</span></div>
+<div class="q"><span class="n">6</span><b>Codex in v1 without interactive approvals</b> (sandbox choice only), or wait for <code>app-server</code>?<span class="rec">Recommendation: ship exec in v1 and move to app-server later.</span></div>
+<div class="q"><span class="n">7</span><b>Opening an existing folder with many .md files.</b><span class="rec">Recommendation: place nothing automatically; offer them from + → "Show a file from this folder".</span></div>
+<div class="q"><span class="n">8</span><b>Scope of grouping in v1.</b><span class="rec">Recommendation: manual spaces (select, ⌘G, rename, move) in v1. Automatic and semantic grouping waits for the artifact follow-up.</span></div>
+
+<h2 id="reviews">Review log</h2>
+<div class="pending">Four focused reviews (feature parity, feasibility in several passes, UX and design, architecture) and an adversarial round (frontend, backend, product, architecture, interoperability, CLI usage and terms of service) are running against this draft. Their findings and the resulting changes will be recorded here.</div>
+</main>
+</div>
