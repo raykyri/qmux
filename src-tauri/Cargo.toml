@@ -16,6 +16,15 @@ path = "src/main.rs"
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.dev.build-override]
+debug = 0
+
 [profile.release]
 lto = "thin"
 codegen-units = 16
