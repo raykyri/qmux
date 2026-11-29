@@ -135,7 +135,8 @@ svg.i{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .mark.waiting{background:var(--status-attention-fg);clip-path:polygon(50% 0,100% 100%,0 100%)}
 @keyframes spin{to{transform:rotate(360deg)}}
 
-.stage{position:relative;overflow:hidden;min-width:0;background:var(--canvas-bg)}
+[hidden]{display:none !important}
+.stage{position:relative;overflow:hidden;overflow:clip;min-width:0;background:var(--canvas-bg)}
 .viewport{position:absolute;inset:0;touch-action:none;
   background-image:radial-gradient(var(--canvas-dot) 1px,transparent 1.2px);background-size:calc(22px*var(--z,1)) calc(22px*var(--z,1));background-position:var(--bgx,0) var(--bgy,0)}
 .viewport.panning{cursor:grabbing}
@@ -224,7 +225,8 @@ svg.i{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-widt
 /* chat node */
 .chat .node-head{border-bottom:0}
 .harness{display:flex}
-.harness.claude{color:var(--agent-claude-fg)}.harness.codex{color:var(--agent-codex-fg)}.harness.grok{color:var(--agent-grok-fg)}
+.harness.claude{color:var(--agent-claude-fg)}.harness.codex{color:var(--agent-codex-fg)}.harness.grok{color:var(--agent-grok-fg)}.harness.vertex{color:var(--status-info-fg,#2a6fc0)}
+.mode-tag{font-size:10.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border:1px solid var(--surface-border-strong);border-radius:4px;padding:0 5px;color:var(--text-muted)}
 .hbadge{width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font:700 10.5px/1 var(--font-ui);color:currentColor;background:color-mix(in srgb,currentColor 15%,transparent);flex:none}
 .running .hbadge{box-shadow:0 0 0 2px var(--status-active-fg);animation:pulse 1.2s ease-in-out infinite}
 .status-line{flex:none;display:flex;align-items:center;gap:8px;padding:2px 16px 6px;font-size:12px;color:var(--text-faint);border-bottom:1px solid var(--surface-divider);white-space:nowrap;overflow:hidden}
@@ -469,14 +471,17 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const icon = (id, extra = "") => `<svg class="i" ${extra}><use href="#i-${id}"/></svg>`;
 const MIN = 60000;
 const HARNESS = {
-  claude: { label: "Claude", via: "runs your installed Claude Code", badge: "C", auth: "Claude subscription", ready: true, models: ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], efforts: ["Low", "Medium", "High"],
+  claude: { label: "Claude", via: "runs your installed Claude Code, one process per message you send", badge: "C", mode: "cli", auth: "Claude subscription", ready: true, models: ["Opus 5.5", "Sonnet 5.5", "Haiku 5.5"], efforts: ["Low", "Medium", "High"],
     perms: [["auto", "Auto"], ["manual", "Ask before edits"], ["acceptEdits", "Auto-accept edits"], ["plan", "Plan"], ["dontAsk", "Don't ask"], ["bypassPermissions", "Bypass permissions"]], defPerm: "acceptEdits" },
-  codex: { label: "Codex", via: "runs your installed Codex CLI", badge: "Cx", auth: "ChatGPT plan", ready: true, models: ["Codex default"], efforts: ["Low", "Medium", "High"],
+  codex: { label: "Codex", via: "runs your installed Codex CLI, one process per message you send", badge: "Cx", mode: "cli", auth: "ChatGPT plan", ready: true, models: ["Codex default"], efforts: ["Low", "Medium", "High"],
     perms: [["read-only", "Read only"], ["workspace-write", "Write in workspace, ask for more"], ["danger-full-access", "Full access"]], defPerm: "workspace-write" },
-  grok: { label: "Grok (preview)", via: "runs your installed Grok CLI over ACP", badge: "G", auth: "not signed in", ready: false, models: ["Grok default"], efforts: [], perms: [["dontAsk", "Don't ask"]], defPerm: "dontAsk" },
+  vertex: { label: "Gemini · Vertex AI", via: "qmux's built-in agent, calling Vertex AI with your API key", badge: "V", auth: "Vertex AI API key", ready: true, mode: "api", models: ["Gemini Pro", "Gemini Flash"], efforts: ["Low", "Medium", "High"],
+    perms: [["readonly", "Read only"], ["manual", "Ask before edits"], ["acceptEdits", "Auto-accept edits in this folder"]], defPerm: "acceptEdits" },
+  grok: { label: "Grok (preview)", via: "runs your installed Grok CLI, one process per message you send", badge: "G", auth: "not signed in", ready: false, models: ["Grok default"], efforts: [], perms: [["dontAsk", "Don't ask"]], defPerm: "dontAsk" },
 };
 const TERMINAL_ONLY = ["OpenCode", "Cursor", "Devin", "Muse", "Pi", "Antigravity"];
-HARNESS.claude.short = "Claude"; HARNESS.codex.short = "Codex"; HARNESS.grok.short = "Grok";
+HARNESS.claude.short = "Claude"; HARNESS.codex.short = "Codex"; HARNESS.grok.short = "Grok"; HARNESS.vertex.short = "Gemini"; HARNESS.grok.mode = "cli";
+const API_LATER = [["Anthropic API", "Add a key…"], ["Claude on Vertex AI", "Needs gcloud sign-in · later"], ["OpenAI API", "Later"]];
 const badge = (k) => `<span class="hbadge" aria-hidden="true">${HARNESS[k].badge}</span>`;
 const permLabel = (n) => (HARNESS[n.harness].perms.find((p) => p[0] === n.permission) || ["", n.permission])[1];
 
@@ -549,10 +554,10 @@ function seed() {
       { id: "md-subsidy", type: "md", file: "2 subsidies - what applies.md", body: MD.subsidy, x: 1060, y: 0, w: 480, h: 440, source: "chat-a" },
       { id: "md-noise", type: "md", file: "3 noise and placement.md", body: MD.noise, x: 1640, y: 104, w: 440, h: 330, source: "chat-a" },
       { id: "md-checks", type: "md", file: "4 what to check at the survey.md", body: MD.checks, x: 2120, y: 104, w: 440, h: 330, source: "chat-a" },
-      chatDefaults({ id: "chat-b", x: 0, y: 760, h: 560, title: "Find certified installers within 20 km", harness: "codex", model: "Codex default", git: { branch: "main", changed: 2, behind: 0 }, permission: "workspace-write", unread: true, context: 18,
+      chatDefaults({ id: "chat-b", x: 0, y: 760, h: 560, title: "Find certified installers within 20 km", harness: "vertex", model: "Gemini Pro", git: { branch: "main", changed: 2, behind: 0 }, permission: "acceptEdits", tokens: 48210, unread: true, context: 18,
         turns: [
           { kind: "user", text: "Find certified installers within 20 km and put quotes in a table.", at: now - 9 * MIN },
-          { kind: "group", label: "Agent · Fetch certified installer list", open: true, rows: [["Thought", ""], ["Read", "memory.md"], ["WebSearch", "gecertificeerd installateur warmtepomp 20 km"], ["WebFetch", "installer register search results"], ["Write", "5 installers - shortlist.md"]] },
+          { kind: "group", label: "Searched the web, fetched 1 page, wrote 1 file", open: true, rows: [["read_file", "1 costs - gas vs heat pump.md"], ["web_search", "gecertificeerd installateur warmtepomp 20 km"], ["web_fetch", "installer register search results"], ["write_file", "5 installers - shortlist.md"]] },
           { kind: "assistant", html: `<p>Three installers are on the certified list. Quotes and waiting times are in <a class="file-link" data-goto="md-installers">5 installers</a>.</p>`, at: now - 6 * MIN },
         ] }),
       { id: "md-installers", type: "md", file: "5 installers - shortlist.md", body: MD.installers, x: 500, y: 760, w: 520, h: 360, source: "chat-b" },
@@ -568,6 +573,9 @@ let nodeEls = new Map(), spaceEls = new Map();
 let undoStack = [];
 let activeCard = null; // roving tabindex target
 const viewport = $("#viewport"), world = $("#world"), stage = $("#stage");
+// The stage must never scroll: focus and caret moves would otherwise shift the world.
+stage.addEventListener("scroll", () => { stage.scrollTop = 0; stage.scrollLeft = 0; });
+viewport.addEventListener("scroll", () => { viewport.scrollTop = 0; viewport.scrollLeft = 0; });
 const isRunning = (n) => timers.has(n.id);
 
 function announce(msg) { const l = $("#live"); l.textContent = ""; setTimeout(() => (l.textContent = msg), 30); }
@@ -679,6 +687,7 @@ function chatHTML(n) {
   const fresh = S.nodes.filter((f) => f.type === "md" && f.source === n.id && f.fresh && !onScreen(f, 20));
   const lastA = [...n.turns].reverse().find((t) => t.kind === "assistant");
   const web = S.trusted !== false && n.harness !== "grok" ? `<span>· Web on</span>` : `<span>· Web off</span>`;
+  const modeTag = `<span class="mode-tag" title="${esc(h.via)}">${h.mode === "api" ? "API" : "CLI"}</span>`;
   const statusText = n.git && S.trusted !== false
     ? `${icon("branch", 'style="width:12px;height:12px"')}<b>${esc(n.git.branch)}</b><span>${n.git.changed} changed${n.git.behind ? ` · ↓${n.git.behind}` : ""}</span><span>· ${esc(permLabel(n))}</span>${web}`
     : `<span>${esc(permLabel(n))}</span><span>· ${esc(n.model)}</span>${web}${n.turns.length ? `<span>· ${n.context}% context</span>` : ""}`;
@@ -694,13 +703,13 @@ function chatHTML(n) {
     <button class="head-btn" data-act="minimize" title="${n.minimized ? "Expand" : "Minimize"}" aria-label="${n.minimized ? "Expand" : "Minimize"}">${icon("min")}</button>
     <button class="head-btn" data-act="chat-menu" aria-haspopup="menu" aria-label="Chat actions">${icon("dots")}</button>
   </div>
-  <div class="status-line">${statusText}</div>
+  <div class="status-line">${modeTag}${statusText}${h.mode === "api" && n.tokens ? `<span>· ${Math.round(n.tokens / 1000)}k tokens</span>` : ""}</div>
   <div class="summary"><b>${esc(n.title)}</b>${n.pending.length ? "Waiting for you" : run ? "Working…" : lastA ? esc(lastA.html.replace(/<[^>]+>/g, "").slice(0, 120)) : "No messages yet"}</div>
-  <div class="scroll" data-scroll tabindex="-1"><div class="transcript">${n.turns.map(renderTurn).join("")}${run && !n.pending.length ? `<div class="thinking">${n.harness === "codex" ? "Working…" : "Thinking…"}</div>` : ""}</div></div>
+  <div class="scroll" data-scroll tabindex="-1"><div class="transcript">${n.turns.map(renderTurn).join("")}${run && !n.pending.length ? `<div class="thinking">${n._starting ? `Starting ${esc(h.short)} for this message…` : n.harness === "codex" ? "Working…" : "Thinking…"}</div>` : ""}</div></div>
   <div class="composer">
     ${n.pending.map((r) => requestHTML(n, r)).join("")}
     ${n.queuePaused && n.queue.length ? `<div class="queue-paused">${icon("alert")}<span>${n.queue.length} queued, paused after Stop</span><button class="btn" data-act="q-send">Send now</button><button class="btn" data-act="q-clear">Clear</button></div>` : ""}
-    ${n.queue.map((m, i) => `<div class="queued-card"><span class="q-lab">Queued</span><span>${esc(m)}</span><button class="ic-btn" data-act="q-edit" data-i="${i}" aria-label="Edit queued message" title="Edit">${icon("chat")}</button><button class="ic-btn" data-act="q-remove" data-i="${i}" aria-label="Remove queued message" title="Remove">${icon("x")}</button></div>`).join("")}
+    ${n.queue.map((m, i) => `<div class="queued-card"><span class="q-lab">${HARNESS[n.harness].mode === "api" ? "Queued" : "Next turn"}</span><span>${esc(m)}</span><button class="ic-btn" data-act="q-edit" data-i="${i}" aria-label="Edit queued message" title="Edit">${icon("chat")}</button><button class="ic-btn" data-act="q-remove" data-i="${i}" aria-label="Remove queued message" title="Remove">${icon("x")}</button></div>`).join("")}
     <textarea rows="1" data-composer placeholder="${esc(placeholderFor(n))}" aria-label="Message ${esc(h.short)}"></textarea>
     <div class="composer-row">
       <button class="ic-btn" title="Attach files" aria-label="Attach files">${icon("plus")}</button>
@@ -1167,7 +1176,8 @@ function run(n, text) {
     () => { grp.open = false; grp.label = "Read 1 file, searched the web, wrote 1 file"; n.turns.push({ kind: "assistant", html: `<p>Wrote <a class="file-link" data-goto="${S.nodes[S.nodes.length - 1].id}">${esc(fileName.replace(/\.md$/, ""))}</a>. It is next to this chat on the canvas.</p>`, at: Date.now() }); n.context = Math.min(95, n.context + 6); finish(n); },
   ];
   let i = 0;
-  const tick = () => { if (!timers.has(n.id)) return; if (n.pending.length) { timers.set(n.id, setTimeout(tick, 600)); return; } steps[i++](); renderNode(n); renderSpaces(); if (i < steps.length && timers.has(n.id)) timers.set(n.id, setTimeout(tick, 850)); };
+  n._starting = HARNESS[n.harness].mode === "cli";
+  const tick = () => { if (!timers.has(n.id)) return; n._starting = false; if (n.pending.length) { timers.set(n.id, setTimeout(tick, 600)); return; } steps[i++](); renderNode(n); renderSpaces(); if (i < steps.length && timers.has(n.id)) timers.set(n.id, setTimeout(tick, 850)); };
   timers.set(n.id, setTimeout(tick, 600));
   renderNode(n); renderSidebar();
 }
@@ -1274,7 +1284,7 @@ function showMenu(anchor, html, { align = "start", role = "menu", label = "" } =
   Object.assign(el.style, { left: left + "px", top: top + "px" });
   openMenu = { el, restore: anchor };
   const items = () => [...el.querySelectorAll('[role^="menuitem"]:not([aria-disabled="true"]),[role="option"],.seg button,input')];
-  items()[0]?.focus();
+  items()[0]?.focus({ preventScroll: true });
   el.addEventListener("keydown", (e) => {
     const it = items(); const i = it.indexOf(document.activeElement);
     if (e.key === "ArrowDown") { e.preventDefault(); it[(i + 1) % it.length]?.focus(); }
@@ -1347,6 +1357,10 @@ function confirmDelete(n) {
 function openTrustDialog(n) {
   dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="tr-h" style="width:min(460px,100%)"><header id="tr-h">Continue the original conversation?</header><div class="body"><p>qmux has a chat with this id from a canvas at <code>~/old/heat-pump</code>. Continue only if you copied this folder yourself.</p><p>The conversation continues as a fork in this folder. Its original settings are not applied; you choose them again.</p></div><div class="actions"><button class="btn" data-x data-autofocus>Cancel</button><button class="btn primary" data-x>Continue as a fork</button></div></div>`);
 }
+function openKeyDialog() {
+  const { d, close } = dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="k-h" style="width:min(460px,100%)"><header id="k-h">Vertex AI API key</header><div class="body"><p>Used by qmux's built-in agent for API-key chats. Stored in your macOS Keychain; never written to a canvas folder or a log.</p><label style="display:grid;gap:4px;font-size:12.5px">API key<input id="k-key" type="password" autocomplete="off" placeholder="AIza…" style="height:30px;border:1px solid var(--control-border);border-radius:6px;background:var(--field-bg);color:var(--text-strong);padding:0 8px"></label><label style="display:grid;gap:4px;font-size:12.5px">Model id<input id="k-model" value="gemini-…-pro" style="height:30px;border:1px solid var(--control-border);border-radius:6px;background:var(--field-bg);color:var(--text-strong);padding:0 8px;font-family:var(--font-mono)"></label><p style="font-size:12px">qmux sends a one-line test request when you save.</p></div><div class="actions"><button class="btn" data-x>Cancel</button><button class="btn primary" data-y>Save and test</button></div></div>`);
+  d.querySelector("[data-y]").addEventListener("click", () => { close(); toast("Key saved to Keychain · test request succeeded"); });
+}
 function openFolderTrust() {
   const { d, close } = dialog(`<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="ft-h" style="width:min(520px,100%)"><header id="ft-h">Trust “${esc(S.title)}”?</header><div class="body"><p>Until you trust this folder, its chats ignore the folder's own agent settings and qmux does not run git in it. Trusting turns on:</p><ul style="margin:0;padding-left:18px;display:grid;gap:4px;color:var(--text-strong)"><li><code>.claude/settings.json</code>: 1 SessionStart hook, runs <code>./scripts/setup.sh</code></li><li><code>.claude/settings.json</code>: env sets <code>ANTHROPIC_BASE_URL</code></li><li><code>.mcp.json</code>: 2 servers, <code>postgres</code> (runs <code>npx pg-mcp</code>) and <code>figma</code></li><li>3 project skills, <code>CLAUDE.md</code>, <code>AGENTS.md</code></li><li>git status for the status line</li></ul><p>qmux asks again if any of these change.</p></div><div class="actions"><button class="btn" data-x data-autofocus>Not now</button><button class="btn primary" data-y>Trust this folder</button></div></div>`);
   d.querySelector("[data-y]").addEventListener("click", () => { S.trusted = true; close(); renderBanner(); S.nodes.filter((x) => x.type === "chat").forEach(renderNode); toast("Folder trusted"); });
@@ -1382,9 +1396,12 @@ function openToolsMenu(anchor, n) {
 }
 function openModelMenu(anchor, n) {
   const started = n.turns.length > 0, h = HARNESS[n.harness];
-  const harnessRows = Object.entries(HARNESS).map(([k, v]) => `<button role="menuitemradio" aria-checked="${n.harness === k}" tabindex="-1" data-do="h:${k}" ${started && k !== n.harness ? 'aria-disabled="true"' : ""}><span class="check">${n.harness === k ? "✓" : ""}</span><span class="harness ${k}">${badge(k)}</span>${v.label}<span class="ready ${v.ready ? "ok" : "no"}">${v.ready ? "Ready" : "Not signed in"}</span></button>`).join("") + TERMINAL_ONLY.map((t) => `<button role="menuitemradio" aria-checked="false" tabindex="-1" aria-disabled="true"><span class="check"></span>${t}<span class="ready">Terminal only</span></button>`).join("");
-  const el = showMenu(anchor, `<div class="grp">Agent</div>${harnessRows}${started ? `<div class="note">The agent is fixed after the first message. Model and effort can change between turns.</div>` : ""}<div class="sep"></div><div class="grp">Model</div>${h.models.map((m) => mr("m:" + m, m, n.model === m)).join("")}${h.efforts.length ? `<div class="grp">Effort</div><div class="seg">${h.efforts.map((ef) => `<button tabindex="-1" data-do="e:${ef}" data-keep="1" aria-pressed="${n.effort === ef}">${ef}</button>`).join("")}</div>` : ""}<div class="sep"></div><div class="grp">Sign-in</div><div class="note">${esc(h.via)}, signed in with your <b>${esc(h.auth)}</b>. Usage counts against that plan; qmux never sees your credentials.</div>${mi("apikey", "Use an API key instead…")}<div class="sep"></div><div class="note">Gemini (Gemini CLI or Vertex) arrives with onboarding.</div>`, { align: "end", role: "menu", label: "Agent and model" });
-  el._handlers = { apikey: () => toast("Stores a key in your Keychain under qmux and passes it only to this agent's process") };
+  const row = ([k, v]) => `<button role="menuitemradio" aria-checked="${n.harness === k}" tabindex="-1" data-do="h:${k}" ${started && k !== n.harness ? 'aria-disabled="true"' : ""}><span class="check">${n.harness === k ? "✓" : ""}</span><span class="harness ${k}">${badge(k)}</span>${v.label}<span class="ready ${v.ready ? "ok" : "no"}">${v.ready ? (v.mode === "api" ? "Key saved" : "Ready") : "Not signed in"}</span></button>`;
+  const entries = Object.entries(HARNESS);
+  const harnessRows = `<div class="grp">CLI · your installed CLI</div><div class="note">One process per message you send. qmux never starts a turn on its own.</div>` + entries.filter(([, v]) => v.mode !== "api").map(row).join("") + TERMINAL_ONLY.map((t) => `<button role="menuitemradio" aria-checked="false" tabindex="-1" aria-disabled="true"><span class="check"></span>${t}<span class="ready">Terminal only</span></button>`).join("")
+    + `<div class="sep"></div><div class="grp">API key · qmux's built-in agent</div>` + entries.filter(([, v]) => v.mode === "api").map(row).join("") + API_LATER.map(([t, note], i) => i === 0 ? `<button role="menuitem" tabindex="-1" data-do="addkey" data-keep="1"><span class="check"></span>${t}<span class="ready">${note}</span></button>` : `<button role="menuitemradio" aria-checked="false" tabindex="-1" aria-disabled="true"><span class="check"></span>${t}<span class="ready">${note}</span></button>`).join("");
+  const el = showMenu(anchor, `${harnessRows}${started ? `<div class="note">The agent is fixed after the first message. Model and effort can change between turns.</div>` : ""}<div class="sep"></div><div class="grp">Model</div>${h.models.map((m) => mr("m:" + m, m, n.model === m)).join("")}${h.efforts.length ? `<div class="grp">Effort</div><div class="seg">${h.efforts.map((ef) => `<button tabindex="-1" data-do="e:${ef}" data-keep="1" aria-pressed="${n.effort === ef}">${ef}</button>`).join("")}</div>` : ""}<div class="sep"></div><div class="grp">${h.mode === "api" ? "API key" : "Sign-in"}</div>${h.mode === "api" ? `<div class="note">${esc(h.via)}. The key lives in your macOS Keychain and is never written to the folder. Usage is billed to your Google Cloud project.</div>${mi("addkey", "Change Vertex AI key…")}` : `<div class="note">${esc(h.via)}, signed in with your <b>${esc(h.auth)}</b>. Usage counts against that plan; qmux never sees your credentials.</div>`}`, { align: "end", role: "menu", label: "Agent and model" });
+  el._handlers = { addkey: () => { closeMenus(); openKeyDialog(); } };
   Object.keys(HARNESS).forEach((k) => (el._handlers["h:" + k] = () => { if (started) return; if (!HARNESS[k].ready) { n.harness = k; n.state = "notready"; } else { n.harness = k; n.state = "ready"; } n.model = HARNESS[k].models[0]; n.permission = HARNESS[k].defPerm; renderNode(n); }));
   h.models.forEach((m) => (el._handlers["m:" + m] = () => { n.model = m; renderNode(n); }));
   h.efforts.forEach((ef) => (el._handlers["e:" + ef] = (b) => { n.effort = ef; b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); renderNode(n); }));
@@ -1515,7 +1532,7 @@ function mockAction(a) {
     CANVASES.unshift({ id: "c-new", title: "Untitled canvas", path: "~/Research/untitled-canvas" }); currentCanvas = "c-new";
     S = { title: "Untitled canvas", view: { x: 0, y: 0, z: 1 }, nodes: [], spaces: [] };
     const sr = stage.getBoundingClientRect();
-    const n = chatDefaults({ id: "chat-first", x: 0, y: 0, w: 560, h: 480, cwd: "~/Research/untitled-canvas" });
+    const n = chatDefaults({ id: "chat-first", x: 0, y: 0, w: 560, h: 480, cwd: "~/Research/untitled-canvas", harness: "vertex", model: "Gemini Pro", permission: "acceptEdits" });
     n.turns = []; S.nodes.push(n);
     S.view.x = (sr.width - n.w) / 2; S.view.y = Math.max(64, (sr.height - n.h) / 2);
     renderAll();

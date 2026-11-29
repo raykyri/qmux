@@ -126,30 +126,32 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 </nav>
 
 <main>
-<p class="meta"><span class="status">Draft 3 · after 12 reviews</span><span>Codename session-neo</span><span>Branch <code>claude/neo</code></span><span>28 Nov 2026</span></p>
+<p class="meta"><span class="status">Draft 4 · two chat modes</span><span>Codename session-neo</span><span>Branch <code>claude/neo</code></span><span>29 Nov 2026</span></p>
 <h1>Session Neo: research mode as an agent canvas</h1>
 <p class="lede">Replace qmux's research mode with an infinite canvas. Agent chats float on it, and the Markdown files those agents write appear beside them as cards. Each canvas is a folder. Shared layout lives in a hidden file in that folder; anything that grants an agent power stays on this machine.</p>
 
-<div class="cta"><a class="btn" href="mock.html">Open the interactive mock</a><p>Pan with the trackpad, pinch or ⌘-scroll to zoom, drag cards by their header, drag on empty canvas to select, ⌘G to group. The mock controls (bottom right) show request cards, an untrusted folder, a copied canvas, an expired session, a signed-out agent, a crash, and the first-open state. The list button opens the outline.</p></div>
+<div class="cta"><a class="btn" href="https://claude.ai/artifact/L7XtVpVke8f5TudDpdJuSA" target="_blank" rel="noopener">Open the interactive mock</a><p>Pan with the trackpad, pinch or ⌘-scroll to zoom, drag cards by their header, drag on empty canvas to select, ⌘G to group. The mock controls (bottom right) show request cards, an untrusted folder, a copied canvas, an expired session, a signed-out agent, a crash, and the first-open state. The list button opens the outline. The model picker on any chat shows both modes: CLI and API key.</p></div>
 
 <section class="you" id="you">
 <h2>Decisions for you</h2>
 <p class="small">The reviews raised questions that a plan can't settle. Each has a recommendation; the plan below assumes it until you say otherwise.</p>
-<div class="q"><span class="n">A</span><b>Claude on a subscription login, driven headless.</b> Anthropic's docs say third-party apps may not "offer claude.ai login or rate limits" and that developers "should use API key authentication", but also that nothing prevents "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription". Canvas chats sit between the two. Research mode already does this today.<span class="rec">Recommendation: before phase 3, ask Anthropic in writing whether qmux's model (unmodified installed binary, the user's own sign-in through Anthropic's flow, qmux never touches tokens) is permitted. Ship an "Use an API key instead" option in v1, label the agent "Claude", not "Claude Code", and drop the spark logo from canvas chrome. If the answer is no, Claude on the canvas requires an API key. Sources: <a href="https://code.claude.com/docs/en/legal-and-compliance">legal and compliance</a>, <a href="https://code.claude.com/docs/en/agent-sdk/overview">Agent SDK overview</a>.</span></div>
+<div class="q"><span class="n">A</span><b>Claude on a subscription login, driven headless.</b> <span class="tag keep">Decided 29 Nov</span> CLI mode runs strictly turn by turn: one CLI process per message the user sends, nothing started by qmux on its own. Automation lives in API-key mode. The background: Anthropic's docs say third-party apps may not "offer claude.ai login or rate limits" and that developers "should use API key authentication", but also that nothing prevents "an end user from signing in to the unmodified Claude Code binary with their own Claude subscription". Canvas chats sit between the two. Research mode already does this today.<span class="rec">Still recommended: ask Anthropic in writing before CLI mode ships whether a turn-by-turn CLI mode (unmodified installed binary, the user's own sign-in, one process per message the user sends) is fine, label the agent "Claude" rather than "Claude Code", and drop the spark logo. If the answer is no, Claude moves to API-key mode only. Sources: <a href="https://code.claude.com/docs/en/legal-and-compliance">legal and compliance</a>, <a href="https://code.claude.com/docs/en/agent-sdk/overview">Agent SDK overview</a>.</span></div>
 <div class="q"><span class="n">B</span><b>Gemini through agy.</b> The Antigravity terms call "using the Service in connection with products not provided by us" a breach that can suspend both Antigravity and Gemini CLI accounts.<span class="rec">Recommendation: drop agy from the onboarding follow-up; do Gemini through Gemini CLI (Google login or API key) and Vertex. Keep the existing Antigravity terminal adapter only after you decide it is acceptable. Source: <a href="https://antigravity.google/terms">Antigravity terms</a>.</span></div>
 <div class="q"><span class="n">C</span><b>Web access by default.</b> Research today searches and fetches without asking. Security wants Codex network off and every web fetch reviewed, because a prompt-injected page can exfiltrate through a fetch URL.<span class="rec">Recommendation: in trusted folders, Claude WebSearch and WebFetch are allowed and Codex uses its cached web search, with "Web on" shown in the status line and a per-canvas switch. Untrusted folders have web off.</span></div>
 <div class="q"><span class="n">D</span><b>Recent Activity / Journal.</b> It appears only on the research screen and is deleted with it.<span class="rec">Recommendation: export entries to Markdown at cutover, keep <code>journal.rs</code>'s link and tweet fetching for the links follow-up, delete the pane.</span></div>
 <div class="q"><span class="n">E</span><b>The Edit button.</b> You asked for a stub. Reviewers called a disabled button on every card a dead end.<span class="rec">Recommendation: keep the stub as asked, and add "Open in editor" to the card's ⋯ menu; live reload picks up outside edits.</span></div>
+<div class="q"><span class="n">G</span><b>Queued messages in CLI mode.</b> "Queue a message for when Claude is done" sends a message the user wrote when the current turn ends. Each turn is still one message the user sent, but qmux starts it.<span class="rec">Recommendation: allow it, because the user explicitly scheduled that message, and mark the card "Next turn". The stricter option, a "Send" click when the turn ends, is a setting.</span></div>
+<div class="q"><span class="n">H</span><b>Which models on Vertex.</b> Vertex AI takes API keys for Google's own models (Gemini); Claude on Vertex needs Google Cloud credentials (gcloud sign-in or a service account), not an API key.<span class="rec">Recommendation: test API-key mode with Gemini on Vertex and an API key; add Claude on Vertex with gcloud credentials as the next provider.</span></div>
 <div class="q"><span class="n">F</span><b>Name.</b> The draft said both "Research" and "Canvas".<span class="rec">Recommendation: the mode stays "Research" in the toggle; its documents are "canvases" everywhere else, including Settings.</span></div>
 </section>
 
 <h2 id="summary">Summary</h2>
 <ul>
   <li><b>Hard cutover, at release time.</b> Foundations land on main first. The canvas is built on main behind a flag while research keeps shipping. Research is deleted, and state migrated, in the release that turns the canvas on. Nothing new imports research code, which a test enforces, so the rebuild is still from scratch. Releases never stop.</li>
-  <li><b>A thin slice by week 10.</b> Claude-only chats, file cards and a basic canvas, used internally for two weeks before the rest is built. Phase 0 already tests the riskiest product assumption: that agents, given canvas instructions, actually write their answers as Markdown files.</li>
-  <li><b>Headless chats with a qmux-owned record.</b> Claude runs as one stream-json process per chat; Codex runs <code>app-server</code>, which gives approvals and streaming. Each chat's queue lives in the runtime, not the PTY queue. qmux keeps its own copy of every transcript, because Claude deletes sessions after 30 days.</li>
+  <li><b>A thin slice by week 10.</b> API-key chats on Vertex, file cards and a basic canvas, used internally for two weeks before the rest is built. Starting with API-key mode keeps the alpha clear of the CLI terms question. Phase 0 already tests the riskiest product assumption: that agents, given canvas instructions, actually write their answers as Markdown files.</li>
+  <li><b>Two chat modes.</b> <b>CLI mode</b> runs the user's installed Claude, Codex or Grok CLI strictly turn by turn: one process per message the user sends, which exits when the turn ends. qmux never starts a CLI turn on its own. <b>API-key mode</b> is qmux's own agent calling a model API with the user's key; that is where automation (retries, titles, longer loops) lives. Vertex AI with an API key is the first provider and the test target. qmux keeps its own copy of every transcript in both modes.</li>
   <li><b>Folders are untrusted until the user says otherwise.</b> Until then a chat ignores the folder's own <code>.claude/</code> settings, hooks and <code>.mcp.json</code>, git is not run there, and settings never travel in the folder file.</li>
-  <li><b>About 22–24 weeks</b> for one engineer working with agents, with an internal alpha around week 10. Draft 2 said 19–21; the adversarial round added the trust model, transcript mirroring, crash supervision, the Codex app-server driver and the migration work.</li>
+  <li><b>About 23–25 weeks</b> for one engineer working with agents, with an internal alpha around week 10. Draft 3 said 22–24: the built-in agent adds about three weeks, and dropping long-lived CLI processes removes about two (no reaper, slot cap, background-work state or long-lived app-server).</li>
 </ul>
 
 <h2 id="decisions">Architecture decisions</h2>
@@ -203,27 +205,51 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 </figure>
 
 <div class="card decision">
-<h4>D1. Headless drivers: Claude stream-json, Codex app-server</h4>
-<p><b>Claude:</b> one long-lived <code>claude -p --input-format stream-json --output-format stream-json</code> per active chat, on the control protocol <code>claude_sdk.rs</code> already speaks, extended with <code>set_model</code>, <code>set_permission_mode</code>, <code>updatedPermissions</code>/<code>updatedInput</code> replies and content-array messages. qmux mints the session id (<code>--session-id</code>), so the transcript path is known before spawn. <code>--replay-user-messages</code> acknowledges each delivered message. Canvas instructions go in through <code>--append-system-prompt</code>.</p>
-<p><b>Codex:</b> one long-lived <code>codex app-server</code> per active chat (stdio JSON-RPC in the user's own binary): <code>thread/start</code>, <code>thread/resume</code>, <code>turn/start</code>, <code>turn/interrupt</code>, agent-message deltas and command/file-change approval requests that map onto the same request cards as Claude. Draft 2's per-turn <code>exec</code> lost approvals, streaming and steering, and restarted MCP servers every turn; OpenAI's docs describe app-server as the interface for rich clients.</p>
-<p><b>Grok and the rest:</b> a generic ACP driver (Agent Client Protocol) runs Grok through <code>grok agent stdio</code> if it passes a phase 0 conformance test (prompt, cancel, permission, and mapping the ACP session to a native transcript); otherwise Grok is "Terminal only" in v1. The other adapters stay "Terminal only" in v1 and become candidates for the same driver later. Antigravity never gets a headless driver (decision B).</p>
+<h4>D0. Two chat modes</h4>
+<p>Every chat picks a mode before its first message; the agent picker groups agents by mode (see the mock).</p>
+<div class="tbl"><table>
+<tr><th></th><th>CLI mode</th><th>API-key mode</th></tr>
+<tr><td>What runs</td><td>The user's installed Claude, Codex or Grok CLI, unmodified</td><td>qmux's built-in agent loop, in Rust</td></tr>
+<tr><td>Auth</td><td>The CLI's own sign-in (or the CLI's own API-key variable)</td><td>A provider API key in the macOS Keychain</td></tr>
+<tr><td>Turns</td><td>One process per message the user sends; exits at the end of the turn</td><td>In-process; streams over HTTPS</td></tr>
+<tr><td>Who may start a turn</td><td>Only the user: sending a message, answering a request inside the running turn, clicking Retry, or a message they queued (decision G)</td><td>The user, plus automation the user configured</td></tr>
+<tr><td>Transcript</td><td>The CLI's file, mirrored by qmux</td><td>qmux's own log, in the same <code>Turn</code> shape</td></tr>
+<tr><td>Providers in v1</td><td>Claude, Codex; Grok if phase 0 passes</td><td>Vertex AI with an API key (Gemini). Next: Claude on Vertex (gcloud credentials), Anthropic API, OpenAI API</td></tr>
+</table></div>
+<p class="why">Both modes produce the same <code>Turn</code> blocks, so chat cards, request cards, file attribution and the canvas don't care which mode a chat uses.</p>
+</div>
+
+<div class="card decision">
+<h4>D1. CLI mode: turn by turn, never automated</h4>
+<p>Each message the user sends starts one process and ends it. <b>Claude:</b> <code>claude -p --input-format stream-json --output-format stream-json</code> with <code>--session-id</code> on the first turn and <code>--resume &lt;absolute transcript path&gt;</code> after; the message goes in on stdin; permission, plan and question requests during the turn are answered by the user through the control protocol; when <code>result</code> arrives qmux closes stdin and the process exits. This is how research runs today (it closes input after the first result), so <code>claude_sdk.rs</code> and the research runtime's session table carry over almost unchanged. <b>Codex:</b> <code>codex exec --json</code> per turn and <code>exec resume</code> after, with sandbox, <code>-C</code> and <code>--add-dir</code> passed explicitly before <code>resume</code> every time; phase 0 checks whether <code>codex app-server</code> started for one turn and shut down afterwards gives approvals without breaking the rule. <b>Grok:</b> per turn, <code>-s</code> on the first and <code>-r</code> after.</p>
+<p class="why">The rule, enforced in the runtime and pinned by tests: no CLI process starts without a user action. That means no automatic retries, no resume after a crash (the card offers Retry), no continuation when a background task finishes, no qmux-written prompts (chat titles come from the first message's text, or from API-key mode if the user set one up), and no scheduled runs. Background tasks a turn starts end with that turn's process group; phase 0 checks whether <code>-p</code> waits for them first.</p>
+<p class="why">Costs of turn by turn: each message pays CLI start-up and MCP server start-up (the card shows "Starting Claude for this message…"), and nothing streams between turns. In exchange there are no idle processes to reap, no slot cap for idle chats, and no long-lived protocol state to keep in sync.</p>
 <p class="why">Every spawn goes through a small supervisor (a <code>qmux-cli</code> subcommand) that watches qmux with kqueue and kills the agent's process group if qmux dies; piped children get no SIGHUP, and macOS has no parent-death signal. Spawns use the login-shell environment captured once at startup (PATH, proxies, Bedrock/Vertex variables, MCP tokens), minus every <code>QMUX_*</code> variable and relative PATH entries. Prompts go on stdin, never argv. The reader accepts frames up to 64 MB; above that it reads the frame's type and request id from a bounded prefix and answers a skipped control request with an error instead of leaving the CLI waiting.</p>
 <p class="why">Anthropic has said <code>--bare</code> will become the default for <code>-p</code>, and bare mode ignores subscription login, MCP, skills and CLAUDE.md. Each init frame is checked (<code>apiKeySource</code>, servers, skills against the cached set), and a change shows a specific card instead of a generic error.</p>
-<p class="why">CLI drift is fast: Claude Code shipped 77 releases between qmux's only stream-json fixture and this review, several touching this exact protocol. So features are detected from the init frame's <code>capabilities</code> and <code>claude_code_version</code> on every spawn (the CLI auto-updates under long-lived chats), against a per-feature floor table and a "tested up to" ceiling that shows a non-blocking notice. Idle and unsolicited turns come from <code>session_state_changed</code> and the message <code>origin</code> field rather than heuristics. Parsers ignore unknown types and keep unknown fields. A scheduled job runs the phase 0 scenarios against the latest release of each CLI and diffs the schemas. Session id changes (<code>/clear</code>, a conversation reset, a fork) are rebind events, not errors as in today's code. Hook progress frames render as "Running SessionStart hook…" and extend the start watchdog; a per-canvas "Run my Claude hooks" switch uses <code>disableAllHooks</code>; chats never load qmux's own Claude plugin. Every spawn takes a <code>Host</code>, so remote chats can come later without a rewrite.</p>
-<div class="was"><b>Changed in draft 3:</b> Codex app-server, ACP driver for Grok, capability detection and contract tests, supervisor, shell environment, minted session ids, replay acks, canvas instructions, <code>--bare</code> check, frame handling.</div>
+<p class="why">CLI drift is fast: Claude Code shipped 77 releases between qmux's only stream-json fixture and this review, several touching this exact protocol. So features are detected from the init frame's <code>capabilities</code> and <code>claude_code_version</code> on every spawn (the CLI can auto-update between turns), against a per-feature floor table and a "tested up to" ceiling that shows a non-blocking notice. Idle and unsolicited turns come from <code>session_state_changed</code> and the message <code>origin</code> field rather than heuristics. Parsers ignore unknown types and keep unknown fields. A scheduled job runs the phase 0 scenarios against the latest release of each CLI and diffs the schemas. Session id changes (<code>/clear</code>, a conversation reset, a fork) are rebind events, not errors as in today's code. Hook progress frames render as "Running SessionStart hook…" and extend the start watchdog; a per-canvas "Run my Claude hooks" switch uses <code>disableAllHooks</code>; chats never load qmux's own Claude plugin. Every spawn takes a <code>Host</code>, so remote chats can come later without a rewrite.</p>
+<div class="was"><b>Changed in draft 4:</b> per-turn processes replace long-lived Claude stream-json and Codex app-server sessions; the no-automation rule.</div>
+</div>
+
+<div class="card decision">
+<h4>D1b. API-key mode: qmux's built-in agent</h4>
+<p>A small agent loop in Rust (<code>harness/agent/</code>) on the existing <code>reqwest</code> client, with keys in the Keychain through the existing <code>keyring</code> dependency. A <code>ModelProvider</code> trait covers streaming generation with tool calls; the first implementation is <b>Vertex AI with an API key</b> (Google's <code>streamGenerateContent</code> endpoint with server-sent events and function calling), which is also the test target. Next providers: Claude on Vertex (gcloud credentials), the Anthropic API and the OpenAI API.</p>
+<p class="why">Tools in v1: <code>list_files</code>, <code>read_file</code>, <code>search_files</code>, <code>write_file</code>, <code>edit_file</code> (exact string replace), <code>web_search</code> (the provider's search grounding) and <code>web_fetch</code> (qmux fetches and extracts text; Defuddle comes with the links follow-up). No shell in v1. File tools are confined to the chat's trusted folders through the same confinement as <code>canvas_read_file</code>; writes and edits are attributed directly, so file cards appear without any watcher guesswork. Fetched pages are marked as untrusted content in the prompt.</p>
+<p class="why">Permissions use the same request cards; modes are Read only, Ask before edits, and Auto-accept edits in this folder. The transcript is qmux's own append-only log in app data, in the <code>Turn</code> shape, so <code>TurnOverlay</code> renders it unchanged. Automation is allowed here: queued messages, retries with backoff on rate limits and server errors, title generation with the same key, and token counts from the response's usage data shown in the status line. Long chats get a context warning and "Start a new chat from a summary"; automatic compaction is a follow-up.</p>
+<div class="was"><b>New in draft 4.</b></div>
 </div>
 
 <div class="card decision">
 <h4>D2. qmux keeps the durable record; the runtime owns status</h4>
+<p class="small">Applies to CLI mode. API-key chats write their own log, so there is nothing to mirror or tail.</p>
 <p>Claude deletes sessions after <code>cleanupPeriodDays</code> (30 by default), including qmux's. So on every <code>result</code>, the runtime hardlinks the native transcript (and its <code>subagents/</code>) into <code>app data/canvases/chats/&lt;chatId&gt;/</code>, copying when the volumes differ, and the tail reads the mirror. Resume uses the stored absolute transcript path, which Claude accepts from any directory, so the cwd-encoding helpers go away. Before a resume, a missing native file is restored from the mirror; an inode change or a shrinking file (Claude can rewrite transcripts in place) triggers a re-read rather than an offset error. If the CLI still can't resume, the chat shows "Continue with this history", which starts a new session seeded from the saved turns, using the existing conversation-history fork.</p>
 <p class="why">The tail runs observe-only for headless chats: turns and model only, no lifecycle events, no queue drains, and <b>no transcript recovery or rebinding</b>. Today's recovery picks the newest file in the same project folder and overwrites the session id, which for several chats in one folder means resuming someone else's conversation. <code>set_agent_transcript</code> rejects headless agents. A tail runs only while its process is live or its card is mounted.</p>
-<p class="why">Live text (Claude and Codex): an in-flight tail element, outside <code>buildTimelineItems</code>, throttled to about 200 ms, re-parsing only the trailing paragraph. It is dropped as soon as committed text arrives, or 2 s after <code>result</code>; the runtime wakes the tail on <code>result</code> rather than waiting for its 350 ms poll. Large transcript changes go out as <code>turn.invalidated {agentId, rev}</code> and the card pulls, instead of a full reset payload over the shared event channel.</p>
+<p class="why">Live text (Claude and Codex): an in-flight tail element, outside <code>buildTimelineItems</code>, throttled to about 200 ms, re-parsing only the trailing paragraph. It is dropped as soon as committed text arrives, or 2 s after <code>result</code>; the runtime wakes the tail on <code>result</code> rather than waiting for its 350 ms poll. The runtime wakes the tail when a CLI process exits. Large transcript changes go out as <code>turn.invalidated {agentId, rev}</code> and the card pulls, instead of a full reset payload over the shared event channel.</p>
 <div class="was"><b>Changed in draft 3:</b> transcript mirror, no recovery for headless, invalidate-and-pull, tail element, tails bounded by liveness.</div>
 </div>
 
 <div class="card decision">
 <h4>D3. AgentInfo for identity; the runtime for delivery; excluded by default</h4>
-<p>A chat is an <code>AgentInfo</code> with <code>runtime: "headless"</code>. Its queue lives in a single-owner actor on the chat's runtime thread: FIFO, pause, send-now, edit, reorder. One owner makes double drains impossible by construction. The persisted queue storage, queue events and command entry points are shared with terminal mode and dispatch on <code>runtime</code>; <code>turn_queue</code>'s drain rejects headless agents at its entry points. A message stays in-flight until the CLI's replay acknowledgement; after a crash the user is offered a resend, never an automatic one, because re-sending reruns a whole agent turn.</p>
+<p>A chat is an <code>AgentInfo</code> with <code>runtime: "headless"</code>. Its queue lives in a single-owner actor on the chat's runtime thread: FIFO, pause, send-now, edit, reorder. In CLI mode each dequeued message starts a new process; in API-key mode it starts the next loop iteration. One owner makes double drains impossible by construction. The persisted queue storage, queue events and command entry points are shared with terminal mode and dispatch on <code>runtime</code>; <code>turn_queue</code>'s drain rejects headless agents at its entry points. A message stays in-flight until the CLI's replay acknowledgement; after a crash the user is offered a resend, never an automatic one, because re-sending reruns a whole agent turn.</p>
 <p class="why">Liveness is fail-closed: existing <code>pane_id</code> predicates keep meaning "has a PTY", and the roughly 26 places that enumerate agents (control API, MCP, history, <code>workspace.list</code>, waits, recent sessions) go through a <code>terminal_agents()</code> iterator. Chats opt in only where wanted: titles, sounds, notifications, file roots. Draft 2's <code>is_attached()</code> would have made chats visible everywhere and relied on every future consumer to filter them out again. Conversation history shows headless chats as "Open on canvas" and blocks Resume on them.</p>
 <p class="why">One hidden <code>GroupInfo</code> per canvas with <code>scope: Canvas</code>; a terminal opened from a chat goes into a Terminal-scope group for that folder.</p>
 <div class="was"><b>Changed in draft 3:</b> runtime-owned queue instead of a transport seam inside <code>turn_queue</code>; fail-closed enumeration instead of <code>is_attached()</code>; no automatic resend.</div>
@@ -263,14 +289,16 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <div class="card decision">
 <h4>D8. Process model</h4>
 <ul>
-  <li>Lazy spawn on first send; the last init frame is cached in the local mirror.</li>
-  <li>Reaping after 15 minutes idle, measured in wall-clock time and also on wake from sleep; never while running, awaiting a request, holding a queue or with background work alive. A turn nobody sent (a background task finishing) counts as running.</li>
-  <li>A cap of 6 live processes by default, adjustable. "Waiting for a slot" offers to stop the oldest idle chat. "No output for 5 minutes · Stop / Keep waiting" is a notice, never an automatic kill.</li>
-  <li>Registry of supervisor pid, process-group id and spawn time in app data (0600). The startup sweep checks each group member's start time before killing, never touches pid 1 or qmux, and marks interrupted turns.</li>
-  <li>Stop: interrupt control request (Claude), <code>turn/interrupt</code> (Codex), then the group after a grace period. On quit: flush the canvas store, interrupt all chats, wait about a second, then terminate in parallel.</li>
-  <li>A writer thread per session, so a large paste never blocks Stop. Lock order is written down: never call into AppState while holding the canvas store lock or a session's process lock, or the reverse; snapshot, release, then apply; emit outside locks; a debug-build assertion checks it.</li>
-  <li>Rotating per-agent logs, 0600 in a 0700 folder, never containing inline settings or MCP config.</li>
+  <li>CLI mode: one process per turn, under the supervisor. The last init frame is cached in the local mirror so the composer can show MCP servers and skills between turns.</li>
+  <li>A cap on <em>concurrent turns</em> across chats (default 6, adjustable). A message sent at the cap shows "Waiting for a turn slot" and starts when one frees; it is still the user's message.</li>
+  <li>"No output for 5 minutes · Stop / Keep waiting" is a notice, never an automatic kill.</li>
+  <li>Registry of supervisor pid, process-group id and spawn time in app data (0600). The startup sweep checks each group member's start time before killing, never touches pid 1 or qmux, and marks interrupted turns. Nothing is restarted.</li>
+  <li>Stop: interrupt control request (Claude), SIGINT (Codex, Grok), then the group after a grace period. On quit: flush the canvas store, stop running turns, wait about a second, terminate in parallel.</li>
+  <li>API-key mode: requests run on the runtime's worker threads; Stop drops the stream; retries back off and are visible in the card.</li>
+  <li>A writer thread per CLI process, so a large paste never blocks Stop. Lock order as in draft 3: no AppState call while holding the canvas store lock or a process lock, or the reverse; a debug-build assertion checks it.</li>
+  <li>Rotating per-agent logs, 0600 in a 0700 folder, never containing settings, MCP config or API keys.</li>
 </ul>
+<div class="was"><b>Changed in draft 4:</b> no idle reaper, no long-lived processes, cap on concurrent turns instead of live processes.</div>
 </div>
 
 <h2 id="trust">Trust model</h2>
@@ -278,15 +306,18 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <p><b>Trust is per folder</b>, keyed by canonical path plus device and inode, and stored only on this machine. A new canvas on a folder the user just created is trusted. Opening an existing folder, or one that arrived by clone, sync or zip, starts untrusted and shows a banner ("This folder isn't trusted yet. Its project hooks, MCP servers and git are off").</p>
 <p><b>Untrusted folders:</b> Claude launches with <code>--setting-sources user</code> and <code>--strict-mcp-config</code> with only the user's own MCP servers, so the folder's <code>.claude/settings.json</code> hooks, <code>env</code> block, helpers and <code>.mcp.json</code> are never read (a <code>-p</code> session shows no trust prompt of its own). Codex keeps <code>--ignore-rules</code>. Permission mode is Ask before edits, web is off, git is never run, and file roots are the canvas folder only.</p>
 <p><b>The trust dialog</b> lists exactly what trusting turns on: hooks with their commands, <code>env</code> keys, <code>.mcp.json</code> servers with their commands, project skills, CLAUDE.md and AGENTS.md, and git. qmux stores a hash of that set (<code>.claude/settings*.json</code>, <code>.mcp.json</code>, <code>.claude/agents</code>, <code>.claude/skills</code>, <code>.grok/</code>, CLAUDE.md, AGENTS.md) and asks again when it changes (for example after a <code>git pull</code>). Paths are shown canonical, with control and bidirectional characters escaped.</p>
-<p><b>In trusted folders:</b> Auto-accept edits is the Claude default, plus <code>ask</code> rules for <code>rm</code>, <code>rmdir</code>, <code>mv</code>, <code>cp</code> and <code>sed</code> outside the canvas folder (acceptEdits otherwise approves them anywhere in the chat's folders; phase 0 confirms ask rules win). "Always allow" is saved as a session rule and kept in qmux's local chat config, re-applied with <code>--allowedTools</code> on respawn; it never writes <code>.claude/settings.local.json</code> or the shared project settings, which a synced folder would carry to other machines untrusted. Codex defaults to workspace-write with approvals. Git runs with <code>-c core.fsmonitor=false -c core.untrackedCache=false</code> and never fetches. Extra folders are added only through the native folder chooser.</p>
+<p><b>API-key mode:</b> the built-in agent's file tools only reach the chat's trusted folders; in an untrusted folder they are read-only and web tools are off. There is no shell tool.</p>
+<p><b>In trusted folders:</b> Auto-accept edits is the Claude default, plus <code>ask</code> rules for <code>rm</code>, <code>rmdir</code>, <code>mv</code>, <code>cp</code> and <code>sed</code> outside the canvas folder (acceptEdits otherwise approves them anywhere in the chat's folders; phase 0 confirms ask rules win). "Always allow" is saved as a session rule and kept in qmux's local chat config, re-applied with <code>--allowedTools</code> on respawn; it never writes <code>.claude/settings.local.json</code> or the shared project settings, which a synced folder would carry to other machines untrusted. Codex defaults to workspace-write. Git runs with <code>-c core.fsmonitor=false -c core.untrackedCache=false</code> and never fetches. Extra folders are added only through the native folder chooser.</p>
 </div>
 
 <h2 id="fit">What carries over</h2>
 <div class="tbl"><table>
 <tr><th>Piece</th><th>Verdict</th><th>Notes</th></tr>
-<tr><td><code>claude_sdk.rs</code></td><td><span class="tag chg">Generalize</span></td><td>To <code>harness/claude_stream.rs</code> in phase 1. Research flags become the untrusted-folder flags; trusted launches add settings, MCP and skills. Honest client identity: keep <code>CLAUDE_AGENT_SDK_CLIENT_APP=qmux</code>, drop the fake SDK version, choose the entrypoint value after decision A.</td></tr>
-<tr><td><code>headless_process.rs</code></td><td><span class="tag keep">Keep</span></td><td>JSONL transport for app-server and ACP; supervisor-aware spawn; larger frame cap.</td></tr>
-<tr><td>Codex <code>exec</code> builder, Grok builder</td><td><span class="tag del">Drop</span></td><td>Replaced by the app-server and ACP drivers.</td></tr>
+<tr><td><code>claude_sdk.rs</code></td><td><span class="tag chg">Generalize</span></td><td>To <code>harness/claude_stream.rs</code> in phase 1. Its research use is already one process per turn, which is CLI mode's model. Research flags become the untrusted-folder flags; trusted launches add settings, MCP and skills. Honest client identity: keep <code>CLAUDE_AGENT_SDK_CLIENT_APP=qmux</code>, drop the fake SDK version, choose the entrypoint value after decision A.</td></tr>
+<tr><td><code>headless_process.rs</code></td><td><span class="tag keep">Keep</span></td><td>JSONL transport for per-turn Codex and Grok; supervisor-aware spawn; larger frame cap.</td></tr>
+<tr><td>Codex <code>exec</code> builder, Grok builder</td><td><span class="tag keep">Keep</span></td><td>Per-turn CLI mode; read-only flags become per-chat settings; sandbox, <code>-C</code> and <code>--add-dir</code> before <code>resume</code>.</td></tr>
+<tr><td><code>reqwest</code>, <code>keyring</code></td><td><span class="tag keep">Reuse</span></td><td>HTTP client and Keychain storage for API-key mode; both are already dependencies.</td></tr>
+<tr><td>Built-in agent</td><td><span class="tag new">New</span></td><td><code>harness/agent/</code>: loop, tools, <code>ModelProvider</code>, Vertex provider.</td></tr>
 <tr><td><code>research_runtime.rs</code> session table</td><td><span class="tag chg">Rewrite</span></td><td>Pattern kept (PID gate, watchdogs); HarnessRuntime is an instance owned by AppState, not a global, so tests stop serializing.</td></tr>
 <tr><td>Research launch-instruction wrapper and sanitizer</td><td><span class="tag keep">Keep</span></td><td>Reused for canvas instructions.</td></tr>
 <tr><td>Transcript tail and adapter parsers</td><td><span class="tag chg">Extend</span></td><td>Observe-only, mirror-reading, no recovery for headless.</td></tr>
@@ -325,25 +356,25 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 
 <h2 id="harness">Harness matrix for v1</h2>
 <div class="tbl"><table>
-<tr><th></th><th>Claude</th><th>Codex</th><th>Grok (if ACP passes)</th></tr>
-<tr><td>Process</td><td>Long-lived <code>claude -p</code> stream-json</td><td>Long-lived <code>codex app-server</code></td><td><code>grok agent stdio</code> (ACP)</td></tr>
-<tr><td>Live text</td><td>Per-block deltas</td><td>Agent-message deltas</td><td>ACP message chunks</td></tr>
-<tr><td>Requests</td><td>Permission, plan approval, question</td><td>Command and file-change approvals</td><td>ACP permission requests</td></tr>
-<tr><td>Modes</td><td>Auto, Ask before edits, Auto-accept edits (trusted default), Plan, Don't ask, Bypass</td><td>Read only, Write in workspace (default), Full access</td><td>Per ACP modes</td></tr>
-<tr><td>Stop</td><td>Interrupt request</td><td><code>turn/interrupt</code></td><td><code>session/cancel</code></td></tr>
-<tr><td>Session id</td><td>Minted by qmux (<code>--session-id</code>)</td><td>Thread id; rollout found by id</td><td>Mapped in phase 0</td></tr>
-<tr><td>Usage signals</td><td><code>rate_limit_event</code> → "nearing limit" chip</td><td><code>account/rateLimits</code> (follow-up meter)</td><td>—</td></tr>
-<tr><td>Auth</td><td>Subscription via installed CLI, or API key (Keychain, per process)</td><td>ChatGPT plan, or <code>CODEX_API_KEY</code></td><td>Grok login, or <code>XAI_API_KEY</code></td></tr>
+<tr><th></th><th>Claude · CLI</th><th>Codex · CLI</th><th>Gemini on Vertex · API key</th></tr>
+<tr><td>Per message</td><td>New <code>claude -p</code> stream-json process, exits after <code>result</code></td><td>New <code>codex exec --json</code> (or one-turn app-server, phase 0)</td><td>HTTPS stream from the built-in agent</td></tr>
+<tr><td>Live text</td><td>Per-block deltas</td><td>Per item</td><td>Streamed chunks</td></tr>
+<tr><td>Requests</td><td>Permission, plan approval, question</td><td>Sandbox only with exec; approvals if one-turn app-server works</td><td>Permission (writes, web)</td></tr>
+<tr><td>Modes</td><td>Auto, Ask before edits, Auto-accept edits, Plan, Don't ask, Bypass</td><td>Read only, Write in workspace, Full access</td><td>Read only, Ask before edits, Auto-accept edits in this folder</td></tr>
+<tr><td>Stop</td><td>Interrupt request, then group kill</td><td>SIGINT, then group kill</td><td>Drop the stream</td></tr>
+<tr><td>Session</td><td>Minted <code>--session-id</code>; resume by transcript path</td><td>Thread id; rollout found by id</td><td>qmux's own log</td></tr>
+<tr><td>Usage shown</td><td><code>rate_limit_event</code> → "nearing limit"</td><td>—</td><td>Tokens per turn from usage data</td></tr>
+<tr><td>Automation</td><td>None</td><td>None</td><td>Queue, retries, titles</td></tr>
 </table></div>
-<p class="small">OpenCode, Cursor, Devin, Muse and Pi show as "Terminal only" in the agent picker, Antigravity too (decision B). The first time a user picks an agent, the card says it runs their installed CLI with their own login, that usage counts against their plan under the provider's terms, and that qmux never sees their credentials.</p>
+<p class="small">Grok joins CLI mode if its per-turn headless flags pass phase 0, labelled "preview". OpenCode, Cursor, Devin, Muse, Pi and Antigravity show as "Terminal only". The first time a user picks a CLI agent, the card says it runs their installed CLI with their own login, one process per message they send, under the provider's terms, and that qmux never sees their credentials. The first time they pick an API-key agent, it says where the key is stored and who bills for usage.</p>
 
 <h2 id="chat">Chat states</h2>
 <div class="tbl"><table>
 <tr><th>State</th><th>Card</th><th>Elsewhere</th></tr>
 <tr><td>Not ready</td><td>"Claude isn't signed in. Sign in with Claude Code (<code>claude auth login</code>)" opens a terminal; "Use another agent"; draft kept. qmux never embeds a sign-in flow.</td><td>—</td></tr>
 <tr><td>Untrusted folder</td><td>Status line says "Web off"; no git line</td><td>Banner with "Review and trust…"</td></tr>
-<tr><td>Starting / waiting for a slot</td><td>Status line</td><td>Running mark</td></tr>
-<tr><td>Running</td><td>Pulsing agent badge; composer queues; ⌘. stops</td><td>Running mark on the canvas switcher and in Terminal mode's toggle</td></tr>
+<tr><td>Starting (CLI, every message) / waiting for a turn slot</td><td>"Starting Claude for this message…"</td><td>Running mark</td></tr>
+<tr><td>Running</td><td>Pulsing agent badge; composer queues ("Next turn" in CLI mode); ⌘. stops</td><td>Running mark on the canvas switcher and in Terminal mode's toggle</td></tr>
 <tr><td>Waiting for you</td><td>Chip; request pinned above the composer; composer answers it</td><td>"N waiting" chip; edge marker; notification; mark in both modes</td></tr>
 <tr><td>Folder unavailable</td><td>History readable; sending waits</td><td>"Unavailable: volume not mounted / not downloaded"</td></tr>
 <tr><td>Open elsewhere</td><td>A terminal wrote to this session: queue paused, "Continue here as a fork"</td><td>—</td></tr>
@@ -369,14 +400,15 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
   <span class="p4" style="grid-column:23 / span 2">7</span>
 </div>
 <div class="tl-axis" aria-hidden="true"><span>wk 1</span><span></span><span></span><span></span><span>5</span><span></span><span></span><span></span><span></span><span>10</span><span></span><span></span><span></span><span></span><span>15</span><span></span><span></span><span></span><span></span><span>20</span><span></span><span></span><span></span><span>24</span></div>
-<p class="small">Releases continue throughout; the canvas is behind a flag until phase 6. Phases 4 and 5 can overlap with 3 once 3a and 3c are stable, which is where the 22-week end of the range comes from.</p>
+<p class="small">Releases continue throughout; the canvas is behind a flag until phase 6. Phases 4 and 5 can overlap with 3 once 3a and 3c are stable, which is where the 23-week end of the range comes from.</p>
 
 <section class="phase" id="p0">
 <h3>Phase 0 · Spikes, decisions, product test <span class="size">≈2 weeks</span></h3>
 <ol>
   <li><b>Product test.</b> About ten real tasks per harness, half research and half repo planning, with the canvas instructions. Measure how often files are written, how they are named, and whether replies link to them. A minimum hit rate is an exit criterion; this is the cheapest test of the whole idea.</li>
   <li><b>Claude stream-json fixtures</b> (scrubbed of paths, server names and auth details before commit): each mode, <code>can_use_tool</code> for Bash, Write, ExitPlanMode and AskUserQuestion with suggestions and their destinations; <code>updatedInput</code>; ask rules versus acceptEdits; <code>set_model</code>, <code>set_permission_mode</code>, bypass without a launch flag; <code>--session-id</code>, <code>--replay-user-messages</code>, <code>--append-system-prompt</code>; background tasks after <code>result</code>; resume from another directory and by absolute path; a deleted transcript; <code>rate_limit_event</code>; <code>--setting-sources user</code> with a hostile folder whose hook and MCP server touch a sentinel file.</li>
-  <li><b>Codex app-server</b>: start, resume by thread id, rollout discovery, deltas, interrupt, approvals, web search mode, untrusted-folder behaviour. <b>ACP</b>: conformance of <code>grok agent stdio</code>.</li>
+  <li><b>Vertex AI with an API key</b>: streaming with function calls, search grounding, usage data, error and rate-limit responses, which models accept an API key. A one-file agent loop with the read and write tools against a scratch folder.</li>
+  <li><b>Codex per turn</b>: <code>exec resume</code> with explicit flags, rollout discovery, SIGINT, and whether a one-turn <code>app-server</code> gives approvals. <b>Grok per turn</b>: <code>-s</code>/<code>-r</code>, output format. <b>Claude per turn</b>: whether <code>-p</code> waits for background tasks before exiting.</li>
   <li><b>Canvas in WKWebView</b>: the scale helper on a real <code>TurnOverlay</code> and composer at 0.6 and 1.4, pinch through WebKit gesture events (native magnification recognizer as fallback), in-card scroll frame rate with a non-passive wheel listener, focus-driven stage scrolling, text sharpness.</li>
   <li><b>Coexistence:</b> <code>claude -c</code> and <code>--resume</code> against a running stream-json session; <code>/clear</code> and fork id changes; slow SessionStart hooks; the user's <code>~/.codex/config.toml</code> (<code>notify</code>, profiles) under app-server.</li>
   <li><b>Watcher</b> on a 50k-file repo, a symlinked root, an iCloud folder with cloud-only files, an Obsidian vault and a <code>git checkout</code> of 200 notes. <b>Crash</b>: <code>kill -9</code> qmux mid-turn and record what keeps running. <b>Environment</b>: an <code>npx</code> MCP server under a Finder-launched qmux.</li>
@@ -399,10 +431,10 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 
 <section class="phase" id="p2">
 <h3>Phase 2 · Thin slice, then two weeks of internal use <span class="size">≈4 weeks</span></h3>
-<p class="small">On main behind a flag. Claude only; trusted folders only; no spaces, search, undo, outline or request cards beyond permission.</p>
+<p class="small">On main behind a flag. API-key mode with Vertex only; trusted folders only; no spaces, search, undo, outline or request cards beyond permission.</p>
 <ul>
   <li>Minimal store (atomic write, local mirror, flock) and watcher with lanes and attribution.</li>
-  <li>HarnessRuntime with the Claude driver, per-chat actor queue, permission card, mirror, supervisor.</li>
+  <li>HarnessRuntime with the built-in agent and the Vertex provider, Keychain key entry with a test request, per-chat actor queue, permission card, qmux's own transcript log.</li>
   <li><code>CanvasStage</code> with pan, zoom, drag, resize, selection; chat cards (bubble <code>TurnOverlay</code>, shared composer); file cards; first-message card; canvas instructions.</li>
   <li>Use it for two weeks with set questions: do files land and get linked? How many cards after a week? Is the sidebar collapsed? How often do people flip to Terminal? What do they miss from research?</li>
 </ul>
@@ -412,11 +444,11 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <section class="phase" id="p3">
 <h3>Phase 3 · Backend, complete <span class="size">≈4 weeks</span></h3>
 <ul>
-  <li>Codex app-server driver; ACP driver with Grok (if phase 0 passed).</li>
+  <li>CLI mode: per-turn Claude and Codex drivers (Grok if phase 0 passed), the no-automation rule with tests, supervisor, transcript mirror.</li>
   <li>Trust model end to end: per-folder records, untrusted launch flags, trust dialog contents and config hash, git hardening, ask rules, "Always allow" destinations.</li>
   <li>Store: tombstones, restored-chats lane, move/copy confirmation, folder-identity checks, caps, read-only on corruption or newer version, op rebase on reload.</li>
   <li>Watcher: reconcile scan, network volumes, iCloud placeholders and conflict copies, safe file opening.</li>
-  <li>Runtime: request types, background-work state, reaper on wall clock and wake, slot cap, writer threads, lock-order assertion, session-expired flow, quit sequence, crash sweep.</li>
+  <li>Runtime: request types, concurrent-turn cap, writer threads, lock-order assertion, session-expired flow, quit sequence, crash sweep; API-key retries and context warning.</li>
   <li>Events: <code>turn.invalidated</code> with pull, per-agent coalescing, a backend subscription set so nothing is serialized for unmounted chats.</li>
 </ul>
 <p class="exit"><b>Exit:</b> Rust tests through a fake-CLI binary that replays phase 0 fixtures (delays, oversized frames, crashes, hangs, unsolicited turns), plus an opt-in contract test against the real CLIs (<code>QMUX_REAL_CLI_TESTS=1</code>).</p>
@@ -437,7 +469,7 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
 <h3>Phase 5 · Chats, complete <span class="size">≈3 weeks</span></h3>
 <ul>
   <li>Codex chats on the canvas; plan and question cards; parity table from draft 2 (Copy, Copy handoff, Regenerate title, Save as prompt, "Fork from here" as a new card, slash commands from the initialize response, prompt library, queue editing); "Publish transcript…" in the ⋯ menu.</li>
-  <li>Auth choice per agent (subscription or API key in the Keychain, passed only to that process) and the first-use disclosure. Agent picker with readiness and "Terminal only" entries.</li>
+  <li>Agent picker grouped by mode, with readiness, key status and "Terminal only" entries; first-use disclosures for both modes; key management in Settings → Agents.</li>
   <li>Status line: git (trusted only), mode, model, web, context %; "nearing limit" chip from <code>rate_limit_event</code>.</li>
   <li>Chat titles through the canvas store; quit confirmation counting running chats.</li>
 </ul>
@@ -476,9 +508,10 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
   <li><b>Artifact highlights, branching and automatic grouping</b>, plus richer canvas interactions; mocked as later iterations.</li>
   <li><b>Links and pages:</b> drag an HTML file or link onto the canvas, or paste a link, to add it to a space (builds on <code>journal.rs</code>'s fetching).</li>
   <li><b>Omnibox:</b> the first chat box becomes an omnibox; a pasted link is fetched, parsed with kepano's Defuddle, and placed as a base artifact; later, build on and branch from it.</li>
-  <li><b>Usage limits</b> from official sources only: Claude's <code>rate_limit_event</code> and <code>/usage</code> report, Codex app-server <code>account/rateLimits</code>; others "not available". qmux never reads agent credential files or calls undocumented endpoints.</li>
+  <li><b>Usage limits</b> from official sources only: Claude's <code>rate_limit_event</code> and <code>/usage</code> report, Codex app-server <code>account/rateLimits</code> if it is adopted; for API-key mode, usage data from each response; others "not available". qmux never reads agent credential files or calls undocumented endpoints.</li>
   <li>Markdown editing, web page cards, cloud sessions, dictation, content-block images, publishing a whole canvas, a JSON Canvas (<code>.canvas</code>) export so a folder also opens in Obsidian.</li>
-  <li>ACP for the other adapters after conformance; handing a chat to a terminal TUI with a lock.</li>
+  <li>More API-key providers: Claude on Vertex (gcloud credentials), the Anthropic API, the OpenAI API; a shell tool for the built-in agent; automatic compaction.</li>
+  <li>Per-turn ACP for the other adapters after conformance; handing a chat to a terminal TUI with a lock. Long-lived CLI sessions are not planned (decision A).</li>
 </ul>
 
 <h2 id="questions">Other open questions</h2>
@@ -495,6 +528,10 @@ figcaption{font-size:13px;color:var(--muted);margin-top:6px}
   <dt>Feasibility</dt><dd>Pane-less agents never worked in the queue; double queue authority; 1 MB frames; scaled geometry; FSEvents; estimates. Led to the foundations phase and the observe-only tail.</dd>
   <dt>UX and design</dt><dd>Shortcut collisions, default permissions, placement, wheel momentum, Tab model, error states, chrome, palette. Led to the shortcut table, lanes and the rebuilt mock.</dd>
   <dt>Architecture</dt><dd>Same blockers plus per-block overlay keys, scope migration, untrusted folder file, move/copy identity, orphans, App re-renders, CSP. Led to D2–D8 in draft 2.</dd>
+</dl>
+<h3>Round 3 · your direction, 29 Nov</h3>
+<dl class="rv">
+  <dt>Modes</dt><dd>Offer a CLI-driver mode and an API-key mode; test with Vertex; no automated driving of CLIs, only turn by turn. <b>Changed:</b> D0, D1 (per-turn processes and the no-automation rule), D1b (built-in agent with a Vertex provider), D8, the harness matrix, decisions A, G and H, the alpha now uses API-key mode, estimate 23–25 weeks. The mock is published on its own and shows both modes.</dd>
 </dl>
 <h3>Round 2 · adversarial reviews of draft 2</h3>
 <dl class="rv">
