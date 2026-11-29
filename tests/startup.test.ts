@@ -84,6 +84,19 @@ test("quick launcher waits for recovery without revealing the main window", asyn
   assert.ok(!calls.includes("app_window_ready"));
 });
 
+test("assistant reader waits for recovery without revealing the main window", async () => {
+  dom.reconfigure({ url: "http://localhost?assistant-reader=1" });
+  installIPC();
+  await act(async () => { root.render(h(Startup, { loadApp })); });
+  assert.equal(mounts, 0);
+  progress = { ...progress, phase: "ready" };
+  await poll();
+  assert.equal(mounts, 1);
+  assert.equal(container.querySelector(".startup-screen"), null);
+  assert.equal(container.querySelector(".startup-app")?.hasAttribute("inert"), false);
+  assert.ok(!calls.includes("app_window_ready"));
+});
+
 test("a quit during recovery never mounts the application", async () => {
   progress = { ...progress, phase: "panes", quitting: true };
   installIPC();

@@ -1,4 +1,5 @@
 mod adapters;
+mod assistant_reader;
 mod claude_sdk;
 mod completion_sound;
 mod config;
@@ -4031,7 +4032,11 @@ fn main() {
                     human_browser::reconcile_on_activation(window.app_handle());
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    if window.label() == "global-task-launcher" {
+                    // Quick Launch and the assistant reader are extra documents.
+                    // Closing either one must not run the app quit confirmation.
+                    if window.label() == "global-task-launcher"
+                        || assistant_reader::hides_on_close(window.label())
+                    {
                         api.prevent_close();
                         let _ = window.hide();
                     } else if handle_startup_exit(window.app_handle()) {
@@ -4112,6 +4117,7 @@ fn main() {
                 app.manage(show_hide_shortcut::ShowHideShortcutState::default());
                 show_hide_shortcut::init(app.handle(), &state.config().workspace_root);
                 app.manage(global_task_launcher::GlobalTaskLauncherState::default());
+                app.manage(assistant_reader::AssistantReaderState::default());
                 global_task_launcher::create_window(app)?;
                 global_task_launcher::init(app.handle(), &state.config().workspace_root);
                 // On macOS, give the window an NSVisualEffectView so the sidebar can
@@ -4394,6 +4400,8 @@ fn main() {
             global_task_launcher::global_task_launcher_hotkey_set,
             global_task_launcher::global_task_launcher_open,
             global_task_launcher::global_task_launcher_dismiss,
+            assistant_reader::assistant_reader_target,
+            assistant_reader::open_assistant_reader,
         ])
         .build(tauri::generate_context!())
         .expect("error while building qmux")

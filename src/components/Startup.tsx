@@ -33,7 +33,11 @@ export default function Startup({ loadApp = loadApplication }: { loadApp?: () =>
   const [App, setApp] = useState<Application | null>(null);
   const [interfaceReady, setInterfaceReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const quickLaunch = new URLSearchParams(window.location.search).has("global-task-launcher");
+  const search = new URLSearchParams(window.location.search);
+  // Extra documents share this boot path. They must not reveal or resize the
+  // main window, and they must not stay inert behind the startup screen.
+  const auxiliary =
+    search.has("global-task-launcher") || search.has("assistant-reader");
 
   useEffect(() => {
     let cancelled = false;
@@ -45,7 +49,7 @@ export default function Startup({ loadApp = loadApplication }: { loadApp?: () =>
     }).catch((err: unknown) => {
       if (!cancelled) setError(String(err));
     });
-    if (!quickLaunch) {
+    if (!auxiliary) {
       // The status DOM is committed when this effect runs. Don't wait for an
       // animation frame: WebKit can suspend frames in a still-hidden window.
       void invoke("app_window_ready").catch(() => undefined);
@@ -78,7 +82,7 @@ export default function Startup({ loadApp = loadApplication }: { loadApp?: () =>
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [quickLaunch, loadApp]);
+  }, [auxiliary, loadApp]);
 
   // "failed" is terminal even if the backend sent no message: never spin on it.
   const failure =
@@ -86,10 +90,10 @@ export default function Startup({ loadApp = loadApplication }: { loadApp?: () =>
     (progress.error || (progress.phase === "failed" ? STARTUP_FAILED_FALLBACK : null));
   const ready = progress.phase === "ready" && !progress.quitting && !failure && App;
   return <>
-    {ready && <div className="startup-app" inert={!interfaceReady && !quickLaunch}>
+    {ready && <div className="startup-app" inert={!interfaceReady && !auxiliary}>
       <App onReady={() => setInterfaceReady(true)} />
     </div>}
-    {!(ready && (interfaceReady || quickLaunch)) && <main className="startup-screen">
+    {!(ready && (interfaceReady || auxiliary)) && <main className="startup-screen">
       <div className="titlebar-drag" data-tauri-drag-region />
       <div className="startup-content">
         <div role={failure ? "alert" : "status"} aria-live="polite">

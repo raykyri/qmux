@@ -108,6 +108,7 @@ import {
   readyAdaptersFirst,
 } from "./lib/adapterReadiness";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
+import AssistantReader from "./components/AssistantReader";
 import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
 import ConversationHistoryDialog from "./components/ConversationHistoryDialog";
 import NativeInput from "./components/NativeInput";
@@ -609,6 +610,7 @@ import {
   getComposerSnapshot,
   getThreadGraph,
   getGlobalTaskLauncherHotkey,
+  openAssistantReader,
   openGlobalTaskLauncher,
   getShowHideShortcut,
   activatePane,
@@ -15055,25 +15057,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             : null
         }
         onFocusAssistantTurn={(itemKey) => {
-          if (itemKey) {
-            activateTerminalPane(surface.pane.id);
-            setTranscriptExpandedForPane(surface.pane.id, true);
-            setFocusedAssistantTurn({
-              paneId: surface.pane.id,
-              itemKey,
-              restoreDockedOnClose: !activeTranscriptVisibleExpanded,
-              splitMode: splitLayoutActive,
-            });
-          } else {
-            if (focusedAssistantTurn?.restoreDockedOnClose) {
-              setTranscriptExpandedForPane(
-                focusedAssistantTurn.paneId,
-                false,
-                focusedAssistantTurn.splitMode,
-              );
-            }
-            setFocusedAssistantTurn(null);
-          }
+          // The response opens in its own window. This does not expand the
+          // transcript or cover the terminal.
+          if (!itemKey || !agent) return;
+          void openAssistantReader({
+            agentId: agent.id,
+            paneId: surface.pane.id,
+            itemKey,
+            assistantLabel: surface.assistantLabel,
+          }).catch((err) => {
+            setError(err instanceof Error ? err.message : String(err));
+          });
         }}
         reduceMotion={settings.reduceMotion}
         agentId={agent?.id ?? surface.pane.id}
@@ -19213,8 +19207,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 }
 
 export default function App({ onReady }: { onReady?: () => void }) {
-  if (new URLSearchParams(window.location.search).has("global-task-launcher")) {
+  const search = new URLSearchParams(window.location.search);
+  if (search.has("global-task-launcher")) {
     return <GlobalTaskLauncher />;
+  }
+  if (search.has("assistant-reader")) {
+    return <AssistantReader onReady={onReady} />;
   }
   return <MainApp onReady={onReady} />;
 }

@@ -162,6 +162,9 @@ interface TurnOverlayProps {
   assistantTurnFocusEnabled?: boolean;
   focusedAssistantTurnKey?: string | null;
   onFocusAssistantTurn?: (itemKey: string | null) => void;
+  // The floating close button suits the in-window card. A document window uses
+  // its own close control, so it can hide this one without leaving reader mode.
+  showReaderCloseButton?: boolean;
   // When supplied, user-message headers get a small action that asks App to
   // regenerate the tab title from that message.
   onRegenerateTitleFromUserMessage?: (message: string) => void;
@@ -270,6 +273,7 @@ export default function TurnOverlay({
   assistantTurnFocusEnabled = false,
   focusedAssistantTurnKey = null,
   onFocusAssistantTurn,
+  showReaderCloseButton = true,
   onRegenerateTitleFromUserMessage,
   titleGenerationBusy = false,
   onForkFromMessage,
@@ -973,16 +977,15 @@ export default function TurnOverlay({
     ? displayedTimelineItems.length > 0
     : timelineItems.length > 0 || thinking;
 
-  const focusAssistantTurn = useCallback(
-    (itemKey: string) => {
-      const timeline = timelineRef.current;
-      if (timeline) {
-        readerScrollRestoreRef.current = currentTimelineScrollPosition(timeline);
-      }
-      onFocusAssistantTurn?.(itemKey);
-    },
-    [onFocusAssistantTurn],
-  );
+  // Stable so memoized message rows can offer "Read this turn" without
+  // re-rendering the timeline every time App passes a new focus callback.
+  const focusAssistantTurn = useCallback((itemKey: string) => {
+    const timeline = timelineRef.current;
+    if (timeline) {
+      readerScrollRestoreRef.current = currentTimelineScrollPosition(timeline);
+    }
+    onFocusAssistantTurnRef.current?.(itemKey);
+  }, []);
 
   useLayoutEffect(() => {
     if (readerMode) {
@@ -990,7 +993,11 @@ export default function TurnOverlay({
       jumpingToLatestRef.current = false;
       setJumpToLatestVisible(false);
       timelineRef.current?.scrollTo({ top: 0 });
-      readerCloseRef.current?.focus();
+      if (readerCloseRef.current) {
+        readerCloseRef.current.focus();
+      } else {
+        sidebarRef.current?.focus();
+      }
       return;
     }
     if (readerModeWasActiveRef.current) {
@@ -1004,7 +1011,7 @@ export default function TurnOverlay({
         handleTimelineScroll();
       }
     }
-  }, [focusedAssistantTurnKey, readerMode]);
+  }, [focusedAssistantTurnKey, readerMode, showReaderCloseButton]);
 
   // The dimmed stage around the card is the terminal showing through the
   // reader's scrim. A primary click there closes the reader. The press and
@@ -1282,6 +1289,7 @@ export default function TurnOverlay({
       className={`turn-sidebar${visibleHeader ? " has-header" : ""}${
         !readerMode && queueSplit ? " has-queue-split" : ""
       }${readerMode ? " is-reader-mode" : ""}`}
+      tabIndex={readerMode && !showReaderCloseButton ? -1 : undefined}
       role={readerMode ? "dialog" : undefined}
       aria-modal={readerMode || undefined}
       aria-label={readerMode ? "Focused assistant turn" : "Agent turns"}
@@ -1314,20 +1322,17 @@ export default function TurnOverlay({
       }}
     >
       {visibleHeader}
-      {readerMode ? (
-        <div className="turn-reader-header">
-          <span className="turn-reader-title">Assistant response</span>
-          <button
-            ref={readerCloseRef}
-            type="button"
-            className="icon-button turn-reader-close-button"
-            title="Close reader"
-            aria-label="Close assistant response reader"
-            onClick={() => onFocusAssistantTurn?.(null)}
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
-        </div>
+      {readerMode && showReaderCloseButton ? (
+        <button
+          ref={readerCloseRef}
+          type="button"
+          className="icon-button turn-reader-close-button"
+          title="Close reader"
+          aria-label="Close assistant response reader"
+          onClick={() => onFocusAssistantTurn?.(null)}
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
       ) : null}
       <DomSearchBar
         active={searchHotkeyActive}
@@ -1508,6 +1513,16 @@ export default function TurnOverlay({
                       : onForkFromMessage
                   }
                   onCopyHandoff={historical ? undefined : copyHandoff}
+                  // Same action as the timestamp arrow, from the answer header.
+                  // Stays available when the clock footer is hidden.
+                  onFocusAssistantTurn={
+                    item.role === "assistant" &&
+                    assistantTurnFocusEnabled &&
+                    !historical &&
+                    !readerMode
+                      ? focusAssistantTurn
+                      : undefined
+                  }
                 />
                 {showGroupTimestamp ? (
                   <div className="turn-assistant-timestamp">
@@ -1521,8 +1536,8 @@ export default function TurnOverlay({
                       <button
                         type="button"
                         className="turn-assistant-focus-button"
-                        title="Read this assistant turn"
-                        aria-label="Read this assistant turn in focus mode"
+                        title="Open this assistant turn in a window"
+                        aria-label="Open this assistant turn in a window"
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -1641,6 +1656,7 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   titleGenerationBusy,
   onForkFromMessage,
   onCopyHandoff,
+  onFocusAssistantTurn,
 }: {
   item: MessageItem;
   agentId?: string;
@@ -1655,6 +1671,7 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   titleGenerationBusy: boolean;
   onForkFromMessage?: ((anchor: MessageAnchor) => void) | undefined;
   onCopyHandoff?: (anchorKey: string) => Promise<boolean>;
+  onFocusAssistantTurn?: (itemKey: string) => void;
 }) {
   return (
     <>
@@ -1673,6 +1690,7 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
           titleGenerationBusy={titleGenerationBusy}
           onForkFromMessage={onForkFromMessage}
           onCopyHandoff={onCopyHandoff}
+          onFocusAssistantTurn={onFocusAssistantTurn}
         />
       ) : null}
       {item.blocks.length === 0 && item.contextStatus === "rolledBack" ? (
@@ -1706,6 +1724,7 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   previous.onRegenerateTitleFromUserMessage === next.onRegenerateTitleFromUserMessage &&
   previous.onCopyHandoff === next.onCopyHandoff &&
   previous.onForkFromMessage === next.onForkFromMessage &&
+  previous.onFocusAssistantTurn === next.onFocusAssistantTurn &&
   (previous.item === next.item || sameMessageItem(previous.item, next.item)));
 
 function MessageItemView({
@@ -1721,6 +1740,7 @@ function MessageItemView({
   titleGenerationBusy,
   onForkFromMessage,
   onCopyHandoff,
+  onFocusAssistantTurn,
 }: {
   item: MessageItem;
   agentId?: string;
@@ -1735,6 +1755,7 @@ function MessageItemView({
   titleGenerationBusy: boolean;
   onForkFromMessage?: ((anchor: MessageAnchor) => void) | undefined;
   onCopyHandoff?: (anchorKey: string) => Promise<boolean>;
+  onFocusAssistantTurn?: (itemKey: string) => void;
 }) {
   const [contextMenuRequest, setContextMenuRequest] =
     useState<TranscriptMessageContextMenuPoint | null>(null);
@@ -1759,6 +1780,12 @@ function MessageItemView({
   const copyHandoff =
     (item.role === "user" || item.role === "assistant") && onCopyHandoff
       ? () => onCopyHandoff(item.key)
+      : null;
+  // The "..." menu hangs off the first copyable card of an assistant run.
+  // Any key in the run opens the whole response in the reader.
+  const readAssistantTurn =
+    item.role === "assistant" && onFocusAssistantTurn
+      ? () => onFocusAssistantTurn(item.key)
       : null;
   const showUserMessageActions = Boolean(
     item.role === "user" &&
@@ -1822,6 +1849,7 @@ function MessageItemView({
               onRegenerateTitleFromUserMessage={onRegenerateTitleFromUserMessage}
               onForkFromMessage={forkFromMessage}
               onCopyHandoff={copyHandoff}
+              onReadAssistantTurn={readAssistantTurn}
               contextMenuRequest={contextMenuRequest}
             />
           ) : null}
@@ -1844,9 +1872,10 @@ const MESSAGE_MENU_PREFERRED_WIDTH = 200;
 // How long the "Copied handoff" confirmation stays up before the menu closes.
 const HANDOFF_FEEDBACK_MS = 900;
 
-// The "..." menu shown at the right of a message header. Both roles offer Copy
-// and a handoff briefing; user messages can also regenerate the tab title, fork
-// from the message, or save to the prompt library.
+// The "..." menu shown at the right of a message header. Assistant answers can
+// open the focused reader from here (the same action as the timestamp arrow).
+// Both roles offer Copy and a handoff briefing; user messages can also
+// regenerate the tab title, fork from the message, or save to the prompt library.
 // Portaled so the scrollable timeline cannot clip it; right-aligned so it grows
 // toward the pane center.
 function MessageActionsMenu({
@@ -1859,6 +1888,7 @@ function MessageActionsMenu({
   onRegenerateTitleFromUserMessage,
   onForkFromMessage,
   onCopyHandoff,
+  onReadAssistantTurn,
   contextMenuRequest,
 }: {
   savePromptAgentId?: string | null;
@@ -1870,6 +1900,7 @@ function MessageActionsMenu({
   onRegenerateTitleFromUserMessage: (message: string) => void;
   onForkFromMessage?: (() => void) | null;
   onCopyHandoff?: (() => Promise<boolean>) | null;
+  onReadAssistantTurn?: (() => void) | null;
   contextMenuRequest?: TranscriptMessageContextMenuPoint | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -2045,6 +2076,20 @@ function MessageActionsMenu({
                 >
                   <span className="turn-message-menu-label">Fork from here</span>
                   <span className="turn-message-menu-badge">Preview</span>
+                </button>
+              ) : null}
+              {onReadAssistantTurn ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="menu-item turn-message-menu-item"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    onReadAssistantTurn();
+                  }}
+                >
+                  Read this turn
                 </button>
               ) : null}
               <button

@@ -525,37 +525,23 @@
 }
 
 .turn-sidebar.is-reader-mode .turn-timeline {
-  padding-top: 64px;
+  padding-top: 20px;
   padding-bottom: 40px;
 }
 
-.turn-reader-header {
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 0;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 48px;
-  padding: 0 12px 0 20px;
-  border-bottom: 1px solid var(--surface-divider);
-  background: var(--chrome-header-bg);
-}
-
-.turn-reader-title {
-  color: var(--text-secondary);
-  font-family: var(--font-ui);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
 .turn-reader-close-button {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 5;
   width: 30px;
   height: 30px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--right-pane-bg) 86%, transparent);
   color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .turn-reader-close-button:hover {
@@ -571,6 +557,74 @@
 .turn-sidebar.is-reader-mode .pane-search {
   top: 8px;
   --pane-search-right: 52px;
+}
+
+/* The assistant reader is its own document, so the card fills the window
+   instead of floating over a dimmed terminal. */
+.assistant-reader {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  background: var(--right-pane-bg);
+  color: var(--text-primary);
+}
+
+.assistant-reader .turn-pane.is-reader-window {
+  position: relative;
+  inset: auto;
+  left: auto;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+  background: var(--right-pane-bg);
+}
+
+.assistant-reader .turn-pane.is-expanded.is-reader-mode {
+  padding: 0;
+  background: var(--right-pane-bg);
+}
+
+.assistant-reader .turn-pane.is-expanded .turn-sidebar.is-reader-mode {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.assistant-reader .turn-sidebar.is-reader-mode .pane-search {
+  --pane-search-right: 12px;
+}
+
+.assistant-reader .turn-sidebar.is-reader-mode:focus {
+  outline: none;
+}
+
+.assistant-reader-status {
+  margin: auto;
+  max-width: 36rem;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+.assistant-reader-error {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  z-index: 6;
+  margin: 0;
+  text-align: center;
+  color: var(--status-attention-fg);
+}
+
+html:has(.assistant-reader),
+html:has(.assistant-reader) body {
+  background: var(--right-pane-bg);
 }
 
 .turn-pane.is-expanded .turn-sidebar-input-rail {

@@ -124,8 +124,11 @@ test("clicking the reader scrim closes the assistant response and inside clicks 
   const outside = document.querySelector<HTMLElement>(".outside-chrome")!;
   assert.equal(dialog.getAttribute("aria-label"), "Focused assistant turn");
   assert.ok(dialog.textContent?.includes("The answer sits in the reader."));
+  assert.equal(dialog.querySelector(".turn-reader-header"), null);
+  assert.equal(dialog.textContent?.includes("Assistant response"), false);
+  assert.ok(dialog.querySelector(".turn-reader-close-button"));
 
-  gesture(dialog.querySelector(".turn-reader-title")!);
+  gesture(dialog.querySelector(".turn-card")!);
   gesture(dialog);
   assert.deepEqual(closed, []);
 
@@ -175,4 +178,103 @@ test("clicking the reader scrim closes the assistant response and inside clicks 
     );
   });
   assert.deepEqual(closed, [null]);
+});
+
+function menuItem(label: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>("[role=menuitem]")].find(
+    (item) => item.textContent === label,
+  );
+}
+
+test("right-panel assistant answers offer read this turn from the header menu", async () => {
+  const focused: Array<string | null> = [];
+  const linkActions = {
+    openLink: () => undefined,
+    openLinkMenu: () => undefined,
+  };
+  // Same ids as the shared fixture, plus a clock so the footer arrow renders.
+  const focusTurns: Turn[] = [
+    turns[0],
+    { ...turns[1], timestamp: Date.now() - 11 * 60_000 },
+  ];
+  const onFocus = (itemKey: string | null) => {
+    focused.push(itemKey);
+  };
+
+  await act(() =>
+    root.render(
+      h(TurnOverlay, {
+        turns: focusTurns,
+        assistantLabel: "Codex",
+        assistantTurnFocusEnabled: true,
+        showAssistantTimestamps: true,
+        onRegenerateTitleFromUserMessage: () => undefined,
+        onFocusAssistantTurn: onFocus,
+        linkActions,
+      }),
+    ),
+  );
+
+  const arrow = document.querySelector<HTMLButtonElement>(".turn-assistant-focus-button");
+  assert.equal(arrow?.getAttribute("aria-label"), "Open this assistant turn in a window");
+  const assistantMenu = document.querySelector<HTMLButtonElement>(
+    ".role-assistant .turn-message-menu-trigger",
+  );
+  assert.ok(assistantMenu);
+  await act(() => {
+    assistantMenu.click();
+  });
+  const read = menuItem("Read this turn");
+  assert.ok(read);
+  await act(() => {
+    read.click();
+  });
+  assert.deepEqual(focused, [assistantKey]);
+
+  focused.length = 0;
+  await act(() => {
+    arrow!.click();
+  });
+  assert.deepEqual(focused, [assistantKey]);
+
+  await act(() => {
+    document.querySelector<HTMLButtonElement>(".role-user .turn-message-menu-trigger")!.click();
+  });
+  assert.equal(menuItem("Read this turn"), undefined);
+  assert.ok(menuItem("Regenerate title"));
+
+  await act(() =>
+    root.render(
+      h(TurnOverlay, {
+        turns: focusTurns,
+        assistantLabel: "Codex",
+        assistantTurnFocusEnabled: true,
+        focusedAssistantTurnKey: assistantKey,
+        showAssistantTimestamps: true,
+        onFocusAssistantTurn: onFocus,
+        linkActions,
+      }),
+    ),
+  );
+  await act(() => {
+    document.querySelector<HTMLButtonElement>(".role-assistant .turn-message-menu-trigger")!.click();
+  });
+  assert.equal(menuItem("Read this turn"), undefined);
+  assert.equal(document.querySelector(".turn-assistant-focus-button"), null);
+
+  await act(() =>
+    root.render(
+      h(TurnOverlay, {
+        turns: focusTurns,
+        assistantLabel: "Codex",
+        showAssistantTimestamps: true,
+        linkActions,
+      }),
+    ),
+  );
+  await act(() => {
+    document.querySelector<HTMLButtonElement>(".role-assistant .turn-message-menu-trigger")!.click();
+  });
+  assert.equal(menuItem("Read this turn"), undefined);
+  assert.equal(document.querySelector(".turn-assistant-focus-button"), null);
 });

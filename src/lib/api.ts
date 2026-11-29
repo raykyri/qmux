@@ -320,6 +320,23 @@ export function openGlobalTaskLauncher() {
   return invoke<void>("global_task_launcher_open");
 }
 
+export interface AssistantReaderTarget {
+  agentId: string;
+  paneId: string;
+  itemKey: string;
+  assistantLabel: string;
+}
+
+/** Opens one assistant response in its own document window. */
+export function openAssistantReader(target: AssistantReaderTarget) {
+  return invoke<void>("open_assistant_reader", { ...target });
+}
+
+/** The response the reader window should show. Null before the first open. */
+export function assistantReaderTarget() {
+  return invoke<AssistantReaderTarget | null>("assistant_reader_target");
+}
+
 // Hides the launcher and returns focus to the app it was summoned from. Use on
 // explicit dismissal (submit, Escape); a focus-loss dismissal should hide
 // directly, since the OS has already moved focus to wherever the user clicked.
