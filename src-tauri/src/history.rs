@@ -1,28 +1,44 @@
-//! Global, resumable conversation history.
+//! Directory-scoped, indexed conversation history.
 //!
-//! Claude and Codex keep durable JSONL transcripts outside qmux. This scanner
-//! treats those stores as the source of truth, merges live qmux ownership onto
-//! each entry, and launches only entries rediscovered during the command. The
-//! latter is an authorization boundary: the webview chooses an opaque history
-//! id, never an arbitrary transcript path or session id.
+//! Claude, Codex, Grok, and Antigravity keep durable JSONL transcripts outside
+//! qmux. This module maintains a persistent `(path -> metadata)` index so
+//! repeated directory listings and session-dropdown opens avoid re-parsing
+//! unchanged transcripts, merges live qmux ownership onto returned rows, and
+//! enforces an opaque `history_id` authorization boundary for both read-only
+//! transcript inspection and resuming/forking.
 
-use crate::adapters::{SpawnAgentRequest, adapter_registry};
+use crate::adapters::{SpawnAgentRequest, adapter_registry, antigravity, grok};
+use crate::persistence::STATE_DIR;
 use crate::state::{AppState, PaneInfo};
+use crate::transcript::Turn;
 use crate::workspace::{AgentStatus, WorkspaceScope};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
-use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const MAX_HISTORY_ENTRIES: usize = 500;
-const MAX_SCAN_FILES: usize = 4_000;
+const INDEX_VERSION: u32 = 2;
+const INDEX_FILE: &str = "history-index.json";
+const DEFAULT_PAGE_LIMIT: usize = 40;
+const MAX_PAGE_LIMIT: usize = 100;
+const CACHE_WARM_TTL: Duration = Duration::from_secs(5);
 const MAX_HEAD_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_CLAUDE_LINE_BYTES: usize = MAX_HEAD_BYTES as usize;
 const MAX_CODEX_LINE_BYTES: usize = 512 * 1024;
+const MAX_GROK_LINE_BYTES: usize = 512 * 1024;
+const MAX_ANTIGRAVITY_LINE_BYTES: usize = 1024 * 1024;
 const MAX_TAIL_BYTES: u64 = 64 * 1024;
+const ADAPTER_ORDER: &[&str] = &["claude", "codex", "antigravity", "grok"];
+
+static INDEX_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static INDEX_CACHE: LazyLock<Mutex<HashMap<PathBuf, IndexCache>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +61,46 @@ pub struct HistoryEntry {
     pub effort: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryHistoryCursor {
+    pub last_active_at: u128,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryHistoryRequest {
+    pub cwd: String,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub adapter: Option<String>,
+    #[serde(default)]
+    pub cursor: Option<DirectoryHistoryCursor>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryHistoryPage {
+    pub entries: Vec<HistoryEntry>,
+    pub available_adapters: Vec<String>,
+    pub next_cursor: Option<DirectoryHistoryCursor>,
+    pub has_more: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryTranscript {
+    pub entry: HistoryEntry,
+    pub turns: Vec<Turn>,
+    pub truncated: bool,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum HistoryLaunchMode {
@@ -62,8 +118,76 @@ pub struct HistoryLaunchRequest {
     pub prompt: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IndexedRecord {
+    path: String,
+    mtime_ms: u128,
+    size: u64,
+    adapter: String,
+    session_id: String,
+    cwd: String,
+    canonical_cwd: String,
+    title: String,
+    preview: Option<String>,
+    created_at: Option<u128>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedIndex {
+    version: u32,
+    records: Vec<IndexedRecord>,
+}
+
+#[derive(Default)]
+struct IndexCache {
+    loaded_from_disk: bool,
+    records_by_path: HashMap<String, IndexedRecord>,
+    /// Unparseable/non-conversation `.jsonl` files keyed by `(mtime_ms, size)` so
+    /// subsequent stat-only reconciles skip re-opening them.
+    ignored_files: HashMap<String, (u128, u64)>,
+    last_global_reconcile: Option<Instant>,
+    reconciled_grok_cwds: HashMap<String, Instant>,
+}
+
+impl IndexCache {
+    fn is_warm_for(&self, canonical_cwd: &str, now: Instant) -> bool {
+        let Some(last_global) = self.last_global_reconcile else {
+            return false;
+        };
+        if now.duration_since(last_global) > CACHE_WARM_TTL {
+            return false;
+        }
+        self.reconciled_grok_cwds
+            .get(canonical_cwd)
+            .is_some_and(|at| now.duration_since(*at) <= CACHE_WARM_TTL)
+    }
+}
+
+/// Global history for the standalone dialog, backed by the incremental index.
 pub fn list(state: &AppState) -> Result<Vec<HistoryEntry>, String> {
-    let mut entries = scan_stores()?;
+    let idx_path = index_file_path(state);
+    let records = {
+        let mut guard = INDEX_CACHE
+            .lock()
+            .map_err(|_| "history index lock poisoned".to_string())?;
+        let cache = guard.entry(idx_path.clone()).or_default();
+        if !cache.loaded_from_disk {
+            load_persisted_index(&idx_path, cache);
+            cache.loaded_from_disk = true;
+        }
+        let mut dirty = reconcile_global_stores(cache)?;
+        cache.last_global_reconcile = Some(Instant::now());
+        dirty |= reconcile_all_grok_stores(cache);
+        dirty |= reconcile_all_antigravity(state, cache);
+        let records = cache.records_by_path.values().cloned().collect::<Vec<_>>();
+        if dirty {
+            let _ = save_persisted_index(&idx_path, &records);
+        }
+        records
+    };
+    let mut entries = records_to_entries(records);
     merge_qmux_state(state, &mut entries)?;
     entries.sort_by(|left, right| {
         right
@@ -71,8 +195,136 @@ pub fn list(state: &AppState) -> Result<Vec<HistoryEntry>, String> {
             .cmp(&left.last_active_at)
             .then_with(|| left.id.cmp(&right.id))
     });
-    entries.truncate(MAX_HISTORY_ENTRIES);
+    entries.truncate(500);
     Ok(entries)
+}
+
+pub fn list_directory(
+    state: &AppState,
+    request: DirectoryHistoryRequest,
+) -> Result<DirectoryHistoryPage, String> {
+    let raw_cwd = request.cwd.trim();
+    if raw_cwd.is_empty() {
+        return Ok(DirectoryHistoryPage {
+            entries: Vec::new(),
+            available_adapters: Vec::new(),
+            next_cursor: None,
+            has_more: false,
+        });
+    }
+    let target_canonical = canonical_cwd_string(Path::new(raw_cwd));
+    let limit = request
+        .limit
+        .unwrap_or(DEFAULT_PAGE_LIMIT)
+        .clamp(1, MAX_PAGE_LIMIT);
+
+    let records = load_directory_records(state, raw_cwd, &target_canonical, request.refresh)?;
+    let mut entries = records_to_entries(records);
+    merge_qmux_state(state, &mut entries)?;
+
+    let mut available_set = HashSet::<String>::new();
+    for entry in &entries {
+        available_set.insert(entry.adapter.clone());
+    }
+    let available_adapters = ADAPTER_ORDER
+        .iter()
+        .filter(|adapter| available_set.contains(**adapter))
+        .map(|adapter| (*adapter).to_string())
+        .collect::<Vec<_>>();
+
+    let adapter_filter = request
+        .adapter
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && *value != "all");
+    let query = request
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase);
+
+    entries.retain(|entry| {
+        if let Some(adapter) = adapter_filter
+            && entry.adapter != adapter
+        {
+            return false;
+        }
+        if let Some(needle) = query.as_deref() {
+            let matches = entry.title.to_lowercase().contains(needle)
+                || entry
+                    .preview
+                    .as_deref()
+                    .is_some_and(|preview| preview.to_lowercase().contains(needle))
+                || entry.session_id.to_lowercase().contains(needle)
+                || entry
+                    .model
+                    .as_deref()
+                    .is_some_and(|model| model.to_lowercase().contains(needle));
+            if !matches {
+                return false;
+            }
+        }
+        true
+    });
+
+    entries.sort_by(|left, right| {
+        right
+            .last_active_at
+            .cmp(&left.last_active_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+
+    if let Some(cursor) = request.cursor.as_ref() {
+        entries.retain(|entry| {
+            entry.last_active_at < cursor.last_active_at
+                || (entry.last_active_at == cursor.last_active_at && entry.id > cursor.id)
+        });
+    }
+
+    let has_more = entries.len() > limit;
+    entries.truncate(limit);
+    let next_cursor = if has_more {
+        entries.last().map(|last| DirectoryHistoryCursor {
+            last_active_at: last.last_active_at,
+            id: last.id.clone(),
+        })
+    } else {
+        None
+    };
+
+    Ok(DirectoryHistoryPage {
+        entries,
+        available_adapters,
+        next_cursor,
+        has_more,
+    })
+}
+
+pub fn read_transcript(state: &AppState, history_id: &str) -> Result<HistoryTranscript, String> {
+    let requested_id = history_id.trim();
+    if requested_id.is_empty() {
+        return Err("history entry is required".to_string());
+    }
+    let mut entry = resolve_entry_by_id(state, requested_id, false)?
+        .ok_or_else(|| "that conversation is no longer available".to_string())?;
+    if !Path::new(&entry.transcript_path).is_file() {
+        entry = resolve_entry_by_id(state, requested_id, true)?
+            .filter(|found| Path::new(&found.transcript_path).is_file())
+            .ok_or_else(|| "that conversation transcript is no longer available".to_string())?;
+    }
+    merge_qmux_state(state, std::slice::from_mut(&mut entry))?;
+    let (turns, truncated) = crate::transcript::read_transcript_turns_readonly(
+        state,
+        &entry.adapter,
+        &entry.transcript_path,
+        &entry.id,
+    )?;
+    Ok(HistoryTranscript {
+        entry,
+        turns,
+        truncated,
+    })
 }
 
 pub fn launch(state: &AppState, request: HistoryLaunchRequest) -> Result<PaneInfo, String> {
@@ -81,13 +333,12 @@ pub fn launch(state: &AppState, request: HistoryLaunchRequest) -> Result<PaneInf
         return Err("history entry is required".to_string());
     }
 
-    // Rescan at the mutation boundary. A stale UI entry may refer to a transcript
-    // that was moved/deleted after the dialog opened; more importantly, callers
-    // never get to provide a filesystem path that was not independently discovered.
-    let entry = list(state)?
-        .into_iter()
-        .find(|entry| entry.id == requested_id)
+    // Reconcile at the mutation boundary so callers never get to supply an
+    // arbitrary filesystem path or launch a deleted transcript.
+    let mut entry = resolve_entry_by_id(state, requested_id, true)?
         .ok_or_else(|| "that conversation is no longer available".to_string())?;
+    merge_qmux_state(state, std::slice::from_mut(&mut entry))?;
+
     if !entry.cwd_exists {
         return Err(format!(
             "the original working directory no longer exists: {}",
@@ -121,85 +372,209 @@ pub fn launch(state: &AppState, request: HistoryLaunchRequest) -> Result<PaneInf
                 fork_session: fork,
             },
         )?;
-    // A provider resume starts with the adapter's generic tab label. Preserve
-    // the durable conversation title immediately, before transcript hooks have
-    // a chance to rediscover it (Codex has no generated-title record at all).
+    // Preserve the durable conversation title immediately before transcript hooks
+    // have a chance to rediscover it.
     Ok(state.rename_pane(&pane.id, entry.title).unwrap_or(pane))
 }
 
-fn matching_local_group(state: &AppState, cwd: &str) -> Result<Option<String>, String> {
-    let target = canonical_or_original(Path::new(cwd));
-    Ok(state.list_groups()?.into_iter().find_map(|group| {
-        if group.scope != WorkspaceScope::Terminal || group.remote.is_some() {
-            return None;
+fn index_file_path(state: &AppState) -> PathBuf {
+    state
+        .config()
+        .workspace_root
+        .join(STATE_DIR)
+        .join(INDEX_FILE)
+}
+
+fn load_directory_records(
+    state: &AppState,
+    raw_cwd: &str,
+    canonical_cwd: &str,
+    force_refresh: bool,
+) -> Result<Vec<IndexedRecord>, String> {
+    let idx_path = index_file_path(state);
+    let now = Instant::now();
+    let mut guard = INDEX_CACHE
+        .lock()
+        .map_err(|_| "history index lock poisoned".to_string())?;
+    let cache = guard.entry(idx_path.clone()).or_default();
+    if !cache.loaded_from_disk {
+        load_persisted_index(&idx_path, cache);
+        cache.loaded_from_disk = true;
+    }
+
+    let mut dirty = false;
+    if force_refresh || !cache.is_warm_for(canonical_cwd, now) {
+        if force_refresh
+            || cache
+                .last_global_reconcile
+                .is_none_or(|at| now.duration_since(at) > CACHE_WARM_TTL)
+        {
+            dirty |= reconcile_global_stores(cache)?;
+            cache.last_global_reconcile = Some(now);
         }
-        let matches = group
-            .base_repo
-            .as_deref()
-            .into_iter()
-            .chain(std::iter::once(group.dir.as_str()))
-            .any(|candidate| canonical_or_original(Path::new(candidate)) == target);
-        matches.then_some(group.id)
-    }))
-}
-
-fn canonical_or_original(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn merge_qmux_state(state: &AppState, entries: &mut [HistoryEntry]) -> Result<(), String> {
-    let agents = state.list_agents()?;
-    let recent = state.list_recent_sessions(MAX_HISTORY_ENTRIES)?;
-    for entry in entries {
-        let live = agents.iter().find(|agent| {
-            agent.adapter == entry.adapter
-                && (agent.session_id.as_deref() == Some(entry.session_id.as_str())
-                    || agent.transcript_path.as_deref() == Some(entry.transcript_path.as_str()))
-        });
-        let cached = recent.iter().find(|session| {
-            session.adapter == entry.adapter
-                && (session.session_id.as_deref() == Some(entry.session_id.as_str())
-                    || session.transcript_path.as_deref() == Some(entry.transcript_path.as_str()))
-        });
-        if let Some(agent) = live {
-            entry.active = agent.pane_id.is_some();
-            entry.pane_id = agent.pane_id.clone();
-            entry.agent_id = Some(agent.id.clone());
-            entry.status = Some(agent.status);
-            entry.model = agent.model.clone();
-            entry.effort = agent.effort.clone();
-        } else if let Some(session) = cached {
-            entry.pane_id = session.pane_id.clone();
-            entry.agent_id = session.agent_id.clone();
-            entry.status = session.status;
-            entry.model = session.model.clone();
-            entry.effort = session.effort.clone();
-            entry.active = session.pane_id.is_some();
-            if entry.preview.is_none() {
-                entry.preview = session.preview.clone();
-            }
+        if force_refresh
+            || cache
+                .reconciled_grok_cwds
+                .get(canonical_cwd)
+                .is_none_or(|at| now.duration_since(*at) > CACHE_WARM_TTL)
+        {
+            dirty |= reconcile_grok_for_cwd(cache, raw_cwd, canonical_cwd);
+            cache
+                .reconciled_grok_cwds
+                .insert(canonical_cwd.to_string(), now);
         }
     }
+
+    // Antigravity sessions are attributed via qmux's live agents & recent sessions
+    // (small in-memory list), so reconcile them cheaply on every directory query.
+    dirty |= reconcile_antigravity_for_cwd(state, cache, canonical_cwd);
+
+    if dirty {
+        let snapshot = cache.records_by_path.values().cloned().collect::<Vec<_>>();
+        let _ = save_persisted_index(&idx_path, &snapshot);
+    }
+
+    let matched = cache
+        .records_by_path
+        .values()
+        .filter(|record| record.canonical_cwd == canonical_cwd)
+        .cloned()
+        .collect::<Vec<_>>();
+    Ok(matched)
+}
+
+fn resolve_entry_by_id(
+    state: &AppState,
+    history_id: &str,
+    force_refresh: bool,
+) -> Result<Option<HistoryEntry>, String> {
+    let idx_path = index_file_path(state);
+    let now = Instant::now();
+    let mut guard = INDEX_CACHE
+        .lock()
+        .map_err(|_| "history index lock poisoned".to_string())?;
+    let cache = guard.entry(idx_path.clone()).or_default();
+    if !cache.loaded_from_disk {
+        load_persisted_index(&idx_path, cache);
+        cache.loaded_from_disk = true;
+    }
+
+    let find_best = |records: &HashMap<String, IndexedRecord>| -> Option<IndexedRecord> {
+        records
+            .values()
+            .filter(|record| entry_id(&record.adapter, &record.session_id) == history_id)
+            .max_by_key(|record| record.mtime_ms)
+            .cloned()
+    };
+
+    if !force_refresh
+        && let Some(record) = find_best(&cache.records_by_path)
+        && Path::new(&record.path).is_file()
+    {
+        return Ok(Some(record_to_entry(record)));
+    }
+
+    let mut dirty = false;
+    dirty |= reconcile_global_stores(cache)?;
+    cache.last_global_reconcile = Some(now);
+    if history_id.starts_with("grok:") {
+        dirty |= reconcile_all_grok_stores(cache);
+    }
+    if history_id.starts_with("antigravity:") {
+        dirty |= reconcile_all_antigravity(state, cache);
+    }
+    if dirty {
+        let snapshot = cache.records_by_path.values().cloned().collect::<Vec<_>>();
+        let _ = save_persisted_index(&idx_path, &snapshot);
+    }
+
+    Ok(find_best(&cache.records_by_path).map(record_to_entry))
+}
+
+fn load_persisted_index(path: &Path, cache: &mut IndexCache) {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(parsed) = serde_json::from_str::<PersistedIndex>(&raw) else {
+        return;
+    };
+    if parsed.version != INDEX_VERSION {
+        return;
+    }
+    for record in parsed.records {
+        cache.records_by_path.insert(record.path.clone(), record);
+    }
+}
+
+fn save_persisted_index(path: &Path, records: &[IndexedRecord]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let payload = PersistedIndex {
+        version: INDEX_VERSION,
+        records: records.to_vec(),
+    };
+    let bytes = serde_json::to_vec(&payload)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    let seq = INDEX_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
+    {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+    }
+    fs::rename(&tmp, path)?;
     Ok(())
 }
 
-fn scan_stores() -> Result<Vec<HistoryEntry>, String> {
+fn reconcile_global_stores(cache: &mut IndexCache) -> Result<bool, String> {
     let home = dirs::home_dir().ok_or_else(|| "HOME is unavailable".to_string())?;
-    let mut by_id = HashMap::<String, HistoryEntry>::new();
-    scan_claude(&home.join(".claude/projects"), &mut by_id);
+    let mut dirty = false;
+
+    let mut seen_claude = HashSet::<String>::new();
+    dirty |= scan_claude_incremental(&home.join(".claude/projects"), cache, &mut seen_claude);
+    let before_claude = cache.records_by_path.len();
+    cache
+        .records_by_path
+        .retain(|path, record| record.adapter != "claude" || seen_claude.contains(path));
+    if cache.records_by_path.len() != before_claude {
+        dirty = true;
+    }
+
     let codex_home = std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".codex"));
-    scan_codex(&codex_home.join("sessions"), &mut by_id);
-    scan_codex(&codex_home.join("archived_sessions"), &mut by_id);
-    Ok(by_id.into_values().collect())
+    let mut seen_codex = HashSet::<String>::new();
+    dirty |= scan_codex_incremental(&codex_home.join("sessions"), cache, &mut seen_codex);
+    dirty |= scan_codex_incremental(
+        &codex_home.join("archived_sessions"),
+        cache,
+        &mut seen_codex,
+    );
+    let before_codex = cache.records_by_path.len();
+    cache
+        .records_by_path
+        .retain(|path, record| record.adapter != "codex" || seen_codex.contains(path));
+    if cache.records_by_path.len() != before_codex {
+        dirty = true;
+    }
+
+    Ok(dirty)
 }
 
-fn scan_claude(root: &Path, entries: &mut HashMap<String, HistoryEntry>) {
+fn scan_claude_incremental(
+    root: &Path,
+    cache: &mut IndexCache,
+    seen: &mut HashSet<String>,
+) -> bool {
+    let mut dirty = false;
     let Ok(projects) = fs::read_dir(root) else {
-        return;
+        return false;
     };
-    let mut seen = 0_usize;
     for project in projects.flatten() {
         let Ok(kind) = project.file_type() else {
             continue;
@@ -211,48 +586,415 @@ fn scan_claude(root: &Path, entries: &mut HashMap<String, HistoryEntry>) {
             continue;
         };
         for file in files.flatten() {
-            if seen >= MAX_SCAN_FILES {
-                return;
-            }
             let path = file.path();
             if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
                 continue;
             }
-            seen += 1;
-            if let Some(entry) = claude_entry(&path) {
-                insert_newest(entries, entry);
+            let Ok(meta) = file.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let key = path.display().to_string();
+            seen.insert(key.clone());
+            let mtime_ms = millis(meta.modified().ok());
+            let size = meta.len();
+            if cache
+                .records_by_path
+                .get(&key)
+                .is_some_and(|cached| cached.mtime_ms == mtime_ms && cached.size == size)
+                || cache
+                    .ignored_files
+                    .get(&key)
+                    .is_some_and(|cached| *cached == (mtime_ms, size))
+            {
+                continue;
+            }
+            if let Some(record) = parse_claude_record(&path, &meta) {
+                cache.ignored_files.remove(&key);
+                cache.records_by_path.insert(key, record);
+                dirty = true;
+            } else {
+                cache.ignored_files.insert(key, (mtime_ms, size));
             }
         }
     }
+    dirty
 }
 
-fn claude_entry(path: &Path) -> Option<HistoryEntry> {
+fn scan_codex_incremental(
+    root: &Path,
+    cache: &mut IndexCache,
+    seen: &mut HashSet<String>,
+) -> bool {
+    let mut dirty = false;
+    let mut stack = vec![(root.to_path_buf(), 0_u8)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(children) = fs::read_dir(dir) else {
+            continue;
+        };
+        for child in children.flatten() {
+            let Ok(kind) = child.file_type() else {
+                continue;
+            };
+            if kind.is_dir() && depth < 4 {
+                stack.push((child.path(), depth + 1));
+                continue;
+            }
+            if !kind.is_file() {
+                continue;
+            }
+            let path = child.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("jsonl")
+                || !path
+                    .file_name()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|name| name.starts_with("rollout-"))
+            {
+                continue;
+            }
+            let Ok(meta) = child.metadata() else {
+                continue;
+            };
+            let key = path.display().to_string();
+            seen.insert(key.clone());
+            let mtime_ms = millis(meta.modified().ok());
+            let size = meta.len();
+            if cache
+                .records_by_path
+                .get(&key)
+                .is_some_and(|cached| cached.mtime_ms == mtime_ms && cached.size == size)
+                || cache
+                    .ignored_files
+                    .get(&key)
+                    .is_some_and(|cached| *cached == (mtime_ms, size))
+            {
+                continue;
+            }
+            if let Some(record) = parse_codex_record(&path, &meta) {
+                cache.ignored_files.remove(&key);
+                cache.records_by_path.insert(key, record);
+                dirty = true;
+            } else {
+                cache.ignored_files.insert(key, (mtime_ms, size));
+            }
+        }
+    }
+    dirty
+}
+
+fn reconcile_grok_for_cwd(cache: &mut IndexCache, raw_cwd: &str, canonical_cwd: &str) -> bool {
+    let Ok(home) = grok::grok_home() else {
+        return false;
+    };
+    let sessions_root = home.join("sessions");
+    if !sessions_root.is_dir() {
+        return false;
+    }
+
+    let mut group_dirs = Vec::<(PathBuf, String)>::new();
+    let mut visited_groups = HashSet::<PathBuf>::new();
+    for candidate_cwd in [raw_cwd, canonical_cwd] {
+        let encoded = grok::percent_encode_grok_cwd(candidate_cwd);
+        let group = sessions_root.join(encoded);
+        if group.is_dir() && visited_groups.insert(group.clone()) {
+            group_dirs.push((group, candidate_cwd.to_string()));
+        }
+    }
+    if let Ok(groups) = fs::read_dir(&sessions_root) {
+        for group in groups.flatten() {
+            let Ok(kind) = group.file_type() else {
+                continue;
+            };
+            if !kind.is_dir() || kind.is_symlink() {
+                continue;
+            }
+            let group_path = group.path();
+            if visited_groups.contains(&group_path) {
+                continue;
+            }
+            let Ok(recorded_cwd) = fs::read_to_string(group_path.join(".cwd")) else {
+                continue;
+            };
+            let trimmed = recorded_cwd.trim_end();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if canonical_cwd_string(Path::new(trimmed)) == canonical_cwd {
+                visited_groups.insert(group_path.clone());
+                group_dirs.push((group_path, trimmed.to_string()));
+            }
+        }
+    }
+
+    let mut dirty = false;
+    let mut seen = HashSet::<String>::new();
+    for (group_dir, cwd_for_group) in group_dirs {
+        dirty |= scan_grok_group(&group_dir, &cwd_for_group, canonical_cwd, cache, &mut seen);
+    }
+
+    let before = cache.records_by_path.len();
+    cache.records_by_path.retain(|path, record| {
+        !(record.adapter == "grok" && record.canonical_cwd == canonical_cwd && !seen.contains(path))
+    });
+    if cache.records_by_path.len() != before {
+        dirty = true;
+    }
+    dirty
+}
+
+fn reconcile_all_grok_stores(cache: &mut IndexCache) -> bool {
+    let Ok(home) = grok::grok_home() else {
+        return false;
+    };
+    let sessions_root = home.join("sessions");
+    let Ok(groups) = fs::read_dir(&sessions_root) else {
+        return false;
+    };
+    let mut dirty = false;
+    let mut seen = HashSet::<String>::new();
+    for group in groups.flatten() {
+        let Ok(kind) = group.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() || kind.is_symlink() {
+            continue;
+        }
+        let group_path = group.path();
+        let cwd = fs::read_to_string(group_path.join(".cwd"))
+            .ok()
+            .map(|s| s.trim_end().to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                group
+                    .file_name()
+                    .to_str()
+                    .and_then(percent_decode_grok_cwd)
+            });
+        let Some(cwd) = cwd else {
+            continue;
+        };
+        let canonical = canonical_cwd_string(Path::new(&cwd));
+        dirty |= scan_grok_group(&group_path, &cwd, &canonical, cache, &mut seen);
+    }
+    let before = cache.records_by_path.len();
+    cache
+        .records_by_path
+        .retain(|path, record| record.adapter != "grok" || seen.contains(path));
+    if cache.records_by_path.len() != before {
+        dirty = true;
+    }
+    dirty
+}
+
+fn scan_grok_group(
+    group_dir: &Path,
+    cwd: &str,
+    canonical_cwd: &str,
+    cache: &mut IndexCache,
+    seen: &mut HashSet<String>,
+) -> bool {
+    let Ok(sessions) = fs::read_dir(group_dir) else {
+        return false;
+    };
+    let mut dirty = false;
+    for session in sessions.flatten() {
+        let Ok(kind) = session.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let Some(session_id) = session.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        let path = session.path().join("chat_history.jsonl");
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let key = path.display().to_string();
+        seen.insert(key.clone());
+        let mtime_ms = millis(meta.modified().ok());
+        let size = meta.len();
+        if cache
+            .records_by_path
+            .get(&key)
+            .is_some_and(|cached| cached.mtime_ms == mtime_ms && cached.size == size)
+        {
+            continue;
+        }
+        if let Some(record) =
+            parse_grok_record(&path, &meta, &session_id, cwd, canonical_cwd)
+        {
+            cache.records_by_path.insert(key, record);
+            dirty = true;
+        }
+    }
+    dirty
+}
+
+fn reconcile_antigravity_for_cwd(
+    state: &AppState,
+    cache: &mut IndexCache,
+    target_canonical_cwd: &str,
+) -> bool {
+    reconcile_antigravity_impl(state, cache, Some(target_canonical_cwd))
+}
+
+fn reconcile_all_antigravity(state: &AppState, cache: &mut IndexCache) -> bool {
+    reconcile_antigravity_impl(state, cache, None)
+}
+
+fn reconcile_antigravity_impl(
+    state: &AppState,
+    cache: &mut IndexCache,
+    target_canonical_cwd: Option<&str>,
+) -> bool {
+    let mut candidates = Vec::<(String, String, PathBuf, Option<String>)>::new();
+    let mut seen_ids = HashSet::<String>::new();
+    let agy_home = antigravity::antigravity_home().ok();
+
+    if let Ok(agents) = state.list_agents() {
+        for agent in agents {
+            if agent.adapter != "antigravity" {
+                continue;
+            }
+            let Some(session_id) = agent.session_id.filter(|id| !id.trim().is_empty()) else {
+                continue;
+            };
+            let canonical = canonical_cwd_string(Path::new(&agent.worktree_dir));
+            if target_canonical_cwd.is_some_and(|target| canonical != target) {
+                continue;
+            }
+            let path = agent
+                .transcript_path
+                .map(PathBuf::from)
+                .or_else(|| {
+                    agy_home
+                        .as_deref()
+                        .map(|home| antigravity::transcript_path_for_session(home, &session_id))
+                });
+            if let Some(path) = path
+                && seen_ids.insert(session_id.clone())
+            {
+                candidates.push((session_id, agent.worktree_dir, path, None));
+            }
+        }
+    }
+
+    if let Ok(recent) = state.list_recent_sessions(2_000) {
+        for session in recent {
+            if session.adapter != "antigravity" {
+                continue;
+            }
+            let Some(session_id) = session.session_id.filter(|id| !id.trim().is_empty()) else {
+                continue;
+            };
+            let canonical = canonical_cwd_string(Path::new(&session.worktree_dir));
+            if target_canonical_cwd.is_some_and(|target| canonical != target) {
+                continue;
+            }
+            let path = session
+                .transcript_path
+                .map(PathBuf::from)
+                .or_else(|| {
+                    agy_home
+                        .as_deref()
+                        .map(|home| antigravity::transcript_path_for_session(home, &session_id))
+                });
+            if let Some(path) = path
+                && seen_ids.insert(session_id.clone())
+            {
+                candidates.push((session_id, session.worktree_dir, path, session.preview));
+            }
+        }
+    }
+
+    let mut dirty = false;
+    let mut seen_paths = HashSet::<String>::new();
+    for (session_id, cwd, path, fallback_preview) in candidates {
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let key = path.display().to_string();
+        seen_paths.insert(key.clone());
+        let mtime_ms = millis(meta.modified().ok());
+        let size = meta.len();
+        if cache
+            .records_by_path
+            .get(&key)
+            .is_some_and(|cached| cached.mtime_ms == mtime_ms && cached.size == size)
+        {
+            continue;
+        }
+        let canonical = canonical_cwd_string(Path::new(&cwd));
+        let preview = first_antigravity_prompt(&path).or(fallback_preview);
+        let title = preview
+            .clone()
+            .map(|text| compact_preview(&text, 120))
+            .unwrap_or_else(|| "antigravity conversation".to_string());
+        cache.records_by_path.insert(
+            key.clone(),
+            IndexedRecord {
+                path: key,
+                mtime_ms,
+                size,
+                adapter: "antigravity".to_string(),
+                session_id,
+                cwd,
+                canonical_cwd: canonical,
+                title,
+                preview,
+                created_at: meta.created().ok().map(|value| millis(Some(value))),
+            },
+        );
+        dirty = true;
+    }
+
+    let before = cache.records_by_path.len();
+    cache.records_by_path.retain(|path, record| {
+        if record.adapter != "antigravity" {
+            return true;
+        }
+        if target_canonical_cwd.is_some_and(|target| record.canonical_cwd != target) {
+            return true;
+        }
+        seen_paths.contains(path)
+    });
+    if cache.records_by_path.len() != before {
+        dirty = true;
+    }
+    dirty
+}
+
+fn parse_claude_record(path: &Path, metadata: &fs::Metadata) -> Option<IndexedRecord> {
     let session_id = path.file_stem()?.to_str()?.trim().to_string();
     if session_id.len() < 16 {
         return None;
     }
-    let metadata = fs::metadata(path).ok()?;
     let (cwd, preview) = read_claude_head(path)?;
     let title = latest_claude_title(path)
         .or_else(|| preview.clone())
-        .unwrap_or_else(|| "Claude conversation".to_string());
-    Some(HistoryEntry {
-        id: format!("claude:{session_id}"),
+        .unwrap_or_else(|| "claude conversation".to_string());
+    let canonical_cwd = canonical_cwd_string(Path::new(&cwd));
+    Some(IndexedRecord {
+        path: path.display().to_string(),
+        mtime_ms: millis(metadata.modified().ok()),
+        size: metadata.len(),
         adapter: "claude".to_string(),
         session_id,
-        cwd_exists: Path::new(&cwd).is_dir(),
         cwd,
+        canonical_cwd,
         title: compact_preview(&title, 120),
         preview,
-        transcript_path: path.display().to_string(),
-        last_active_at: millis(metadata.modified().ok()),
         created_at: metadata.created().ok().map(|value| millis(Some(value))),
-        active: false,
-        pane_id: None,
-        agent_id: None,
-        status: None,
-        model: None,
-        effort: None,
     })
 }
 
@@ -282,7 +1024,8 @@ fn read_claude_head(path: &Path) -> Option<(String, Option<String>)> {
         };
         cwd = cwd.or_else(|| string_at(&value, &["cwd"]));
         if preview.is_none() && value.get("type").and_then(Value::as_str) == Some("user") {
-            preview = message_text(&value).map(|text| compact_preview(&text, 180));
+            preview = message_text(&value)
+                .and_then(|text| prompt_preview(&text));
         }
         if cwd.is_some() && preview.is_some() {
             break;
@@ -309,45 +1052,7 @@ fn latest_claude_title(path: &Path) -> Option<String> {
         .last()
 }
 
-fn scan_codex(root: &Path, entries: &mut HashMap<String, HistoryEntry>) {
-    let mut stack = vec![(root.to_path_buf(), 0_u8)];
-    let mut seen = 0_usize;
-    while let Some((dir, depth)) = stack.pop() {
-        let Ok(children) = fs::read_dir(dir) else {
-            continue;
-        };
-        for child in children.flatten() {
-            let Ok(kind) = child.file_type() else {
-                continue;
-            };
-            if kind.is_dir() && depth < 3 {
-                stack.push((child.path(), depth + 1));
-                continue;
-            }
-            if !kind.is_file() || seen >= MAX_SCAN_FILES {
-                continue;
-            }
-            let path = child.path();
-            if path.extension().and_then(|value| value.to_str()) != Some("jsonl")
-                || !path
-                    .file_name()
-                    .and_then(|value| value.to_str())
-                    .is_some_and(|name| name.starts_with("rollout-"))
-            {
-                continue;
-            }
-            seen += 1;
-            if let Some(entry) = codex_entry(&path) {
-                insert_newest(entries, entry);
-            }
-        }
-        if seen >= MAX_SCAN_FILES {
-            break;
-        }
-    }
-}
-
-fn codex_entry(path: &Path) -> Option<HistoryEntry> {
+fn parse_codex_record(path: &Path, metadata: &fs::Metadata) -> Option<IndexedRecord> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let first = match read_bounded_line(&mut reader, MAX_CODEX_LINE_BYTES).ok()? {
@@ -361,27 +1066,22 @@ fn codex_entry(path: &Path) -> Option<HistoryEntry> {
     let payload = meta.get("payload")?;
     let session_id = string_at(payload, &["id"])?;
     let cwd = string_at(payload, &["cwd"])?;
+    let canonical_cwd = canonical_cwd_string(Path::new(&cwd));
     let preview = first_codex_prompt(&mut reader);
-    let metadata = fs::metadata(path).ok()?;
-    Some(HistoryEntry {
-        id: format!("codex:{session_id}"),
+    Some(IndexedRecord {
+        path: path.display().to_string(),
+        mtime_ms: millis(metadata.modified().ok()),
+        size: metadata.len(),
         adapter: "codex".to_string(),
         session_id,
-        cwd_exists: Path::new(&cwd).is_dir(),
         cwd,
+        canonical_cwd,
         title: preview
             .clone()
-            .unwrap_or_else(|| "Codex conversation".to_string()),
+            .map(|text| compact_preview(&text, 120))
+            .unwrap_or_else(|| "codex conversation".to_string()),
         preview,
-        transcript_path: path.display().to_string(),
-        last_active_at: millis(metadata.modified().ok()),
         created_at: metadata.created().ok().map(|value| millis(Some(value))),
-        active: false,
-        pane_id: None,
-        agent_id: None,
-        status: None,
-        model: None,
-        effort: None,
     })
 }
 
@@ -414,18 +1114,262 @@ fn first_codex_prompt(reader: &mut BufReader<File>) -> Option<String> {
             && let Some(text) = value
                 .get("payload")
                 .and_then(|payload| string_at(payload, &["message"]))
+            && let Some(preview) = prompt_preview(&text)
         {
-            return Some(compact_preview(&text, 180));
+            return Some(preview);
         }
         if value.get("type").and_then(Value::as_str) == Some("response_item")
             && let Some(payload) = value.get("payload")
             && payload.get("role").and_then(Value::as_str) == Some("user")
             && let Some(text) = message_text(payload)
+            && let Some(preview) = prompt_preview(&text)
         {
-            return Some(compact_preview(&text, 180));
+            return Some(preview);
         }
     }
     None
+}
+
+fn parse_grok_record(
+    path: &Path,
+    metadata: &fs::Metadata,
+    session_id: &str,
+    cwd: &str,
+    canonical_cwd: &str,
+) -> Option<IndexedRecord> {
+    let preview = first_grok_prompt(path);
+    let title = preview
+        .clone()
+        .map(|text| compact_preview(&text, 120))
+        .unwrap_or_else(|| "grok conversation".to_string());
+    Some(IndexedRecord {
+        path: path.display().to_string(),
+        mtime_ms: millis(metadata.modified().ok()),
+        size: metadata.len(),
+        adapter: "grok".to_string(),
+        session_id: session_id.to_string(),
+        cwd: cwd.to_string(),
+        canonical_cwd: canonical_cwd.to_string(),
+        title,
+        preview,
+        created_at: metadata.created().ok().map(|value| millis(Some(value))),
+    })
+}
+
+fn first_grok_prompt(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut consumed = 0_u64;
+    while consumed < MAX_HEAD_BYTES {
+        let line = match read_bounded_line(&mut reader, MAX_GROK_LINE_BYTES).ok()? {
+            BoundedLine::Eof => return None,
+            BoundedLine::TooLong { consumed: read } => {
+                consumed = consumed.saturating_add(read);
+                continue;
+            }
+            BoundedLine::Line {
+                value,
+                consumed: read,
+            } => {
+                consumed = consumed.saturating_add(read);
+                value
+            }
+        };
+        let Ok(value) = serde_json::from_str::<Value>(line.trim_end()) else {
+            continue;
+        };
+        // Grok persists injected project/skill reminders as synthetic user
+        // records; skip them so the real first user prompt becomes the title.
+        if value.get("synthetic_reason").is_some() {
+            continue;
+        }
+        let is_user = value.get("role").and_then(Value::as_str) == Some("user")
+            || value.get("type").and_then(Value::as_str) == Some("user")
+            || value
+                .get("message")
+                .and_then(|msg| msg.get("role"))
+                .and_then(Value::as_str)
+                == Some("user");
+        if is_user
+            && let Some(text) = message_text(&value)
+            && let Some(preview) = prompt_preview(&text)
+        {
+            return Some(preview);
+        }
+    }
+    None
+}
+
+fn first_antigravity_prompt(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut consumed = 0_u64;
+    while consumed < MAX_HEAD_BYTES {
+        let line = match read_bounded_line(&mut reader, MAX_ANTIGRAVITY_LINE_BYTES).ok()? {
+            BoundedLine::Eof => return None,
+            BoundedLine::TooLong { consumed: read } => {
+                consumed = consumed.saturating_add(read);
+                continue;
+            }
+            BoundedLine::Line {
+                value,
+                consumed: read,
+            } => {
+                consumed = consumed.saturating_add(read);
+                value
+            }
+        };
+        let Ok(value) = serde_json::from_str::<Value>(line.trim_end()) else {
+            continue;
+        };
+        if value.get("type").and_then(Value::as_str) == Some("USER_INPUT")
+            && let Some(raw) = value.get("content").and_then(Value::as_str)
+        {
+            let clean = antigravity::unwrap_user_request(raw);
+            if let Some(preview) = prompt_preview(clean) {
+                return Some(preview);
+            }
+        }
+    }
+    None
+}
+
+fn prompt_preview(text: &str) -> Option<String> {
+    let clean = crate::transcript::session_preview_text(text)?;
+    (!is_system_wrapper_text(&clean)).then(|| compact_preview(&clean, 180))
+}
+
+fn is_system_wrapper_text(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("<permissions")
+        || trimmed.starts_with("<environment_context")
+        || trimmed.starts_with("<collaboration_mode")
+        || trimmed.starts_with("<turn_aborted")
+        || trimmed.starts_with("# AGENTS.md")
+        || trimmed.starts_with("<command-name>")
+        || trimmed.starts_with("<local-command-caveat>")
+}
+
+fn percent_decode_grok_cwd(encoded: &str) -> Option<String> {
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return None;
+            }
+            let hi = (bytes[i + 1] as char).to_digit(16)?;
+            let lo = (bytes[i + 2] as char).to_digit(16)?;
+            out.push(((hi << 4) | lo) as u8);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let decoded = String::from_utf8(out).ok()?;
+    decoded.starts_with('/').then_some(decoded)
+}
+
+fn entry_id(adapter: &str, session_id: &str) -> String {
+    format!("{adapter}:{session_id}")
+}
+
+fn record_to_entry(record: IndexedRecord) -> HistoryEntry {
+    let id = entry_id(&record.adapter, &record.session_id);
+    HistoryEntry {
+        id,
+        adapter: record.adapter,
+        session_id: record.session_id,
+        cwd_exists: Path::new(&record.cwd).is_dir(),
+        cwd: record.cwd,
+        title: record.title,
+        preview: record.preview,
+        transcript_path: record.path,
+        last_active_at: record.mtime_ms,
+        created_at: record.created_at,
+        active: false,
+        pane_id: None,
+        agent_id: None,
+        status: None,
+        model: None,
+        effort: None,
+    }
+}
+
+fn records_to_entries(records: Vec<IndexedRecord>) -> Vec<HistoryEntry> {
+    let mut by_id = HashMap::<String, HistoryEntry>::new();
+    for record in records {
+        insert_newest(&mut by_id, record_to_entry(record));
+    }
+    by_id.into_values().collect()
+}
+
+fn matching_local_group(state: &AppState, cwd: &str) -> Result<Option<String>, String> {
+    let target = canonical_or_original(Path::new(cwd));
+    Ok(state.list_groups()?.into_iter().find_map(|group| {
+        if group.scope != WorkspaceScope::Terminal || group.remote.is_some() {
+            return None;
+        }
+        let matches = group
+            .base_repo
+            .as_deref()
+            .into_iter()
+            .chain(std::iter::once(group.dir.as_str()))
+            .any(|candidate| canonical_or_original(Path::new(candidate)) == target);
+        matches.then_some(group.id)
+    }))
+}
+
+fn canonical_or_original(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn canonical_cwd_string(path: &Path) -> String {
+    let resolved = canonical_or_original(path);
+    let text = resolved.display().to_string();
+    if text.len() > 1 {
+        text.trim_end_matches('/').to_string()
+    } else {
+        text
+    }
+}
+
+fn merge_qmux_state(state: &AppState, entries: &mut [HistoryEntry]) -> Result<(), String> {
+    let agents = state.list_agents()?;
+    let recent = state.list_recent_sessions(2_000)?;
+    for entry in entries {
+        let live = agents.iter().find(|agent| {
+            agent.adapter == entry.adapter
+                && (agent.session_id.as_deref() == Some(entry.session_id.as_str())
+                    || agent.transcript_path.as_deref() == Some(entry.transcript_path.as_str()))
+        });
+        let cached = recent.iter().find(|session| {
+            session.adapter == entry.adapter
+                && (session.session_id.as_deref() == Some(entry.session_id.as_str())
+                    || session.transcript_path.as_deref() == Some(entry.transcript_path.as_str()))
+        });
+        if let Some(agent) = live {
+            entry.active = agent.pane_id.is_some();
+            entry.pane_id = agent.pane_id.clone();
+            entry.agent_id = Some(agent.id.clone());
+            entry.status = Some(agent.status);
+            entry.model = agent.model.clone();
+            entry.effort = agent.effort.clone();
+        } else if let Some(session) = cached {
+            entry.pane_id = session.pane_id.clone();
+            entry.agent_id = session.agent_id.clone();
+            entry.status = session.status;
+            entry.model = session.model.clone();
+            entry.effort = session.effort.clone();
+            entry.active = session.pane_id.is_some();
+            if entry.preview.is_none() {
+                entry.preview = session.preview.clone();
+            }
+        }
+    }
+    Ok(())
 }
 
 fn message_text(value: &Value) -> Option<String> {
@@ -540,11 +1484,10 @@ fn insert_newest(entries: &mut HashMap<String, HistoryEntry>, entry: HistoryEntr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
-    fn temp_file(name: &str, contents: &str) -> PathBuf {
+    fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "qmux-history-{}-{}",
+            "qmux-history-{label}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -552,10 +1495,23 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn temp_file(name: &str, contents: &str) -> PathBuf {
+        let dir = temp_dir("file");
         let path = dir.join(name);
         let mut file = File::create(&path).unwrap();
         file.write_all(contents.as_bytes()).unwrap();
         path
+    }
+
+    #[test]
+    fn history_preview_removes_attachment_and_context_prefixes() {
+        let raw = format!("<image path=\"/tmp/{}\"></image> investigate the browser", "a".repeat(300));
+        assert_eq!(prompt_preview(&raw).as_deref(), Some("investigate the browser"));
+        assert_eq!(prompt_preview("<user_info>OS details</user_info> fix the icon").as_deref(), Some("fix the icon"));
+        assert_eq!(prompt_preview("<user_info>OS details</user_info>"), None);
     }
 
     #[test]
@@ -567,29 +1523,32 @@ mod tests {
                 "{\"type\":\"ai-title\",\"aiTitle\":\"Useful title\"}\n"
             ),
         );
-        let entry = claude_entry(&path).unwrap();
-        assert_eq!(entry.cwd, "/tmp/project");
-        assert_eq!(entry.preview.as_deref(), Some("first prompt"));
-        assert_eq!(entry.title, "Useful title");
+        let meta = fs::metadata(&path).unwrap();
+        let record = parse_claude_record(&path, &meta).unwrap();
+        assert_eq!(record.cwd, "/tmp/project");
+        assert_eq!(record.preview.as_deref(), Some("first prompt"));
+        assert_eq!(record.title, "Useful title");
     }
 
     #[test]
-    fn reads_codex_session_metadata_and_prompt() {
+    fn reads_codex_session_metadata_and_skips_system_wrapper_prompts() {
         let path = temp_file(
             "rollout-example.jsonl",
             concat!(
                 "{\"type\":\"session_meta\",\"payload\":{\"id\":\"sess-1\",\"cwd\":\"/tmp/repo\"}}\n",
+                "{\"type\":\"response_item\",\"payload\":{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"<environment_context>ignored</environment_context>\"}]}}\n",
                 "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"fix the bug\"}}\n"
             ),
         );
-        let entry = codex_entry(&path).unwrap();
-        assert_eq!(entry.id, "codex:sess-1");
-        assert_eq!(entry.title, "fix the bug");
+        let meta = fs::metadata(&path).unwrap();
+        let record = parse_codex_record(&path, &meta).unwrap();
+        assert_eq!(entry_id(&record.adapter, &record.session_id), "codex:sess-1");
+        assert_eq!(record.title, "fix the bug");
     }
 
     #[test]
-    fn scans_codex_sessions_at_the_archive_root() {
-        let root = temp_file("placeholder", "").parent().unwrap().to_path_buf();
+    fn scans_codex_sessions_incrementally_and_hits_cache() {
+        let root = temp_dir("codex-inc");
         let path = root.join("rollout-archived.jsonl");
         fs::write(
             &path,
@@ -599,14 +1558,221 @@ mod tests {
             ),
         )
         .unwrap();
-        let mut entries = HashMap::new();
-        scan_codex(&root, &mut entries);
+        let mut cache = IndexCache::default();
+        let mut seen = HashSet::new();
+        assert!(scan_codex_incremental(&root, &mut cache, &mut seen));
         assert_eq!(
-            entries
-                .get("codex:archived-1")
-                .map(|entry| entry.title.as_str()),
+            cache
+                .records_by_path
+                .get(&path.display().to_string())
+                .map(|r| r.title.as_str()),
             Some("old task")
         );
+        // Second pass on unchanged file reports no dirty writes (stat-only cache hit).
+        let mut seen_again = HashSet::new();
+        assert!(!scan_codex_incremental(&root, &mut cache, &mut seen_again));
+    }
+
+    #[test]
+    fn scans_grok_group_chat_history_and_decodes_cwd() {
+        let group = temp_dir("grok-group");
+        let sess = group.join("grok-sess-1");
+        fs::create_dir_all(&sess).unwrap();
+        let path = sess.join("chat_history.jsonl");
+        fs::write(
+            &path,
+            concat!(
+                "{\"type\":\"user\",\"synthetic_reason\":\"skill\",\"content\":\"injected reminder\"}\n",
+                "{\"role\":\"user\",\"content\":\"check grok directory history\"}\n"
+            ),
+        )
+        .unwrap();
+        let mut cache = IndexCache::default();
+        let mut seen = HashSet::new();
+        assert!(scan_grok_group(
+            &group,
+            "/tmp/repo",
+            "/tmp/repo",
+            &mut cache,
+            &mut seen
+        ));
+        let rec = cache
+            .records_by_path
+            .get(&path.display().to_string())
+            .unwrap();
+        assert_eq!(rec.adapter, "grok");
+        assert_eq!(rec.session_id, "grok-sess-1");
+        assert_eq!(rec.title, "check grok directory history");
+        assert_eq!(
+            percent_decode_grok_cwd("%2FUsers%2Ftest%2Frepo").as_deref(),
+            Some("/Users/test/repo")
+        );
+    }
+
+    #[test]
+    fn directory_pagination_filters_and_available_adapters_work() {
+        let project = temp_dir("page-project");
+        let other = temp_dir("page-other");
+        let canonical_project = canonical_cwd_string(&project);
+        let canonical_other = canonical_cwd_string(&other);
+
+        let state_root = temp_dir("state-root");
+        let state = AppState::new(crate::config::QmuxConfig {
+            workspace_root: state_root.clone(),
+            socket_path: state_root.join("qmux.sock"),
+            adapters: Default::default(),
+            remotes: Default::default(),
+            legacy_claude_binary: None,
+            claude_plugin_dir: state_root.join("claude-plugin"),
+            opencode_plugin_dir: state_root.join("opencode-plugin"),
+            pi_extension_dir: state_root.join("pi-extension"),
+            cursor_plugin_dir: state_root.join("cursor-plugin"),
+        });
+        let idx_path = index_file_path(&state);
+        let now = Instant::now();
+        {
+            let mut guard = INDEX_CACHE.lock().unwrap();
+            let cache = guard.entry(idx_path).or_default();
+            cache.loaded_from_disk = true;
+            cache.last_global_reconcile = Some(now);
+            cache
+                .reconciled_grok_cwds
+                .insert(canonical_project.clone(), now);
+
+            for (i, (adapter, title, mtime)) in [
+                ("claude", "fix scroll restoration", 4000_u128),
+                ("codex", "add sqlite index", 3000_u128),
+                ("grok", "fix grok chat history", 2000_u128),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let path = project.join(format!("s{i}.jsonl"));
+                fs::write(&path, "").unwrap();
+                cache.records_by_path.insert(
+                    path.display().to_string(),
+                    IndexedRecord {
+                        path: path.display().to_string(),
+                        mtime_ms: mtime,
+                        size: 0,
+                        adapter: adapter.to_string(),
+                        session_id: format!("sess-{i}"),
+                        cwd: project.display().to_string(),
+                        canonical_cwd: canonical_project.clone(),
+                        title: title.to_string(),
+                        preview: Some(title.to_string()),
+                        created_at: Some(mtime),
+                    },
+                );
+            }
+            // Entry in a different directory must be excluded.
+            let other_path = other.join("other.jsonl");
+            fs::write(&other_path, "").unwrap();
+            cache.records_by_path.insert(
+                other_path.display().to_string(),
+                IndexedRecord {
+                    path: other_path.display().to_string(),
+                    mtime_ms: 9000,
+                    size: 0,
+                    adapter: "claude".to_string(),
+                    session_id: "sess-other".to_string(),
+                    cwd: other.display().to_string(),
+                    canonical_cwd: canonical_other,
+                    title: "unrelated directory".to_string(),
+                    preview: None,
+                    created_at: Some(9000),
+                },
+            );
+        }
+
+        // Page 1 (limit 2) returns newest 2 entries + all 3 available adapters.
+        let page1 = list_directory(
+            &state,
+            DirectoryHistoryRequest {
+                cwd: project.display().to_string(),
+                query: None,
+                adapter: None,
+                cursor: None,
+                limit: Some(2),
+                refresh: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(page1.entries.len(), 2);
+        assert_eq!(page1.entries[0].id, "claude:sess-0");
+        assert_eq!(page1.entries[1].id, "codex:sess-1");
+        assert!(page1.has_more);
+        assert_eq!(page1.available_adapters, vec!["claude", "codex", "grok"]);
+
+        // Page 2 using cursor returns the 3rd entry and ends pagination.
+        let page2 = list_directory(
+            &state,
+            DirectoryHistoryRequest {
+                cwd: project.display().to_string(),
+                query: None,
+                adapter: None,
+                cursor: page1.next_cursor,
+                limit: Some(2),
+                refresh: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(page2.entries.len(), 1);
+        assert_eq!(page2.entries[0].id, "grok:sess-2");
+        assert!(!page2.has_more);
+
+        // Adapter filter narrows rows while preserving full directory available_adapters.
+        let filtered = list_directory(
+            &state,
+            DirectoryHistoryRequest {
+                cwd: project.display().to_string(),
+                query: Some("fix".to_string()),
+                adapter: Some("grok".to_string()),
+                cursor: None,
+                limit: Some(10),
+                refresh: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(filtered.entries.len(), 1);
+        assert_eq!(filtered.entries[0].id, "grok:sess-2");
+        assert_eq!(filtered.available_adapters, vec!["claude", "codex", "grok"]);
+    }
+
+    #[test]
+    fn extracts_antigravity_user_request_prompt() {
+        let path = temp_file(
+            "transcript.jsonl",
+            "{\"type\":\"USER_INPUT\",\"content\":\"<USER_REQUEST>\\nbuild directory history\\n</USER_REQUEST>\"}\n",
+        );
+        assert_eq!(
+            first_antigravity_prompt(&path).as_deref(),
+            Some("build directory history")
+        );
+    }
+
+    #[test]
+    fn persists_and_reloads_index_roundtrip() {
+        let dir = temp_dir("persist");
+        let index_path = dir.join("history-index.json");
+        let rec = IndexedRecord {
+            path: "/tmp/a.jsonl".to_string(),
+            mtime_ms: 1234,
+            size: 56,
+            adapter: "claude".to_string(),
+            session_id: "sess-1234567890123456".to_string(),
+            cwd: "/tmp/repo".to_string(),
+            canonical_cwd: "/tmp/repo".to_string(),
+            title: "hello world".to_string(),
+            preview: Some("hello world".to_string()),
+            created_at: Some(1200),
+        };
+        save_persisted_index(&index_path, std::slice::from_ref(&rec)).unwrap();
+        let mut cache = IndexCache::default();
+        load_persisted_index(&index_path, &mut cache);
+        let loaded = cache.records_by_path.get("/tmp/a.jsonl").unwrap();
+        assert_eq!(loaded.title, "hello world");
+        assert_eq!(loaded.size, 56);
     }
 
     #[test]

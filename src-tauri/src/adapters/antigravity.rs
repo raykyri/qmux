@@ -97,6 +97,15 @@ impl AntigravityAdapter {
             ));
         }
 
+        let resume_session_id = request
+            .resume_session_id
+            .as_deref()
+            .and_then(valid_antigravity_session_id)
+            .map(str::to_string);
+        if request.fork_session {
+            let _ = mark_agent_failed(state, &agent.id);
+            return Err("Antigravity does not support forking a session".to_string());
+        }
         let trimmed_prompt = request.prompt.trim();
         let has_initial_prompt = !trimmed_prompt.is_empty();
         let prompt_opt = if has_initial_prompt {
@@ -104,7 +113,29 @@ impl AntigravityAdapter {
         } else {
             None
         };
-        let args = build_antigravity_args(&cwd, request.model.as_deref(), prompt_opt);
+        let args = if let Some(session_id) = resume_session_id.as_deref() {
+            let (mut resume_args, _) =
+                build_antigravity_resume_args(&cwd, request.model.as_deref(), Some(session_id));
+            if let Some(prompt) = prompt_opt {
+                resume_args.push("--prompt-interactive".to_string());
+                resume_args.push(prompt.to_string());
+            }
+            resume_args
+        } else {
+            build_antigravity_args(&cwd, request.model.as_deref(), prompt_opt)
+        };
+
+        if let Some(session_id) = resume_session_id.as_deref() {
+            let transcript_path = antigravity_home()
+                .ok()
+                .map(|home| transcript_path_for_session(&home, session_id).display().to_string());
+            let _ = state.mutate_agent(&agent.id, |live| {
+                live.session_id = Some(session_id.to_string());
+                if let Some(path) = transcript_path.clone() {
+                    live.transcript_path = Some(path);
+                }
+            });
+        }
 
         let pane_id = state.next_id("pane");
         let mut envs = agent_pane_envs(state, &pane_id, &agent.id)?;

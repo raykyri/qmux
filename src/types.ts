@@ -806,7 +806,7 @@ export interface SpawnAgentRequest {
 
 export interface ConversationHistoryEntry {
   id: string;
-  adapter: "claude" | "codex";
+  adapter: string;
   sessionId: string;
   cwd: string;
   title: string;
@@ -821,6 +821,33 @@ export interface ConversationHistoryEntry {
   status?: AgentInfo["status"] | null;
   model?: string | null;
   effort?: string | null;
+}
+
+export interface DirectoryHistoryCursor {
+  lastActiveAt: number;
+  id: string;
+}
+
+export interface DirectoryHistoryRequest {
+  cwd: string;
+  query?: string | null;
+  adapter?: string | null;
+  cursor?: DirectoryHistoryCursor | null;
+  limit?: number;
+  refresh?: boolean;
+}
+
+export interface DirectoryHistoryPage {
+  entries: ConversationHistoryEntry[];
+  availableAdapters: string[];
+  nextCursor?: DirectoryHistoryCursor | null;
+  hasMore: boolean;
+}
+
+export interface HistoryTranscriptResponse {
+  entry: ConversationHistoryEntry;
+  turns: Turn[];
+  truncated: boolean;
 }
 
 export type ConversationHistoryLaunchMode = "resume" | "fork" | "forkWorktree";

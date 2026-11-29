@@ -7,10 +7,11 @@ import {
   ScrollText,
   SquareCenterlineDashedVertical,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
+import { turnPaneRectFrom } from "../lib/appHelpers";
 import { writeClipboardText } from "../lib/clipboard";
+import { Button, Menu, useAnchoredPopover } from "./ui";
 import PromptLibraryMenu from "./PromptLibraryMenu";
 import NotificationJournalMenu from "./NotificationJournalMenu";
 import { formatRelativeTime, sessionMenuTitle } from "../lib/transcriptSessions";
@@ -74,13 +75,6 @@ interface TurnPaneHeaderProps {
   onOpenNotificationPane: (paneId: string) => void;
 }
 
-type MenuPos = {
-  left: number;
-  top: number;
-  maxHeight: number;
-  maxWidth: number;
-};
-
 export default function TurnPaneHeader({
   agentId,
   sessionId,
@@ -132,7 +126,17 @@ export default function TurnPaneHeader({
   }, [artifactCount]);
   const sessionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const sessionPopoverRef = useRef<HTMLDivElement | null>(null);
-  const [sessionPos, setSessionPos] = useState<MenuPos | null>(null);
+  const closeSessionMenu = useCallback(() => setSessionMenuOpen(false), []);
+  const sessionPos = useAnchoredPopover({
+    open: sessionMenuOpen,
+    onClose: closeSessionMenu,
+    triggerRef: sessionTriggerRef,
+    popoverRef: sessionPopoverRef,
+    preferredWidth: SESSION_MENU_PREFERRED_WIDTH,
+    paneRect: turnPaneRectFrom,
+    align: "start",
+    prefer: "below",
+  });
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
   // Sorted newest first so recent sessions appear at the top of the menu.
@@ -159,76 +163,11 @@ export default function TurnPaneHeader({
     };
   }, []);
 
-  // Close the session menu on an outside click or Escape while it is open.
-  useEffect(() => {
-    if (!sessionMenuOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        !sessionTriggerRef.current?.contains(target) &&
-        !sessionPopoverRef.current?.contains(target)
-      ) {
-        setSessionMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setSessionMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [sessionMenuOpen]);
-
   useEffect(() => {
     if (!canOpenSessionMenu) {
       setSessionMenuOpen(false);
     }
   }, [canOpenSessionMenu]);
-
-  // The portaled menu escapes the header/sidebar overflow:hidden and opens from
-  // the left control toward the pane center.
-  const positionSessionMenu = useCallback(() => {
-    const trigger = sessionTriggerRef.current;
-    const popover = sessionPopoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { height } = popover.getBoundingClientRect();
-    setSessionPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: {
-          width: SESSION_MENU_PREFERRED_WIDTH,
-          height: Math.min(height, SESSION_MENU_MAX_HEIGHT),
-        },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "start",
-        prefer: "below",
-      }),
-    );
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!sessionMenuOpen) {
-      setSessionPos(null);
-      return;
-    }
-    positionSessionMenu();
-    const onReflow = () => positionSessionMenu();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [sessionMenuOpen, positionSessionMenu, sessionOptions.length]);
 
   const selectTranscript = (path: string | null) => {
     setSessionMenuOpen(false);
@@ -270,7 +209,7 @@ export default function TurnPaneHeader({
     <div className="turn-pane-header">
       <div className="turn-pane-session-control">
         {canOpenSessionMenu ? (
-          <button
+          <Button variant="unstyled"
             ref={sessionTriggerRef}
             type="button"
             className="link-button turn-pane-session turn-pane-session-trigger"
@@ -287,29 +226,19 @@ export default function TurnPaneHeader({
             }}
           >
             {sessionLabel}
-          </button>
+          </Button>
         ) : (
           <span className="turn-pane-session">{sessionLabel}</span>
         )}
         {sessionMenuOpen
           ? createPortal(
-              <div
+              <Menu
                 ref={sessionPopoverRef}
                 className="popover-surface turn-pane-session-menu"
                 role="menu"
-                style={
-                  sessionPos
-                    ? {
-                        left: sessionPos.left,
-                        top: sessionPos.top,
-                        maxHeight: Math.min(SESSION_MENU_MAX_HEIGHT, sessionPos.maxHeight),
-                        width: Math.min(SESSION_MENU_PREFERRED_WIDTH, sessionPos.maxWidth),
-                        maxWidth: sessionPos.maxWidth,
-                      }
-                    : { left: -9999, top: -9999 }
-                }
+                style={sessionPos ? { ...sessionPos, maxHeight: Math.min(SESSION_MENU_MAX_HEIGHT, typeof sessionPos.maxHeight === "number" ? sessionPos.maxHeight : SESSION_MENU_MAX_HEIGHT) } : { left: -9999, top: -9999 }}
               >
-                <button
+                <Button variant="unstyled"
                   type="button"
                   role="menuitem"
                   className="menu-item turn-pane-session-menu-item"
@@ -320,9 +249,9 @@ export default function TurnPaneHeader({
                   }}
                 >
                   Copy Session ID
-                </button>
+                </Button>
                 {onRefreshSessions ? (
-                  <button
+                  <Button variant="unstyled"
                     type="button"
                     role="menuitem"
                     className="menu-item turn-pane-session-menu-item"
@@ -330,7 +259,7 @@ export default function TurnPaneHeader({
                     onClick={() => void refreshSessions()}
                   >
                     {refreshingSessions ? "Refreshing sessions…" : "Refresh sessions"}
-                  </button>
+                  </Button>
                 ) : null}
                 {sessionOptions.length > 0 ? (
                   <>
@@ -344,7 +273,7 @@ export default function TurnPaneHeader({
                       {sessionOptions.map((option) => {
                         const active = option.path === transcriptPath;
                         return (
-                          <button
+                          <Button variant="unstyled"
                             key={option.path}
                             type="button"
                             role="menuitemcheckbox"
@@ -359,13 +288,13 @@ export default function TurnPaneHeader({
                               {formatRelativeTime(option.modifiedMs)}
                               {option.boundToOtherAgent ? " · In use" : ""}
                             </span>
-                          </button>
+                          </Button>
                         );
                       })}
                     </div>
                   </>
                 ) : null}
-              </div>,
+              </Menu>,
               document.body,
             )
           : null}
@@ -381,7 +310,7 @@ export default function TurnPaneHeader({
           onClear={onClearNotification}
           onOpenPane={onOpenNotificationPane}
         />
-        <button
+        <Button variant="unstyled"
           type="button"
           className={`control-button turn-pane-header-button${
             stickyUserMessages ? " is-active" : ""
@@ -400,9 +329,9 @@ export default function TurnPaneHeader({
           onClick={onToggleStickyUserMessages}
         >
           <Pin size={14} aria-hidden="true" />
-        </button>
+        </Button>
         {showQueueSplit ? (
-          <button
+          <Button variant="unstyled"
             type="button"
             className={`control-button turn-pane-header-button${queueSplit ? " is-active" : ""}`}
             title={queueSplit ? "Use floating queue" : "Split transcript and queue"}
@@ -411,9 +340,9 @@ export default function TurnPaneHeader({
             onClick={onToggleQueueSplit}
           >
             <SquareCenterlineDashedVertical size={14} aria-hidden="true" />
-          </button>
+          </Button>
         ) : null}
-        <button
+        <Button variant="unstyled"
           type="button"
           className={`control-button turn-pane-header-button${browserOpen ? " is-active" : ""}`}
           title={browserOpen ? "Hide browser" : "Show browser"}
@@ -422,9 +351,9 @@ export default function TurnPaneHeader({
           onClick={onToggleBrowser}
         >
           <Globe size={14} aria-hidden="true" />
-        </button>
+        </Button>
         {artifactCount > 0 && onToggleArtifactTray ? (
-          <button
+          <Button variant="unstyled"
             type="button"
             className={`control-button turn-pane-header-button artifact-tray-toggle${
               artifactTrayOpen ? " is-active" : ""
@@ -436,10 +365,10 @@ export default function TurnPaneHeader({
           >
             <Paperclip size={14} aria-hidden="true" />
             <span className="artifact-tray-badge">{artifactCount}</span>
-          </button>
+          </Button>
         ) : null}
         {showTerminalPipToggle ? (
-          <button
+          <Button variant="unstyled"
             type="button"
             className={`control-button turn-pane-header-button${
               terminalPipEnabled ? " is-active" : ""
@@ -454,9 +383,9 @@ export default function TurnPaneHeader({
             onClick={onToggleTerminalPip}
           >
             <PictureInPicture2 size={14} aria-hidden="true" />
-          </button>
+          </Button>
         ) : null}
-        <button
+        <Button variant="unstyled"
           type="button"
           className={`control-button turn-pane-header-button${transcriptExpanded ? " is-active" : ""}`}
           title={
@@ -467,9 +396,9 @@ export default function TurnPaneHeader({
           onClick={onToggleTranscriptExpanded}
         >
           <ScrollText size={14} aria-hidden="true" />
-        </button>
+        </Button>
         <div className="turn-pane-sidebar-controls">
-          <button
+          <Button variant="unstyled"
             type="button"
             className="icon-button turn-pane-header-button"
             title="Collapse right bar (⇧⌘L)"
@@ -477,7 +406,7 @@ export default function TurnPaneHeader({
             onClick={onCollapseRightBar}
           >
             <PanelRightClose size={14} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
       </div>
       {/* Portaled to <body> so the fixed-position toast escapes the header's

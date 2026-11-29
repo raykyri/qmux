@@ -1664,11 +1664,36 @@ fn list_recent_sessions(
     state.list_recent_sessions(limit.unwrap_or(12))
 }
 
-#[tauri::command(async)]
-fn list_conversation_history(
+#[tauri::command]
+async fn list_conversation_history(
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<history::HistoryEntry>, String> {
-    history::list(&state)
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || history::list(&state))
+        .await
+        .map_err(|err| format!("conversation history task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn list_directory_history(
+    state: tauri::State<'_, AppState>,
+    request: history::DirectoryHistoryRequest,
+) -> Result<history::DirectoryHistoryPage, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || history::list_directory(&state, request))
+        .await
+        .map_err(|err| format!("directory history task failed: {err}"))?
+}
+
+#[tauri::command]
+async fn read_history_transcript(
+    state: tauri::State<'_, AppState>,
+    history_id: String,
+) -> Result<history::HistoryTranscript, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || history::read_transcript(&state, &history_id))
+        .await
+        .map_err(|err| format!("history transcript task failed: {err}"))?
 }
 
 #[tauri::command]
@@ -4222,6 +4247,8 @@ fn main() {
             list_recent_sessions,
             list_turns,
             list_conversation_history,
+            list_directory_history,
+            read_history_transcript,
             launch_conversation_history,
             list_thread_graphs,
             get_thread_graph,

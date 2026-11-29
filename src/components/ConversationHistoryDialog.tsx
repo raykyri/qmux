@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bot,
@@ -9,7 +9,9 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { claimNativeTerminalPointerForWebOverlay, listConversationHistory } from "../lib/api";
+import { listConversationHistory } from "../lib/api";
+import { Button, DialogRoot, Dialog, Input, Textarea, useListbox } from "./ui";
+import { directoryHistoryAdapterLabel } from "../lib/directoryHistory";
 import { ADAPTER_ICON_BY_ID, adapterIconClassName } from "../lib/adapterIcons";
 import { formatRelativeTime } from "../lib/transcriptSessions";
 import type {
@@ -29,7 +31,7 @@ interface ConversationHistoryDialogProps {
   ) => Promise<void>;
 }
 
-type AdapterFilter = "all" | "claude" | "codex";
+type AdapterFilter = "all" | "claude" | "codex" | "grok" | "antigravity";
 
 function HistoryAgentMark({ adapter, size }: { adapter: string; size: number }) {
   const src = ADAPTER_ICON_BY_ID[adapter];
@@ -63,22 +65,27 @@ export default function ConversationHistoryDialog({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const dialogRef = useRef<HTMLElement | null>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
 
+  const requestSequence = useRef(0);
+
   const refresh = async () => {
+    const sequence = ++requestSequence.current;
     setLoading(true);
     setError(null);
     try {
       const next = await listConversationHistory();
+      if (sequence !== requestSequence.current) return;
       setEntries(next);
       setSelectedId((current) =>
         current && next.some((entry) => entry.id === current) ? current : (next[0]?.id ?? null),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (sequence === requestSequence.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setLoading(false);
+      if (sequence === requestSequence.current) setLoading(false);
     }
   };
 
@@ -86,46 +93,12 @@ export default function ConversationHistoryDialog({
     if (!open) return;
     setPrompt("");
     void refresh();
-    requestAnimationFrame(() => searchRef.current?.focus());
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    // The backdrop covers the native terminal stage. Own pointer routing for
-    // the dialog's lifetime so AppKit cannot send presses to Ghostty while the
-    // layout FFI that blocks terminal input is still in flight.
-    return claimNativeTerminalPointerForWebOverlay();
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !launching) {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-      if (event.key === "Tab") {
-        const focusable = Array.from(
-          dialogRef.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
-          ) ?? [],
-        ).filter((element) => element.getClientRects().length > 0);
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (first && last && event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (first && last && !event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
+    const frame = requestAnimationFrame(() => searchRef.current?.focus());
+    return () => {
+      requestSequence.current += 1;
+      cancelAnimationFrame(frame);
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [launching, onClose, open]);
+  }, [open]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -143,7 +116,6 @@ export default function ConversationHistoryDialog({
     setSelectedId(filtered[0]?.id ?? null);
   }, [filtered, selectedId]);
 
-  if (!open) return null;
   const selected = entries.find((entry) => entry.id === selectedId) ?? null;
 
   const launchEntry = async (
@@ -174,40 +146,29 @@ export default function ConversationHistoryDialog({
     return launchEntry(entry, "resume", "");
   };
 
-  const moveSelection = (edgeOrDelta: "first" | "last" | number) => {
-    if (filtered.length === 0) return;
-    const currentIndex = Math.max(0, filtered.findIndex((entry) => entry.id === selectedId));
-    const nextIndex =
-      edgeOrDelta === "first"
-        ? 0
-        : edgeOrDelta === "last"
-          ? filtered.length - 1
-          : Math.min(filtered.length - 1, Math.max(0, currentIndex + edgeOrDelta));
-    const next = filtered[nextIndex];
-    setSelectedId(next.id);
-    requestAnimationFrame(() => rowRefs.current.get(next.id)?.focus());
-  };
+  const listbox = useListbox({
+    options: filtered.map((entry) => ({ value: entry.id, label: entry.title })),
+    value: selectedId ?? "",
+    open,
+    onOpenChange: (next) => { if (!next && !launching) onClose(); },
+    onChange: setSelectedId,
+  });
+  useEffect(() => {
+    const entry = filtered[listbox.activeIndex];
+    if (entry && rowRefs.current.get(entry.id)?.parentElement?.contains(document.activeElement)) {
+      setSelectedId(entry.id);
+      rowRefs.current.get(entry.id)?.focus();
+    }
+  }, [filtered, listbox.activeIndex]);
 
   return (
-    <div
-      className="history-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget && !launching) onClose();
-      }}
-    >
-      <section
-        ref={dialogRef}
-        className="history-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="conversation-history-title"
-      >
+    <DialogRoot open={open} className="history-backdrop" onDismiss={onClose} dismissDisabled={launching}>
+      <Dialog className="history-dialog" aria-labelledby="conversation-history-title">
         <header className="history-header">
           <h2 id="conversation-history-title">
             <History size={18} aria-hidden="true" /> Conversation history
           </h2>
-          <button
+          <Button variant="unstyled"
             type="button"
             className="icon-button history-close"
             aria-label="Close conversation history"
@@ -215,13 +176,13 @@ export default function ConversationHistoryDialog({
             onClick={onClose}
           >
             <X size={17} aria-hidden="true" />
-          </button>
+          </Button>
         </header>
 
         <div className="history-toolbar">
           <label className="history-search">
             <Search size={14} aria-hidden="true" />
-            <input
+            <Input
               ref={searchRef}
               value={query}
               onChange={(event) => setQuery(event.currentTarget.value)}
@@ -230,19 +191,19 @@ export default function ConversationHistoryDialog({
             />
           </label>
           <div className="history-filters" role="group" aria-label="Agent filter">
-            {(["all", "claude", "codex"] as const).map((value) => (
-              <button
+            {(["all", "claude", "codex", "grok", "antigravity"] as const).map((value) => (
+              <Button variant="unstyled"
                 key={value}
                 type="button"
                 className={adapter === value ? "is-selected" : ""}
                 aria-pressed={adapter === value}
                 onClick={() => setAdapter(value)}
               >
-                {value === "all" ? "All" : value === "claude" ? "Claude" : "Codex"}
-              </button>
+                {value === "all" ? "All" : directoryHistoryAdapterLabel(value)}
+              </Button>
             ))}
           </div>
-          <button
+          <Button variant="unstyled"
             type="button"
             className="icon-button history-refresh"
             title="Refresh conversation history"
@@ -251,7 +212,7 @@ export default function ConversationHistoryDialog({
             onClick={() => void refresh()}
           >
             <RefreshCw size={14} className={loading ? "is-spinning" : ""} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
 
         <div className="history-body">
@@ -260,15 +221,11 @@ export default function ConversationHistoryDialog({
             role="listbox"
             aria-label="Past conversations"
             onKeyDown={(event) => {
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                event.preventDefault();
-                moveSelection(event.key === "ArrowDown" ? 1 : -1);
-              } else if (event.key === "Home" || event.key === "End") {
-                event.preventDefault();
-                moveSelection(event.key === "Home" ? "first" : "last");
-              } else if (event.key === "Enter" && selected) {
+              if (event.key === "Enter" && selected) {
                 event.preventDefault();
                 void activateEntry(selected);
+              } else if (event.key !== "Tab") {
+                listbox.handleKeyDown(event);
               }
             }}
           >
@@ -278,11 +235,11 @@ export default function ConversationHistoryDialog({
               <div className="history-empty">
                 <History size={22} aria-hidden="true" />
                 <strong>No conversations found</strong>
-                <span>{query ? "Try another search." : "Start a Claude or Codex session first."}</span>
+                <span>{query ? "Try another search." : "Start an agent session first."}</span>
               </div>
             ) : (
               filtered.map((entry) => (
-                <button
+                <Button variant="unstyled"
                   key={entry.id}
                   type="button"
                   role="option"
@@ -293,7 +250,7 @@ export default function ConversationHistoryDialog({
                   tabIndex={entry.id === selectedId ? 0 : -1}
                   aria-selected={entry.id === selectedId}
                   className={`history-row${entry.id === selectedId ? " is-selected" : ""}`}
-                  onClick={() => setSelectedId(entry.id)}
+                  onClick={() => { setSelectedId(entry.id); listbox.setActiveIndex(filtered.indexOf(entry)); }}
                   onDoubleClick={() => void activateEntry(entry)}
                 >
                   <span className={`history-agent history-agent--${entry.adapter}`}>
@@ -307,7 +264,7 @@ export default function ConversationHistoryDialog({
                       <span>{entry.cwd}</span>
                     </span>
                   </span>
-                </button>
+                </Button>
               ))
             )}
           </div>
@@ -321,7 +278,7 @@ export default function ConversationHistoryDialog({
                   </span>
                   <div>
                     <strong>{selected.title}</strong>
-                    <span>{selected.adapter === "claude" ? "Claude Code" : "Codex"}</span>
+                    <span>{directoryHistoryAdapterLabel(selected.adapter)}</span>
                   </div>
                 </div>
                 {selected.preview && selected.preview !== selected.title ? (
@@ -341,7 +298,7 @@ export default function ConversationHistoryDialog({
                 ) : null}
                 <label className="history-prompt">
                   <span>Optional first message</span>
-                  <textarea
+                  <Textarea
                     value={prompt}
                     onChange={(event) => setPrompt(event.currentTarget.value)}
                     placeholder="Continue with a new instruction…"
@@ -350,15 +307,15 @@ export default function ConversationHistoryDialog({
                 </label>
                 <div className="history-actions">
                   {selected.active && selected.paneId ? (
-                    <button
+                    <Button variant="unstyled"
                       className="control-button"
                       type="button"
                       onClick={() => onFocusPane(selected.paneId!)}
                     >
                       Open tab
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button variant="unstyled"
                       className="control-button"
                       type="button"
                       disabled={!selected.cwdExists || launching}
@@ -366,24 +323,24 @@ export default function ConversationHistoryDialog({
                     >
                       {launching ? <LoaderCircle className="is-spinning" size={14} /> : null}
                       Resume
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button variant="unstyled"
                     className="control-button"
                     type="button"
-                    disabled={!selected.cwdExists || launching}
+                    disabled={!selected.cwdExists || launching || selected.adapter === "antigravity"}
                     onClick={() => void launch("fork")}
                   >
                     <GitBranch size={14} aria-hidden="true" /> Fork
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="unstyled"
                     className="control-button"
                     type="button"
-                    disabled={!selected.cwdExists || launching}
+                    disabled={!selected.cwdExists || launching || selected.adapter === "antigravity"}
                     onClick={() => void launch("forkWorktree")}
                   >
                     <GitBranch size={14} aria-hidden="true" /> Fork in worktree
-                  </button>
+                  </Button>
                 </div>
               </>
             ) : (
@@ -392,7 +349,7 @@ export default function ConversationHistoryDialog({
           </aside>
         </div>
         {error ? <div className="history-error" role="alert">{error}</div> : null}
-      </section>
-    </div>
+      </Dialog>
+    </DialogRoot>
   );
 }

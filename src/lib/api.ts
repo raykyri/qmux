@@ -29,9 +29,12 @@ import type {
   ClaudeSkill,
   ConversationHistoryEntry,
   ConversationHistoryLaunchRequest,
+  DirectoryHistoryPage,
+  DirectoryHistoryRequest,
   GlobalTaskLauncherHotkey,
   GlobalTaskLauncherSetting,
   GroupInfo,
+  HistoryTranscriptResponse,
   InitialPaneSize,
   MessageAnchor,
   MoveQueuedAgentTurnResult,
@@ -127,6 +130,14 @@ export function listShellAgentJobs() {
 
 export function listConversationHistory() {
   return invoke<ConversationHistoryEntry[]>("list_conversation_history");
+}
+
+export function listDirectoryHistory(request: DirectoryHistoryRequest) {
+  return invoke<DirectoryHistoryPage>("list_directory_history", { request });
+}
+
+export function readHistoryTranscript(historyId: string) {
+  return invoke<HistoryTranscriptResponse>("read_history_transcript", { historyId });
 }
 
 export function launchConversationHistory(request: ConversationHistoryLaunchRequest) {

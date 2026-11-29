@@ -291,8 +291,48 @@ impl GrokAdapter {
             ));
         }
 
+        let resume_session_id = request
+            .resume_session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
+        if request.fork_session && resume_session_id.is_none() {
+            let _ = mark_agent_failed(state, &agent.id);
+            return Err("forking a Grok session requires a session id".to_string());
+        }
         let has_initial_prompt = prompt_has_initial_text(&request.prompt);
-        let args = build_grok_args(&cwd, request.model.as_deref(), &request.prompt);
+        let args = if let Some(session_id) = resume_session_id.as_deref() {
+            if request.fork_session {
+                let prompt_opt = has_initial_prompt.then_some(request.prompt.trim());
+                build_grok_fork_args(&cwd, request.model.as_deref(), session_id, prompt_opt)
+            } else {
+                let (mut resume_args, _) =
+                    build_grok_resume_args(&cwd, request.model.as_deref(), Some(session_id));
+                if has_initial_prompt {
+                    resume_args.push("--".to_string());
+                    resume_args.push(request.prompt.trim().to_string());
+                }
+                resume_args
+            }
+        } else {
+            build_grok_args(&cwd, request.model.as_deref(), &request.prompt)
+        };
+
+        if let Some(session_id) = resume_session_id.as_deref()
+            && !request.fork_session
+        {
+            let transcript_path = grok_home()
+                .ok()
+                .and_then(|home| grok_session_transcript_path(&home, &cwd.display().to_string(), session_id))
+                .map(|path| path.display().to_string());
+            let _ = state.mutate_agent(&agent.id, |live| {
+                live.session_id = Some(session_id.to_string());
+                if let Some(path) = transcript_path.clone() {
+                    live.transcript_path = Some(path);
+                }
+            });
+        }
 
         let pane_id = state.next_id("pane");
         let envs = grok_pane_envs(state, &pane_id, &agent.id)?;
@@ -1073,7 +1113,7 @@ fn ensure_grok_integration() -> Result<(), String> {
 
 /// The Grok config home. Honors a `GROK_HOME` override (used by tests and unusual
 /// installs); otherwise `~/.grok`, where Grok keeps its user settings and sessions.
-fn grok_home() -> Result<PathBuf, String> {
+pub(crate) fn grok_home() -> Result<PathBuf, String> {
     env::var_os("GROK_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".grok")))
@@ -1255,7 +1295,7 @@ fn adopt_forked_grok_session_identity(
     Ok(())
 }
 
-fn percent_encode_grok_cwd(cwd: &str) -> String {
+pub(crate) fn percent_encode_grok_cwd(cwd: &str) -> String {
     let mut encoded = String::with_capacity(cwd.len());
     for byte in cwd.as_bytes() {
         if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'.' | b'_' | b'~') {

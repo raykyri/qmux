@@ -656,6 +656,34 @@ pub fn refresh_transcript_turns(
     Ok(())
 }
 
+/// Parses a transcript file into `Turn`s for read-only inspection without
+/// mutating live agent state or starting a background tailer.
+pub fn read_transcript_turns_readonly(
+    state: &AppState,
+    adapter_id: &str,
+    transcript_path: &str,
+    owner_id: &str,
+) -> Result<(Vec<Turn>, bool), String> {
+    let snapshot = read_transcript_from(Path::new(transcript_path), 0)
+        .map_err(|err| format!("failed to read {transcript_path}: {err}"))?;
+    let truncated = snapshot.start_line_index > 0;
+    let lines = if transcript_is_whole_json_document(Path::new(transcript_path)) {
+        if snapshot.data.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![snapshot.data]
+        }
+    } else {
+        complete_lines(&snapshot.data)
+    };
+    let registry = adapter_registry(state.config());
+    let adapter = registry.get(adapter_id)?;
+    Ok((
+        adapter.resolve_transcript_turns_at_leaf(owner_id, snapshot.start_line_index, &lines, None),
+        truncated,
+    ))
+}
+
 fn agent_native_leaf_id(state: &AppState, agent_id: &str) -> Option<String> {
     state
         .agent(agent_id)
@@ -1449,13 +1477,14 @@ pub(crate) fn read_transcript_meta(path: &Path) -> (Option<String>, usize) {
         if !is_user {
             continue;
         }
-        if let Some(text) = first_text_block(message.and_then(|message| message.get("content"))) {
+        if let Some(text) = preview_text_content(message.and_then(|message| message.get("content")))
+        {
             let unwrapped = unwrap_user_query_envelope(&text);
             let trimmed = unwrapped.trim();
             if !trimmed.is_empty() {
                 user_messages_seen += 1;
-                if !is_tagged_user_instruction(&unwrapped) {
-                    preview = Some(truncate_preview(trimmed));
+                if let Some(clean) = session_preview_text(&unwrapped) {
+                    preview = Some(truncate_preview(&clean));
                 }
             }
         }
@@ -1487,24 +1516,97 @@ fn transcript_message_value(value: &Value) -> Option<&Value> {
     Some(value.get("message").unwrap_or(value))
 }
 
-/// First textual content of a message: the string itself, or the first text block
-/// of a content array. Ignores tool results and other non-text blocks.
-fn first_text_block(content: Option<&Value>) -> Option<String> {
+/// Textual content for previews, including prompts after attachment metadata.
+/// Ignores tool results and non-text blocks.
+fn preview_text_content(content: Option<&Value>) -> Option<String> {
     match content? {
         Value::String(text) => Some(text.clone()),
         Value::Array(blocks) => {
-            blocks
+            let text = blocks
                 .iter()
-                .find_map(|block| match block.get("type").and_then(Value::as_str) {
-                    Some("text" | "input_text" | "output_text") => block
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .map(str::to_string),
+                .filter_map(|block| match block.get("type").and_then(Value::as_str) {
+                    Some("text" | "input_text" | "output_text") => {
+                        block.get("text").and_then(Value::as_str)
+                    }
                     _ => None,
                 })
+                .collect::<Vec<_>>()
+                .join("\n");
+            (!text.is_empty()).then_some(text)
         }
         _ => None,
     }
+}
+
+/// Display-only cleanup before shortening session titles. Keep the original
+/// transcript intact and preserve malformed markup and fenced code verbatim.
+pub(crate) fn session_preview_text(text: &str) -> Option<String> {
+    let unwrapped = unwrap_user_query_envelope(text);
+    let mut rest = unwrapped.trim();
+    loop {
+        let Some((name, end, closing, empty)) = preview_tag(rest) else {
+            break;
+        };
+        if closing {
+            break;
+        }
+        if empty {
+            rest = rest[end..].trim_start();
+            continue;
+        }
+        let mut stack = vec![name];
+        let mut cursor = end;
+        let mut matched = None;
+        while let Some(offset) = rest[cursor..].find('<') {
+            cursor += offset;
+            let Some((tag, size, close, single)) = preview_tag(&rest[cursor..]) else {
+                cursor += 1;
+                continue;
+            };
+            cursor += size;
+            if close {
+                if stack.pop() != Some(tag) {
+                    break;
+                }
+                if stack.is_empty() {
+                    matched = Some(cursor);
+                    break;
+                }
+            } else if !single {
+                stack.push(tag);
+            }
+        }
+        let Some(end) = matched else { break };
+        rest = rest[end..].trim_start();
+    }
+    let rest = strip_leading_tagged_instruction_blocks(rest)?.trim();
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
+fn preview_tag(text: &str) -> Option<(&str, usize, bool, bool)> {
+    let inner = text.strip_prefix('<')?;
+    let closing = inner.starts_with('/');
+    let inner = inner.strip_prefix('/').unwrap_or(inner);
+    let name_end = inner
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .unwrap_or(inner.len());
+    let name = &inner[..name_end];
+    if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic() {
+        return None;
+    }
+    let mut quote = None;
+    for (i, c) in text.char_indices().skip(1) {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+        } else if c == '\'' || c == '"' {
+            quote = Some(c);
+        } else if c == '>' {
+            return Some((name, i + 1, closing, text[..i].trim_end().ends_with('/')));
+        }
+    }
+    None
 }
 
 fn truncate_preview(text: &str) -> String {
@@ -2996,6 +3098,54 @@ mod tests {
         assert_eq!(candidates[0].path, transcript);
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn session_preview_keeps_prompt_after_attachment_text_blocks() {
+        let content = serde_json::json!([
+            {"type":"input_text", "text":"<image path=\"/tmp/photo\">"},
+            {"type":"input_image", "image_url":"data:image/png;base64,ignored"},
+            {"type":"input_text", "text":"</image> explain this screenshot"}
+        ]);
+        let text = preview_text_content(Some(&content)).unwrap();
+        assert_eq!(
+            session_preview_text(&text).as_deref(),
+            Some("explain this screenshot")
+        );
+    }
+
+    #[test]
+    fn session_preview_omits_leading_tags_before_truncation() {
+        for (raw, expected) in [
+            (
+                "<image name=\"[Image #1]\" path=\"/tmp/a>b.png\"></image> fix this",
+                Some("fix this"),
+            ),
+            (
+                "<user_info>OS: macOS</user_info><user_query>Explain this</user_query>",
+                Some("Explain this"),
+            ),
+            (
+                "<meta><meta>nested</meta></meta>\nActual prompt",
+                Some("Actual prompt"),
+            ),
+            (
+                "<image path=\"/tmp/a\"/>\n<image path=\"/tmp/b\"></image> Prompt",
+                Some("Prompt"),
+            ),
+            ("<user_info>Only metadata</user_info>", None),
+            ("<note>unterminated", Some("<note>unterminated")),
+            (
+                "```xml\n<note>sample</note>\n```",
+                Some("```xml\n<note>sample</note>\n```"),
+            ),
+            (
+                "Discuss <tag>markup</tag>",
+                Some("Discuss <tag>markup</tag>"),
+            ),
+        ] {
+            assert_eq!(session_preview_text(raw).as_deref(), expected, "{raw}");
+        }
     }
 
     #[test]
