@@ -4,7 +4,7 @@
    explicit top/right offset kept per workspace. */
 .artifact-tray {
   position: absolute;
-  top: 48px;
+  top: 8px;
   right: 8px;
   z-index: 12;
   display: flex;

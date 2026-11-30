@@ -15,7 +15,10 @@ import type {
   ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Ellipsis, History, LoaderCircle, X } from "lucide-react";
+import { ArrowDown, ArrowUpRight, Ellipsis, GitBranch, History, LoaderCircle, X } from "lucide-react";
+import type { ParentTranscriptTurn, SideBranch } from "../lib/sideBranches";
+import SideBranchBadgeDock from "./side-branches/SideBranchBadgeDock";
+import { Button } from "./ui";
 import type {
   MessageAnchor,
   ThreadParticipant,
@@ -169,7 +172,7 @@ interface TurnOverlayProps {
   // regenerate the tab title from that message.
   onRegenerateTitleFromUserMessage?: (message: string) => void;
   titleGenerationBusy?: boolean;
-  // When supplied, user messages offer "Fork from here", branching a new agent
+  // When supplied, user messages offer "Fork into new tab", branching a new agent
   // from the transcript as it stood just before that message. Absent for
   // adapters that cannot fork at a message. The branch opens with an empty
   // composer: its history ends just before the message, so the point is to take
@@ -184,6 +187,20 @@ interface TurnOverlayProps {
   searchHotkeyActive?: boolean;
   // App-level motion preference. The OS preference is checked at click time too.
   reduceMotion?: boolean;
+  // Right-pane transcript side branching (badges, inline branch actions,
+  // passage selection hint, and popup/portal overlay slot).
+  sideBranches?: readonly SideBranch[];
+  sideBranchStreamingIds?: ReadonlySet<string>;
+  activeSideBranchId?: string | null;
+  onOpenSideBranchQuickAsk?: (target: {
+    anchorTurnKey: string;
+    anchorTurnIndex: number;
+    quote?: string | null;
+    parentTurns: ParentTranscriptTurn[];
+    triggerEl: HTMLElement;
+  }) => void;
+  onOpenSideBranch?: (branchId: string) => void;
+  sideBranchOverlay?: ReactNode;
 }
 
 // Gap kept between the last transcript message and the top of the composer.
@@ -280,7 +297,101 @@ export default function TurnOverlay({
   handoffContext,
   searchHotkeyActive = false,
   reduceMotion = false,
+  sideBranches,
+  sideBranchStreamingIds,
+  activeSideBranchId = null,
+  onOpenSideBranchQuickAsk,
+  onOpenSideBranch,
+  sideBranchOverlay,
 }: TurnOverlayProps) {
+  const rootSideBranchesByTurnKey = useMemo(() => {
+    const map = new Map<string, SideBranch[]>();
+    if (!sideBranches || sideBranches.length === 0) return map;
+    for (const branch of sideBranches) {
+      if (branch.parentBranchId) continue;
+      const list = map.get(branch.anchorTurnKey) ?? [];
+      list.push(branch);
+      map.set(branch.anchorTurnKey, list);
+    }
+    return map;
+  }, [sideBranches]);
+  const [selectionBranchHint, setSelectionBranchHint] = useState<{
+    anchorTurnKey: string;
+    anchorTurnIndex: number;
+    quote: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!onOpenSideBranchQuickAsk) {
+      setSelectionBranchHint(null);
+      return;
+    }
+    const timeline = timelineRef.current;
+    if (!timeline) return;
+
+    const updateSelectionHint = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionBranchHint(null);
+        return;
+      }
+      const quote = sel.toString().trim();
+      if (quote.length < 2) {
+        setSelectionBranchHint(null);
+        return;
+      }
+      const anchorNode = sel.anchorNode;
+      const focusNode = sel.focusNode;
+      if (
+        !anchorNode ||
+        !focusNode ||
+        !timeline.contains(anchorNode) ||
+        !timeline.contains(focusNode)
+      ) {
+        setSelectionBranchHint(null);
+        return;
+      }
+      const startEl =
+        anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
+      const card = startEl?.closest<HTMLElement>(".turn-card[data-message-key]");
+      if (!card || card.dataset.historical === "true") {
+        setSelectionBranchHint(null);
+        return;
+      }
+      const anchorTurnKey = card.dataset.messageKey ?? "";
+      const anchorTurnIndex = Number(card.dataset.turnIndex ?? "0");
+      if (!anchorTurnKey) {
+        setSelectionBranchHint(null);
+        return;
+      }
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setSelectionBranchHint(null);
+        return;
+      }
+      setSelectionBranchHint({
+        anchorTurnKey,
+        anchorTurnIndex: Number.isFinite(anchorTurnIndex) ? anchorTurnIndex : 0,
+        quote: quote.slice(0, 240),
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.max(48, Math.round(rect.top - 8)),
+      });
+    };
+
+    const clearOnScroll = () => setSelectionBranchHint(null);
+    timeline.addEventListener("mouseup", updateSelectionHint);
+    timeline.addEventListener("keyup", updateSelectionHint);
+    timeline.addEventListener("scroll", clearOnScroll, { passive: true });
+    document.addEventListener("selectionchange", updateSelectionHint);
+    return () => {
+      timeline.removeEventListener("mouseup", updateSelectionHint);
+      timeline.removeEventListener("keyup", updateSelectionHint);
+      timeline.removeEventListener("scroll", clearOnScroll);
+      document.removeEventListener("selectionchange", updateSelectionHint);
+    };
+  }, [onOpenSideBranchQuickAsk]);
   const readerModeRequested =
     assistantTurnFocusEnabled && focusedAssistantTurnKey !== null;
   const sidebarRef = useRef<HTMLElement | null>(null);
@@ -1475,6 +1586,28 @@ export default function TurnOverlay({
                 working: readerMode ? false : thinking,
                 now,
               });
+            const openSideBranchQuickAsk: ((triggerEl: HTMLElement) => void) | undefined =
+              !historical && !readerMode && onOpenSideBranchQuickAsk
+              ? (triggerEl) => {
+                  const parentTurns: ParentTranscriptTurn[] = [];
+                  for (let i = 0; i <= index; i += 1) {
+                    const entry = displayedTimelineItems[i];
+                    if (!entry) continue;
+                    const text = (messageItemCopyText(entry) ?? "").trim();
+                    if (!text) continue;
+                    parentTurns.push({
+                      role: entry.role === "assistant" ? "assistant" : "user",
+                      text,
+                    });
+                  }
+                  onOpenSideBranchQuickAsk({
+                    anchorTurnKey: item.key,
+                    anchorTurnIndex: index,
+                    parentTurns,
+                    triggerEl,
+                  });
+                }
+              : undefined;
             // The candidate keeps its marker class even while sticky is
             // disarmed (the height measurement finds it by this class); the
             // sticky styling only activates under the timeline's
@@ -1523,6 +1656,16 @@ export default function TurnOverlay({
                       ? focusAssistantTurn
                       : undefined
                   }
+                  sideBranches={
+                    historical || readerMode
+                      ? undefined
+                      : rootSideBranchesByTurnKey.get(item.key)
+                  }
+                  turnIndex={index}
+                  sideBranchStreamingIds={sideBranchStreamingIds}
+                  activeSideBranchId={activeSideBranchId}
+                  onOpenSideBranchQuickAsk={openSideBranchQuickAsk}
+                  onOpenSideBranch={onOpenSideBranch}
                 />
                 {showGroupTimestamp ? (
                   <div className="turn-assistant-timestamp">
@@ -1546,6 +1689,9 @@ export default function TurnOverlay({
                       >
                         <ArrowUpRight size={13} aria-hidden="true" />
                       </button>
+                    ) : null}
+                    {assistantTurnFocusEnabled && !historical && !readerMode && onFocusAssistantTurn && openSideBranchQuickAsk ? (
+                      <SideBranchTrigger onOpen={openSideBranchQuickAsk} />
                     ) : null}
                   </div>
                 ) : null}
@@ -1596,39 +1742,6 @@ export default function TurnOverlay({
           Jump to latest
         </button>
       ) : null}
-      {!readerMode && displayedTimelineItems.some(item => item.role === "user") ? (
-        <div
-          className={`turn-message-navigation${jumpToLatestVisible ? " is-visible" : ""}`}
-          role="group"
-          aria-label="Navigate user messages"
-          aria-hidden={!jumpToLatestVisible}
-          inert={!jumpToLatestVisible}
-          style={{ bottom: jumpToLatestBottom }}
-        >
-          <button
-            type="button"
-            aria-label="Previous user message"
-            title="Previous user message (Left arrow)"
-            onClick={() => {
-              timelineRef.current?.focus({ preventScroll: true });
-              navigateUserMessage(-1);
-            }}
-          >
-            <ChevronLeft size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Next user message"
-            title="Next user message (Right arrow)"
-            onClick={() => {
-              timelineRef.current?.focus({ preventScroll: true });
-              navigateUserMessage(1);
-            }}
-          >
-            <ChevronRight size={14} aria-hidden="true" />
-          </button>
-        </div>
-      ) : null}
       {!readerMode && input ? (
         <div
           className={`turn-sidebar-input${queueSplit ? " is-split" : ""}`}
@@ -1638,12 +1751,71 @@ export default function TurnOverlay({
           <div className="turn-sidebar-input-rail">{input}</div>
         </div>
       ) : null}
+      {!readerMode && selectionBranchHint && onOpenSideBranchQuickAsk
+        ? createPortal(
+            <button
+              type="button"
+              className="sb-sel-hint"
+              style={{ left: selectionBranchHint.x, top: selectionBranchHint.y }}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onClick={() => {
+                const hint = selectionBranchHint;
+                setSelectionBranchHint(null);
+                window.getSelection()?.removeAllRanges();
+                const cards = timelineRef.current?.querySelectorAll<HTMLElement>(
+                  ".turn-card[data-message-key]",
+                );
+                let anchorCard: HTMLElement | null = null;
+                if (cards) {
+                  for (const card of cards) {
+                    if (card.dataset.messageKey === hint.anchorTurnKey) {
+                      anchorCard = card;
+                      break;
+                    }
+                  }
+                }
+                const triggerEl =
+                  anchorCard?.querySelector<HTMLElement>(".turn-branch-trigger") ??
+                  anchorCard ??
+                  timelineRef.current;
+                if (!triggerEl) return;
+                const parentTurns: ParentTranscriptTurn[] = [];
+                for (let i = 0; i <= hint.anchorTurnIndex; i += 1) {
+                  const entry = displayedTimelineItems[i];
+                  if (!entry) continue;
+                  const text = (messageItemCopyText(entry) ?? "").trim();
+                  if (!text) continue;
+                  parentTurns.push({
+                    role: entry.role === "assistant" ? "assistant" : "user",
+                    text,
+                  });
+                }
+                onOpenSideBranchQuickAsk({
+                  anchorTurnKey: hint.anchorTurnKey,
+                  anchorTurnIndex: hint.anchorTurnIndex,
+                  quote: hint.quote,
+                  parentTurns,
+                  triggerEl,
+                });
+              }}
+            >
+              <GitBranch size={12} aria-hidden="true" />
+              Branch
+            </button>,
+            document.body,
+          )
+        : null}
+      {!readerMode ? sideBranchOverlay : null}
     </section>
   );
 }
 
 const MessageTimelineItemView = memo(function MessageTimelineItemView({
   item,
+  turnIndex = 0,
   agentId,
   savePromptAgentId,
   copyOnly,
@@ -1657,8 +1829,14 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   onForkFromMessage,
   onCopyHandoff,
   onFocusAssistantTurn,
+  sideBranches,
+  sideBranchStreamingIds,
+  activeSideBranchId = null,
+  onOpenSideBranchQuickAsk,
+  onOpenSideBranch,
 }: {
   item: MessageItem;
+  turnIndex?: number;
   agentId?: string;
   savePromptAgentId?: string | null;
   copyOnly?: boolean;
@@ -1672,12 +1850,18 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   onForkFromMessage?: ((anchor: MessageAnchor) => void) | undefined;
   onCopyHandoff?: (anchorKey: string) => Promise<boolean>;
   onFocusAssistantTurn?: (itemKey: string) => void;
+  sideBranches?: readonly SideBranch[];
+  sideBranchStreamingIds?: ReadonlySet<string>;
+  activeSideBranchId?: string | null;
+  onOpenSideBranchQuickAsk?: (triggerEl: HTMLElement) => void;
+  onOpenSideBranch?: (branchId: string) => void;
 }) {
   return (
     <>
       {item.blocks.length > 0 ? (
         <MessageItemView
           item={item}
+          turnIndex={turnIndex}
           agentId={agentId}
           savePromptAgentId={savePromptAgentId}
           copyOnly={copyOnly}
@@ -1691,6 +1875,11 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
           onForkFromMessage={onForkFromMessage}
           onCopyHandoff={onCopyHandoff}
           onFocusAssistantTurn={onFocusAssistantTurn}
+          sideBranches={sideBranches}
+          sideBranchStreamingIds={sideBranchStreamingIds}
+          activeSideBranchId={activeSideBranchId}
+          onOpenSideBranchQuickAsk={onOpenSideBranchQuickAsk}
+          onOpenSideBranch={onOpenSideBranch}
         />
       ) : null}
       {item.blocks.length === 0 && item.contextStatus === "rolledBack" ? (
@@ -1712,6 +1901,7 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   );
 },
 (previous, next) =>
+  previous.turnIndex === next.turnIndex &&
   previous.assistantLabel === next.assistantLabel &&
   previous.agentId === next.agentId &&
   previous.savePromptAgentId === next.savePromptAgentId &&
@@ -1725,10 +1915,16 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   previous.onCopyHandoff === next.onCopyHandoff &&
   previous.onForkFromMessage === next.onForkFromMessage &&
   previous.onFocusAssistantTurn === next.onFocusAssistantTurn &&
+  previous.sideBranches === next.sideBranches &&
+  previous.sideBranchStreamingIds === next.sideBranchStreamingIds &&
+  previous.activeSideBranchId === next.activeSideBranchId &&
+  previous.onOpenSideBranchQuickAsk === next.onOpenSideBranchQuickAsk &&
+  previous.onOpenSideBranch === next.onOpenSideBranch &&
   (previous.item === next.item || sameMessageItem(previous.item, next.item)));
 
 function MessageItemView({
   item,
+  turnIndex = 0,
   savePromptAgentId,
   copyOnly = false,
   assistantLabel,
@@ -1741,8 +1937,14 @@ function MessageItemView({
   onForkFromMessage,
   onCopyHandoff,
   onFocusAssistantTurn,
+  sideBranches,
+  sideBranchStreamingIds,
+  activeSideBranchId = null,
+  onOpenSideBranchQuickAsk,
+  onOpenSideBranch,
 }: {
   item: MessageItem;
+  turnIndex?: number;
   agentId?: string;
   savePromptAgentId?: string | null;
   copyOnly?: boolean;
@@ -1756,6 +1958,11 @@ function MessageItemView({
   onForkFromMessage?: ((anchor: MessageAnchor) => void) | undefined;
   onCopyHandoff?: (anchorKey: string) => Promise<boolean>;
   onFocusAssistantTurn?: (itemKey: string) => void;
+  sideBranches?: readonly SideBranch[];
+  sideBranchStreamingIds?: ReadonlySet<string>;
+  activeSideBranchId?: string | null;
+  onOpenSideBranchQuickAsk?: (triggerEl: HTMLElement) => void;
+  onOpenSideBranch?: (branchId: string) => void;
 }) {
   const [contextMenuRequest, setContextMenuRequest] =
     useState<TranscriptMessageContextMenuPoint | null>(null);
@@ -1798,12 +2005,22 @@ function MessageItemView({
       copyText &&
       (item.role === "assistant" || showUserMessageActions),
   );
+  const showSideBranchAction = Boolean(
+    !taggedInstructionMessage &&
+      item.role === "user" &&
+      onOpenSideBranchQuickAsk,
+  );
   const showHeader =
     !taggedInstructionMessage &&
-    (showName || showMessageActions || item.contextStatus === "rolledBack");
+    (showName ||
+      showMessageActions ||
+      showSideBranchAction ||
+      item.contextStatus === "rolledBack");
   return (
     <article
       data-message-key={item.key}
+      data-turn-index={turnIndex}
+      data-historical={copyOnly ? "true" : undefined}
       className={`turn-card role-${item.role}${
         taggedInstructionMessage ? " is-tagged-instruction-message" : ""
       }${timelineStatusClass(item.status)}${timelineContextStatusClass(
@@ -1838,20 +2055,27 @@ function MessageItemView({
           {item.contextStatus === "rolledBack" ? (
             <span className="turn-context-status">Excluded from active context</span>
           ) : null}
-          {showMessageActions && messageText && copyText ? (
-            <MessageActionsMenu
-              savePromptAgentId={item.role === "user" ? savePromptAgentId : null}
-              messageText={messageText}
-              copyText={copyText}
-              copyLabel={item.role === "assistant" ? "Copy response" : "Copy message"}
-              titleGenerationEnabled={item.role === "user" && titleGenerationEnabled}
-              titleGenerationBusy={titleGenerationBusy}
-              onRegenerateTitleFromUserMessage={onRegenerateTitleFromUserMessage}
-              onForkFromMessage={forkFromMessage}
-              onCopyHandoff={copyHandoff}
-              onReadAssistantTurn={readAssistantTurn}
-              contextMenuRequest={contextMenuRequest}
-            />
+          {showSideBranchAction || (showMessageActions && messageText && copyText) ? (
+            <span className="turn-card-actions">
+              {showSideBranchAction && onOpenSideBranchQuickAsk ? (
+                <SideBranchTrigger onOpen={onOpenSideBranchQuickAsk} />
+              ) : null}
+              {showMessageActions && messageText && copyText ? (
+                <MessageActionsMenu
+                  savePromptAgentId={item.role === "user" ? savePromptAgentId : null}
+                  messageText={messageText}
+                  copyText={copyText}
+                  copyLabel={item.role === "assistant" ? "Copy response" : "Copy message"}
+                  titleGenerationEnabled={item.role === "user" && titleGenerationEnabled}
+                  titleGenerationBusy={titleGenerationBusy}
+                  onRegenerateTitleFromUserMessage={onRegenerateTitleFromUserMessage}
+                  onForkFromMessage={forkFromMessage}
+                  onCopyHandoff={copyHandoff}
+                  onReadAssistantTurn={readAssistantTurn}
+                  contextMenuRequest={contextMenuRequest}
+                />
+              ) : null}
+            </span>
           ) : null}
         </header>
       ) : null}
@@ -1862,9 +2086,37 @@ function MessageItemView({
           </div>
         ))}
       </div>
+      {sideBranches && sideBranches.length > 0 && onOpenSideBranch ? (
+        <SideBranchBadgeDock
+          branches={sideBranches}
+          streamingBranchIds={sideBranchStreamingIds ?? EMPTY_STREAMING_IDS}
+          activeBranchId={activeSideBranchId}
+          onOpenBranch={onOpenSideBranch}
+        />
+      ) : null}
     </article>
   );
 }
+
+function SideBranchTrigger({ onOpen }: { onOpen: (triggerEl: HTMLElement) => void }) {
+  return (
+    <Button
+      variant="icon"
+      className="turn-branch-trigger"
+      title="Branch from this turn"
+      aria-label="Branch from this turn"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen(event.currentTarget);
+      }}
+    >
+      <GitBranch size={13} aria-hidden="true" />
+    </Button>
+  );
+}
+
+const EMPTY_STREAMING_IDS: ReadonlySet<string> = new Set();
 
 // Preferred natural width for the message "..." menu; placement clamps to the pane.
 const MESSAGE_MENU_PREFERRED_WIDTH = 200;
@@ -2074,7 +2326,7 @@ function MessageActionsMenu({
                     onForkFromMessage();
                   }}
                 >
-                  <span className="turn-message-menu-label">Fork from here</span>
+                  <span className="turn-message-menu-label">Fork into new tab</span>
                   <span className="turn-message-menu-badge">Preview</span>
                 </button>
               ) : null}

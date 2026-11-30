@@ -120,8 +120,7 @@
   -webkit-backdrop-filter: blur(10px) saturate(120%);
 }
 
-.turn-jump-to-latest,
-.turn-message-navigation {
+.turn-jump-to-latest {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -132,8 +131,7 @@
     transform 150ms ease-in;
 }
 
-.turn-jump-to-latest.is-visible,
-.turn-message-navigation.is-visible {
+.turn-jump-to-latest.is-visible {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -156,56 +154,6 @@
 .turn-jump-to-latest:focus-visible {
   border-color: var(--focus-ring);
   box-shadow: 0 0 0 2px var(--accent-shadow);
-}
-
-.turn-message-navigation {
-  position: absolute;
-  right: 11px;
-  z-index: 3;
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid var(--surface-border-strong);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--popover-bg) 90%, transparent);
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(10px) saturate(120%);
-  -webkit-backdrop-filter: blur(10px) saturate(120%);
-}
-
-.turn-pane.is-expanded .turn-message-navigation {
-  display: none;
-}
-
-.turn-message-navigation button {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--text-body-soft);
-  cursor: pointer;
-}
-
-.turn-message-navigation button + button {
-  border-left: 1px solid var(--surface-border-strong);
-}
-
-.turn-message-navigation button:hover {
-  background: var(--accent-shadow);
-  color: var(--text-primary);
-}
-
-.turn-message-navigation button:active {
-  background: var(--surface-border-strong);
-}
-
-.turn-message-navigation button:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -3px;
 }
 
 /* A real flex item reserves the floating composer's height at the tail. WebKit
@@ -827,7 +775,8 @@ html:has(.assistant-reader) body {
   text-transform: none;
 }
 
-.turn-context-status + .turn-message-menu {
+.turn-context-status + .turn-message-menu,
+.turn-context-status + .turn-card-actions {
   margin-left: 0;
 }
 

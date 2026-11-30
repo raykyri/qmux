@@ -8,6 +8,7 @@ mod control;
 mod control_socket;
 mod events;
 mod file_server;
+mod gemini_sidecar;
 mod global_task_launcher;
 mod headless_process;
 mod history;
@@ -37,6 +38,8 @@ mod research_runtime;
 mod scrollback;
 mod shell_jobs;
 mod show_hide_shortcut;
+mod side_branch;
+mod side_branch_tools;
 mod sleep;
 mod ssh_config;
 mod startup;
@@ -4195,6 +4198,17 @@ fn main() {
             openrouter_key_get,
             openrouter_key_set,
             openrouter_chat_completion,
+            gemini_sidecar::side_branch_gemini_status,
+            gemini_sidecar::side_branch_gemini_key_set,
+            gemini_sidecar::side_branch_gemini_model_set,
+            gemini_sidecar::side_branch_gemini_test,
+            gemini_sidecar::side_branch_list,
+            gemini_sidecar::side_branch_migrate_scope,
+            gemini_sidecar::side_branch_create_and_send,
+            gemini_sidecar::side_branch_send,
+            gemini_sidecar::side_branch_retry,
+            gemini_sidecar::side_branch_cancel,
+            gemini_sidecar::side_branch_delete,
             publishing::publishing_auth_status,
             publishing::publishing_auth_begin,
             publishing::publishing_auth_poll,

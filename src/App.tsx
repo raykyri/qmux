@@ -191,6 +191,19 @@ import TurnOverlay, {
   type TranscriptScrollPosition,
 } from "./components/TurnOverlay";
 import TurnPaneHeader from "./components/TurnPaneHeader";
+import SideBranchSettingsGroup from "./components/settings/SideBranchSettingsGroup";
+import SideBranchPopup from "./components/side-branches/SideBranchPopup";
+import SideBranchPortalStack from "./components/side-branches/SideBranchPortalStack";
+import SideBranchQuickAsk from "./components/side-branches/SideBranchQuickAsk";
+import { useSideBranches } from "./hooks/useSideBranches";
+import { getSideBranchGeminiStatus } from "./lib/api";
+import {
+  buildParentTurnsFromMain,
+  buildParentTurnsFromSideBranch,
+  sideBranchScopeKeyForPane,
+  type GeminiConfigStatus,
+  type SideBranch,
+} from "./lib/sideBranches";
 import type { LinkActions } from "./components/TranscriptMarkdown";
 import RecoveredQueuePanel from "./components/RecoveredQueuePanel";
 import type { ResearchVisibilityFilter } from "./components/research/ResearchSidebarSection";
@@ -2678,6 +2691,19 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
   }, []);
   const [openRouterKeyVisible, setOpenRouterKeyVisible] = useState(false);
+  const [sideBranchGeminiStatus, setSideBranchGeminiStatus] =
+    useState<GeminiConfigStatus | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void getSideBranchGeminiStatus()
+      .then((status) => {
+        if (!cancelled) setSideBranchGeminiStatus(status);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsOpen]);
   const [showHideShortcutSetting, setShowHideShortcutSetting] =
     useState<ShowHideShortcutSetting>({
       accelerator: null,
@@ -5685,8 +5711,61 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const hasVisibleRightBarRef = useRef(hasVisibleRightBar);
   hasVisibleRightBarRef.current = hasVisibleRightBar;
   const terminalExpansionAvailable = canExpandNativeTerminal(IS_MAC, visibleTerminalPaneIds.length, hasVisibleRightBar);
-  const floatingRestoreButtonVisible = rightBarCollapsed && activePaneCanToggleTurnSidebar;
+  const titlebarHostsRightPaneControls = Boolean(
+    sidebarMode === "terminal" &&
+      activeSurface === "pane" &&
+      activeTurnPaneSurface &&
+      !focusedAssistantTurn,
+  );
+  const activeSideBranchScopeKey = activeTurnPaneSurface
+    ? sideBranchScopeKeyForPane({
+        sessionId: activeTurnPaneSurface.agent?.sessionId,
+        transcriptPath: activeTurnPaneSurface.agent?.transcriptPath,
+        paneId: activeTurnPaneSurface.pane.id,
+      })
+    : null;
+  const activeSideBranchGroupId = activeTurnPaneSurface?.pane.groupId ?? null;
+  const activeSideBranchPaneId = activeTurnPaneSurface?.pane.id ?? null;
+  const activeSideBranchCwd =
+    activeTurnPaneSurface?.pane.cwd ||
+    activeTurnPaneSurface?.agent?.worktreeDir ||
+    null;
+  const handleBeforeOpenSideBranch = useCallback(() => {
+    if (!activeSideBranchGroupId) return;
+    setArtifactTrayUiByWorkspace((current) => {
+      const existing = current[activeSideBranchGroupId];
+      if (!existing || existing.closed !== false) {
+        return current;
+      }
+      return {
+        ...current,
+        [activeSideBranchGroupId]: {
+          ...existing,
+          closed: true,
+        },
+      };
+    });
+  }, [activeSideBranchGroupId]);
+  const sideBranches = useSideBranches({
+    scopeKey: activeSideBranchScopeKey,
+    paneId: activeSideBranchPaneId,
+    workspaceCwd: activeSideBranchCwd,
+    geminiStatus: sideBranchGeminiStatus,
+    onGeminiStatusChange: setSideBranchGeminiStatus,
+    onBeforeOpenBranch: handleBeforeOpenSideBranch,
+  });
+  const sideBranchStreamingIds = useMemo(
+    () => new Set(Object.keys(sideBranches.streamingByBranchId)),
+    [sideBranches.streamingByBranchId],
+  );
+  const openSideBranchSettings = useCallback(() => {
+    setSettingsTab("workspace");
+    setSettingsOpen(true);
+  }, []);
+  const floatingRestoreButtonVisible =
+    !titlebarHostsRightPaneControls && rightBarCollapsed && activePaneCanToggleTurnSidebar;
   const floatingStageTranscriptExpandVisible =
+    !titlebarHostsRightPaneControls &&
     splitOverlayTranscriptMode &&
     splitOverlayTurnPaneSurfaces.length > 0 &&
     // A docked band has its own expand control, and while that band is
@@ -10764,6 +10843,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
     setNewAgentOpen(false);
     setNewResearchOpen(false);
+    sideBranches.minimizeActiveBranch();
     setConversationHistoryOpen(true);
   }
 
@@ -12892,6 +12972,20 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     });
     return () => cancelAnimationFrame(frame);
   }, [modalEditorOpen]);
+  const sideBranchOverlayOpen =
+    sideBranches.quickAsk !== null || sideBranches.activeView !== null;
+  useEffect(() => {
+    if (sideBranchOverlayOpen) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      setWebEditableFocused(
+        document.hasFocus() && isWebKeyboardTarget(document.activeElement),
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sideBranchOverlayOpen]);
+
   // The document composer gets its own re-sample rather than a slot in
   // modalEditorOpen: it is a page whose draft can stay open (hidden)
   // indefinitely, and folding it into the shared flag would hold that flag
@@ -14957,6 +15051,76 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     );
   }
 
+  function renderTitlebarRightPaneControls(surface: TurnPaneSurface) {
+    const agent = surface.agent;
+    const paneGroup = groupById.get(surface.pane.groupId);
+    const researchBound = paneGroup?.scope === "research";
+
+    return (
+      <TurnPaneHeader
+        agentId={agent?.id ?? null}
+        sessionId={agent?.sessionId ?? null}
+        model={agent?.model ?? null}
+        transcriptOptions={agent ? surface.transcriptOptions : []}
+        transcriptPath={agent?.transcriptPath ?? null}
+        onSelectTranscript={(path) => {
+          if (agent) {
+            void handleSelectTranscript(agent.id, path);
+          }
+        }}
+        onRefreshSessions={agent ? () => refreshTranscriptOptions(agent.id) : undefined}
+        showQueueSplit={Boolean(agent) && !researchBound}
+        queueSplit={surface.queueSplit}
+        onToggleQueueSplit={toggleActiveQueueSplit}
+        browserOpen={surface.browserOverlay?.open ?? false}
+        onToggleBrowser={toggleActiveBrowserOverlay}
+        artifactCount={artifactsForGroup(surface.pane.groupId).length}
+        artifactTrayOpen={artifactTrayUiByWorkspace[surface.pane.groupId]?.closed === false}
+        onToggleArtifactTray={() => {
+          const currentlyOpen =
+            artifactTrayUiByWorkspace[surface.pane.groupId]?.closed === false;
+          if (!currentlyOpen && rightBarCollapsed) {
+            setRightBarCollapsedForPane(false, surface.pane.id);
+          }
+          setArtifactTrayClosed(surface.pane.groupId, surface.pane.id, currentlyOpen);
+        }}
+        transcriptExpanded={activeTranscriptExpanded}
+        transcriptShortcutLabel={EXPAND_TOGGLE_SHORTCUT_LABEL}
+        onToggleTranscriptExpanded={toggleActiveTranscriptExpanded}
+        rightBarCollapsed={rightBarCollapsed}
+        canToggleRightBar={activePaneCanToggleTurnSidebar}
+        rightBarShortcutLabel={RIGHT_BAR_TOGGLE_SHORTCUT_LABEL}
+        onToggleRightBar={() => {
+          if (rightBarCollapsed) {
+            activateTerminalPane(surface.pane.id);
+          }
+          setRightBarCollapsedForPane(!rightBarCollapsed, surface.pane.id);
+        }}
+        onBeforeOpenMenu={sideBranches.minimizeActiveBranch}
+        onInsertPrompt={
+          agent ? (text) => requestComposerInsert(agent.id, text) : undefined
+        }
+        stickyUserMessages={settings.stickyUserMessages}
+        onToggleStickyUserMessages={() =>
+          setSettings((current) => ({
+            ...current,
+            stickyUserMessages: !current.stickyUserMessages,
+          }))
+        }
+        notificationLog={notificationLog}
+        showNotifications={settings.showNotifications}
+        onShowNotificationsChange={(show) =>
+          setSettings((current) => ({ ...current, showNotifications: show }))
+        }
+        onMarkNotificationRead={handleMarkNotificationRead}
+        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        onClearAllNotifications={handleClearAllNotifications}
+        onClearNotification={handleClearNotification}
+        onOpenNotificationPane={handleNotificationOpenPane}
+      />
+    );
+  }
+
   function renderTurnPaneSurface(surface: TurnPaneSurface, showHeader: boolean) {
     const agent = surface.agent;
     // Scope-based, not node-based: the node index refreshes on a 250ms
@@ -15035,11 +15199,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             ? registerActiveTranscriptScrollCapture
             : undefined
         }
-        // The save request is a window event handled only by the prompt
-        // library menu inside TurnPaneHeader. Headerless surfaces (split
-        // cells, split right-pane mode) mount no listener, so offering the
-        // menu item there would dispatch into the void — hide it instead.
-        savePromptAgentId={showHeader ? (agent?.id ?? null) : null}
+        // The save request is a window event handled by the prompt library menu
+        // mounted in the top titlebar for the active pane.
+        savePromptAgentId={
+          titlebarHostsRightPaneControls && surface.pane.id === activePane?.id
+            ? (agent?.id ?? null)
+            : null
+        }
         onInsertPrompt={agent && !researchBound
           ? (text) => requestComposerInsert(agent.id, text)
           : undefined}
@@ -15073,62 +15239,157 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             : undefined
         }
         handoffContext={handoffContext}
-        header={
-          showHeader ? (
-            <TurnPaneHeader
-              agentId={agent?.id ?? null}
-              sessionId={agent?.sessionId ?? null}
-              model={agent?.model ?? null}
-              transcriptOptions={agent ? surface.transcriptOptions : []}
-              transcriptPath={agent?.transcriptPath ?? null}
-              onSelectTranscript={(path) => {
-                if (agent) {
-                  void handleSelectTranscript(agent.id, path);
-                }
-              }}
-              onRefreshSessions={agent ? () => refreshTranscriptOptions(agent.id) : undefined}
-              showQueueSplit={Boolean(agent) && !researchBound}
-              queueSplit={surface.queueSplit}
-              onToggleQueueSplit={toggleActiveQueueSplit}
-              browserOpen={surface.browserOverlay?.open ?? false}
-              onToggleBrowser={toggleActiveBrowserOverlay}
-              artifactCount={artifactsForGroup(surface.pane.groupId).length}
-              artifactTrayOpen={artifactTrayUiByWorkspace[surface.pane.groupId]?.closed === false}
-              onToggleArtifactTray={() =>
-                setArtifactTrayClosed(
-                  surface.pane.groupId,
-                  surface.pane.id,
-                  artifactTrayUiByWorkspace[surface.pane.groupId]?.closed === false,
-                )
-              }
-              transcriptExpanded={activeTranscriptExpanded}
-              transcriptShortcutLabel={EXPAND_TOGGLE_SHORTCUT_LABEL}
-              onToggleTranscriptExpanded={toggleActiveTranscriptExpanded}
-              onCollapseRightBar={() =>
-                setRightBarCollapsedForPane(true, surface.pane.id)
-              }
-              onInsertPrompt={
-                agent ? (text) => requestComposerInsert(agent.id, text) : undefined
-              }
-              stickyUserMessages={settings.stickyUserMessages}
-              onToggleStickyUserMessages={() =>
-                setSettings((current) => ({
-                  ...current,
-                  stickyUserMessages: !current.stickyUserMessages,
-                }))
-              }
-              notificationLog={notificationLog}
-              showNotifications={settings.showNotifications}
-              onShowNotificationsChange={(show) =>
-                setSettings((current) => ({ ...current, showNotifications: show }))
-              }
-              onMarkNotificationRead={handleMarkNotificationRead}
-              onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
-            onClearAllNotifications={handleClearAllNotifications}
-              onClearNotification={handleClearNotification}
-              onOpenNotificationPane={handleNotificationOpenPane}
-            />
-          ) : undefined
+        sideBranches={
+          surface.pane.id === activePane?.id && !researchBound
+            ? sideBranches.branches
+            : undefined
+        }
+        sideBranchStreamingIds={
+          surface.pane.id === activePane?.id && !researchBound
+            ? sideBranchStreamingIds
+            : undefined
+        }
+        activeSideBranchId={
+          surface.pane.id === activePane?.id &&
+          !researchBound &&
+          sideBranches.activeView
+            ? sideBranches.activeView.stack[sideBranches.activeView.stack.length - 1] ?? null
+            : null
+        }
+        onOpenSideBranchQuickAsk={
+          surface.pane.id === activePane?.id && !researchBound
+            ? sideBranches.openQuickAsk
+            : undefined
+        }
+        onOpenSideBranch={
+          surface.pane.id === activePane?.id && !researchBound
+            ? sideBranches.openBranch
+            : undefined
+        }
+        sideBranchOverlay={
+          surface.pane.id === activePane?.id && !researchBound ? (
+            <>
+              {sideBranches.activeView?.mode === "popup"
+                ? (() => {
+                    const topId =
+                      sideBranches.activeView.stack[
+                        sideBranches.activeView.stack.length - 1
+                      ];
+                    const branch = sideBranches.branches.find((b) => b.id === topId);
+                    if (!branch) return null;
+                    const childrenByMsg = new Map<string, SideBranch[]>();
+                    for (const candidate of sideBranches.branches) {
+                      if (candidate.parentBranchId !== branch.id) continue;
+                      const list = childrenByMsg.get(candidate.anchorTurnKey) ?? [];
+                      list.push(candidate);
+                      childrenByMsg.set(candidate.anchorTurnKey, list);
+                    }
+                    return (
+                      <SideBranchPopup
+                        branch={branch}
+                        childBranchesByMessageKey={childrenByMsg}
+                        streamingBranchIds={sideBranchStreamingIds}
+                        streamState={sideBranches.streamingByBranchId[branch.id] ?? null}
+                        geminiStatus={sideBranchGeminiStatus}
+                        quickAskOpen={sideBranches.quickAsk !== null}
+                        onGeminiStatusChange={setSideBranchGeminiStatus}
+                        onOpenPortal={sideBranches.togglePortalMode}
+                        onMinimize={sideBranches.minimizeActiveBranch}
+                        onSend={(prompt) => void sideBranches.sendFollowUp(branch.id, prompt)}
+                        onRetry={(messageId) =>
+                          void sideBranches.retryMessage(branch.id, messageId)
+                        }
+                        onCancel={() => void sideBranches.cancelRun(branch.id)}
+                        onForkFromMessage={(msgKey, msgIdx, triggerEl) =>
+                          sideBranches.openQuickAsk({
+                            anchorTurnKey: msgKey,
+                            anchorTurnIndex: msgIdx,
+                            parentBranchId: branch.id,
+                            triggerEl,
+                          })
+                        }
+                        onOpenChildBranch={(childId) =>
+                          sideBranches.openBranch(childId, "portal")
+                        }
+                        onOpenSettings={openSideBranchSettings}
+                      />
+                    );
+                  })()
+                : null}
+              {sideBranches.activeView?.mode === "portal"
+                ? (() => {
+                    const stackBranches = sideBranches.activeView.stack
+                      .map((id) => sideBranches.branches.find((b) => b.id === id))
+                      .filter((b): b is SideBranch => Boolean(b));
+                    if (stackBranches.length === 0) return null;
+                    return (
+                      <SideBranchPortalStack
+                        stack={stackBranches}
+                        allBranches={sideBranches.branches}
+                        streamingByBranchId={sideBranches.streamingByBranchId}
+                        streamingBranchIds={sideBranchStreamingIds}
+                        geminiStatus={sideBranchGeminiStatus}
+                        quickAskOpen={sideBranches.quickAsk !== null}
+                        onGeminiStatusChange={setSideBranchGeminiStatus}
+                        onShrinkToPopup={sideBranches.togglePortalMode}
+                        onPopToDepth={sideBranches.popPortalTo}
+                        onSend={(branchId, prompt) =>
+                          void sideBranches.sendFollowUp(branchId, prompt)
+                        }
+                        onRetry={(branchId, messageId) =>
+                          void sideBranches.retryMessage(branchId, messageId)
+                        }
+                        onCancel={(branchId) => void sideBranches.cancelRun(branchId)}
+                        onForkFromMessage={(parentBranchId, msgKey, msgIdx, triggerEl) =>
+                          sideBranches.openQuickAsk({
+                            anchorTurnKey: msgKey,
+                            anchorTurnIndex: msgIdx,
+                            parentBranchId,
+                            triggerEl,
+                          })
+                        }
+                        onOpenChildBranch={(childId) =>
+                          sideBranches.openBranch(childId, "portal")
+                        }
+                        onOpenSettings={openSideBranchSettings}
+                      />
+                    );
+                  })()
+                : null}
+              <SideBranchQuickAsk
+                open={sideBranches.quickAsk !== null}
+                triggerEl={sideBranches.quickAsk?.triggerEl ?? null}
+                quote={sideBranches.quickAsk?.quote ?? null}
+                geminiStatus={sideBranchGeminiStatus}
+                onGeminiStatusChange={setSideBranchGeminiStatus}
+                onClose={sideBranches.closeQuickAsk}
+                onSubmit={(prompt) => {
+                  const target = sideBranches.quickAsk;
+                  if (!target) return;
+                  let parentTurns;
+                  if (target.parentBranchId) {
+                    const parentBranch = sideBranches.branches.find(
+                      (b) => b.id === target.parentBranchId,
+                    );
+                    parentTurns = parentBranch
+                      ? buildParentTurnsFromSideBranch(
+                          parentBranch,
+                          target.anchorTurnIndex,
+                        )
+                      : [];
+                  } else {
+                    parentTurns =
+                      target.parentTurns ??
+                      buildParentTurnsFromMain(
+                        agent ? surface.turns : [],
+                        target.anchorTurnIndex,
+                      );
+                  }
+                  void sideBranches.submitQuickAsk(prompt, parentTurns);
+                }}
+              />
+            </>
+          ) : null
         }
         input={
           <div className="turn-pane-input-stack">
@@ -15437,6 +15698,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const settingsAttention: Partial<Record<SettingsSectionId, "warning" | "attention">> = {};
   if (showHideShortcutMessage || globalTaskLauncherHotkeyMessage) {
     settingsAttention.general = "attention";
+  }
+  if (sideBranchGeminiStatus?.lastAuthError) {
+    settingsAttention.workspace = "attention";
   }
   if (
     (config?.adapters ?? []).some(
@@ -15998,6 +16262,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 </SettingsRow>
               ) : null}
             </SettingsGroup>
+            <SideBranchSettingsGroup
+              status={sideBranchGeminiStatus}
+              onStatusChange={setSideBranchGeminiStatus}
+            />
           </>
         );
 
@@ -17106,6 +17374,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 </span>
               )}
             </div>
+          ) : titlebarHostsRightPaneControls && activeTurnPaneSurface ? (
+            renderTitlebarRightPaneControls(activeTurnPaneSurface)
           ) : null
         }
       />
@@ -18827,7 +19097,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           )}
           size={activeBrowserOverlay.size}
           fullWidth={activeBrowserOverlay.fullWidth ?? false}
-          toggleShortcutLabel={activePaneHasTurnPaneHeader ? null : EXPAND_TOGGLE_SHORTCUT_LABEL}
+          toggleShortcutLabel={titlebarHostsRightPaneControls ? null : EXPAND_TOGGLE_SHORTCUT_LABEL}
           occluded={nativeBrowserOccluded}
           geometryRevision={nativeBrowserGeometryRevision}
           onNavigate={navigateActiveBrowserOverlay}

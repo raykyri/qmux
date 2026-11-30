@@ -216,6 +216,10 @@ pub struct AppPreferences {
     /// user's prompt unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub research_launch_instruction: Option<String>,
+    /// Gemini API model ID used for right-pane side branches. Absent defaults
+    /// to `gemini-4-neon`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_branch_gemini_model: Option<String>,
     /// When true (the default), Claude research runs use the headless SDK
     /// harness instead of a hidden TUI pane. False is always written so a
     /// user who turns the harness off does not get the default-true on reload.
@@ -245,6 +249,7 @@ impl Default for AppPreferences {
             global_launcher_hotkey: None,
             open_router_key: None,
             research_launch_instruction: None,
+            side_branch_gemini_model: None,
             research_sdk_harness: true,
         }
     }

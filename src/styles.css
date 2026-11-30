@@ -14,6 +14,7 @@
 @import "./styles/features/terminal.css" layer(features);
 @import "./styles/features/turn-pane.css" layer(features);
 @import "./styles/features/transcript.css" layer(features);
+@import "./styles/features/side-branches.css" layer(features);
 @import "./styles/features/composer.css" layer(features);
 @import "./styles/features/browser.css" layer(features);
 @import "./styles/features/artifact-tray.css" layer(features);

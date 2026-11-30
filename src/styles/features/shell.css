@@ -208,6 +208,58 @@
   min-width: 0;
 }
 
+/* Right-pane controls lifted into the unified top titlebar. Uses the same
+   quiet borderless 26px chrome as .app-titlebar-left actions. */
+.app-titlebar-right-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.app-titlebar-right-controls .turn-pane-header-button {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+}
+
+.app-titlebar-right-controls .turn-pane-header-button:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--sidebar-switcher-hover-bg);
+  color: var(--text-interactive);
+}
+
+.app-titlebar-right-controls .turn-pane-header-button.is-active,
+.app-titlebar-right-controls .turn-pane-header-button.is-active:hover {
+  border-color: transparent;
+  background: var(--sidebar-switcher-active-bg);
+  color: var(--text-heading);
+  box-shadow: none;
+}
+
+.app-titlebar-right-controls .turn-pane-header-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-shadow);
+}
+
+.app-titlebar-right-controls .turn-pane-sidebar-controls {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0;
+}
+
+.app-titlebar-right-controls .artifact-tray-badge {
+  top: -2px;
+  right: -2px;
+}
+
 .app-titlebar-back-link {
   display: inline-flex;
   align-items: center;

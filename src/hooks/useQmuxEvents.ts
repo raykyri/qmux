@@ -1,5 +1,6 @@
 import { recordRemoteStartup, forgetRemoteStartup, forgetRemotePane, rememberRemoteStartupConnection } from "../lib/remoteStartup";
 import { parseRemoteConnection } from "../lib/remoteConnection";
+import { dispatchSideBranchEvent } from "../lib/sideBranches";
 import { useEffect } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import {
@@ -674,6 +675,10 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
     const subscribe = (delay: number) => {
       void listenToEvents((event) => {
         if (disposed) return;
+        if (event.type.startsWith("sideBranch.")) {
+          dispatchSideBranchEvent(event);
+          return;
+        }
         pendingEvents.push(event);
         if (coalesceTimer === null) {
           coalesceTimer = window.setTimeout(flushPendingEvents, EVENT_COALESCE_MS);

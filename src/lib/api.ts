@@ -157,6 +157,62 @@ export function setLauncherAdapterPreference(adapterId: string) {
   return invoke<void>("launcher_adapter_preference_set", { adapterId });
 }
 
+import type {
+  CreateSideBranchRequest,
+  GeminiConfigStatus,
+  GeminiTestResult,
+  RetrySideBranchRequest,
+  SendSideBranchMessageRequest,
+  SideBranch,
+} from "./sideBranches";
+
+export function getSideBranchGeminiStatus() {
+  return invoke<GeminiConfigStatus>("side_branch_gemini_status");
+}
+
+export function setSideBranchGeminiKey(key: string) {
+  return invoke<GeminiConfigStatus>("side_branch_gemini_key_set", { key });
+}
+
+export function setSideBranchGeminiModel(model: string) {
+  return invoke<GeminiConfigStatus>("side_branch_gemini_model_set", { model });
+}
+
+export function testSideBranchGeminiConnection() {
+  return invoke<GeminiTestResult>("side_branch_gemini_test");
+}
+
+export function listSideBranches(scopeKey: string) {
+  return invoke<SideBranch[]>("side_branch_list", { scopeKey });
+}
+
+export function migrateSideBranchScope(fromScopeKey: string, toScopeKey: string) {
+  return invoke<SideBranch[]>("side_branch_migrate_scope", {
+    fromScopeKey,
+    toScopeKey,
+  });
+}
+
+export function createAndSendSideBranch(request: CreateSideBranchRequest) {
+  return invoke<SideBranch>("side_branch_create_and_send", { request });
+}
+
+export function sendSideBranchMessage(request: SendSideBranchMessageRequest) {
+  return invoke<SideBranch>("side_branch_send", { request });
+}
+
+export function retrySideBranchMessage(request: RetrySideBranchRequest) {
+  return invoke<SideBranch>("side_branch_retry", { request });
+}
+
+export function cancelSideBranchRun(branchId: string) {
+  return invoke<void>("side_branch_cancel", { branchId });
+}
+
+export function deleteSideBranch(scopeKey: string, branchId: string) {
+  return invoke<string[]>("side_branch_delete", { scopeKey, branchId });
+}
+
 // The OpenRouter API key lives in the backend's owner-only preferences file, not in
 // webview localStorage, so the secret isn't readable at rest by injected scripts.
 export function getOpenRouterKey() {
