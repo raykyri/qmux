@@ -356,12 +356,46 @@ export function researchSummaryFromDetail(detail: ResearchTreeDetail): ResearchT
   const unseen = (settledAt: number | null) =>
     settledAt !== null && (lastViewedAt === null || settledAt > lastViewedAt);
   const root = detail.nodes.find((node) => node.id === detail.tree.rootNodeId);
+  const followupCount = detail.nodes.filter((node) => node.id !== detail.tree.rootNodeId).length;
+  const highlightCount = detail.nodes.reduce(
+    (total, node) => total + node.highlights.length,
+    0,
+  );
+  const trimmedRootPrompt = root?.prompt.trim() ?? "";
+  const trimmedPreview = root?.responsePreview?.trim() ?? "";
+  const trimmedAdapter = root?.adapter.trim() ?? "";
+  const trimmedModel = root?.model?.trim() ?? "";
+  let fallbackPaneCandidate: { isActive: number; createdAt: number; id: string; paneId: string } | null = null;
+  for (const node of detail.nodes) {
+    if (!node.paneId) continue;
+    const isActive =
+      node.status === "queued" || node.status === "starting" || node.status === "running" ? 1 : 0;
+    if (
+      !fallbackPaneCandidate ||
+      isActive > fallbackPaneCandidate.isActive ||
+      (isActive === fallbackPaneCandidate.isActive &&
+        (node.createdAt > fallbackPaneCandidate.createdAt ||
+          (node.createdAt === fallbackPaneCandidate.createdAt &&
+            node.id > fallbackPaneCandidate.id)))
+    ) {
+      fallbackPaneCandidate = { isActive, createdAt: node.createdAt, id: node.id, paneId: node.paneId };
+    }
+  }
+  const linkedPaneId = root?.paneId ?? fallbackPaneCandidate?.paneId ?? null;
   return {
     id: detail.tree.id,
     title: detail.tree.title,
     rootNodeId: detail.tree.rootNodeId,
     kind: root?.kind ?? "run",
     workspaceId: detail.tree.workspaceId,
+    rootPrompt: trimmedRootPrompt || detail.tree.title,
+    responsePreview: trimmedPreview || null,
+    adapter: trimmedAdapter || null,
+    model: trimmedModel || null,
+    createdAt: detail.tree.createdAt,
+    followupCount,
+    highlightCount,
+    linkedPaneId,
     runningCount,
     failedCount,
     completedCount,
@@ -528,7 +562,23 @@ export function patchResearchSummaryTree(
     workspaceId: tree.workspaceId,
     updatedAt: tree.updatedAt,
     archivedAt,
+    ...(summary.kind === "document" && summary.rootPrompt === summary.title
+      ? { rootPrompt: tree.title }
+      : {}),
   };
+}
+
+export function patchResearchSummaryHighlightDelta(
+  summary: ResearchTreeSummary,
+  delta: number,
+): ResearchTreeSummary {
+  if (delta === 0 || summary.highlightCount === undefined) {
+    return summary;
+  }
+  const nextCount = Math.max(0, summary.highlightCount + delta);
+  return nextCount === summary.highlightCount
+    ? summary
+    : { ...summary, highlightCount: nextCount };
 }
 
 function terminalStatus(status: ResearchNodeStatus): boolean {
@@ -553,9 +603,37 @@ export function patchResearchSummaryForNode(
   }
   const before = researchStatusContribution(previous.status);
   const after = researchStatusContribution(node.status);
+  const isRoot = node.id === summary.rootNodeId;
   const lifecycleChanged =
     previous.status !== node.status || previous.completedAt !== node.completedAt;
-  if (!lifecycleChanged) {
+  const nextRootPrompt = isRoot ? node.prompt.trim() || summary.title : summary.rootPrompt;
+  const nextResponsePreview = isRoot
+    ? node.responsePreview?.trim() || null
+    : summary.responsePreview;
+  const nextAdapter = isRoot ? node.adapter.trim() || null : summary.adapter;
+  const nextModel = isRoot ? node.model?.trim() || null : summary.model;
+  const highlightDelta = node.highlights.length - previous.highlights.length;
+  const nextHighlightCount =
+    summary.highlightCount !== undefined
+      ? Math.max(0, summary.highlightCount + highlightDelta)
+      : undefined;
+  const nextLinkedPaneId =
+    isRoot && previous.paneId !== node.paneId
+      ? (node.paneId ?? null)
+      : !isRoot && previous.paneId !== node.paneId && summary.linkedPaneId === previous.paneId
+        ? (node.paneId ?? null)
+        : !isRoot && !summary.linkedPaneId && node.paneId
+          ? node.paneId
+          : summary.linkedPaneId;
+  const feedFieldsChanged =
+    (isRoot &&
+      (nextRootPrompt !== summary.rootPrompt ||
+        nextResponsePreview !== summary.responsePreview ||
+        nextAdapter !== summary.adapter ||
+        nextModel !== summary.model)) ||
+    highlightDelta !== 0 ||
+    nextLinkedPaneId !== summary.linkedPaneId;
+  if (!lifecycleChanged && !feedFieldsChanged) {
     return summary;
   }
   const newlySettled =
@@ -564,6 +642,12 @@ export function patchResearchSummaryForNode(
     (previous.completedAt == null || previous.completedAt !== node.completedAt);
   return {
     ...summary,
+    rootPrompt: nextRootPrompt,
+    responsePreview: nextResponsePreview,
+    adapter: nextAdapter,
+    model: nextModel,
+    ...(nextHighlightCount !== undefined ? { highlightCount: nextHighlightCount } : {}),
+    linkedPaneId: nextLinkedPaneId,
     runningCount: Math.max(0, summary.runningCount - before.runningCount + after.runningCount),
     failedCount: Math.max(0, summary.failedCount - before.failedCount + after.failedCount),
     completedCount: Math.max(
@@ -574,12 +658,14 @@ export function patchResearchSummaryForNode(
       0,
       summary.cancelledCount - before.cancelledCount + after.cancelledCount,
     ),
-    updatedAt: Math.max(
-      summary.updatedAt,
-      eventTimestamp,
-      node.startedAt ?? 0,
-      node.completedAt ?? 0,
-    ),
+    updatedAt: lifecycleChanged
+      ? Math.max(
+          summary.updatedAt,
+          eventTimestamp,
+          node.startedAt ?? 0,
+          node.completedAt ?? 0,
+        )
+      : summary.updatedAt,
     hasUnseenUpdate: summary.hasUnseenUpdate || newlySettled,
     hasUnseenFailure:
       summary.hasUnseenFailure || (newlySettled && node.status === "failed"),
@@ -598,8 +684,16 @@ export function patchResearchSummaryForCreatedNode(
     return summary;
   }
   const contribution = researchStatusContribution(node.status);
+  const followupDelta = node.id === summary.rootNodeId ? 0 : 1;
   return {
     ...summary,
+    ...(summary.followupCount !== undefined
+      ? { followupCount: summary.followupCount + followupDelta }
+      : {}),
+    ...(summary.highlightCount !== undefined
+      ? { highlightCount: summary.highlightCount + node.highlights.length }
+      : {}),
+    ...(node.paneId && !summary.linkedPaneId ? { linkedPaneId: node.paneId } : {}),
     runningCount: summary.runningCount + contribution.runningCount,
     failedCount: summary.failedCount + contribution.failedCount,
     completedCount: summary.completedCount + contribution.completedCount,
@@ -628,12 +722,31 @@ export function patchResearchSummaryForRemovedNodes(
       total.failedCount += contribution.failedCount;
       total.completedCount += contribution.completedCount;
       total.cancelledCount += contribution.cancelledCount;
+      total.followupCount += node.id === summary.rootNodeId ? 0 : 1;
+      total.highlightCount += node.highlights.length;
       return total;
     },
-    { runningCount: 0, failedCount: 0, completedCount: 0, cancelledCount: 0 },
+    {
+      runningCount: 0,
+      failedCount: 0,
+      completedCount: 0,
+      cancelledCount: 0,
+      followupCount: 0,
+      highlightCount: 0,
+    },
   );
+  const clearsLinkedPane =
+    summary.linkedPaneId != null &&
+    removedNodes.some((node) => node.paneId === summary.linkedPaneId);
   return {
     ...summary,
+    ...(clearsLinkedPane ? { linkedPaneId: null } : {}),
+    ...(summary.followupCount !== undefined
+      ? { followupCount: Math.max(0, summary.followupCount - removed.followupCount) }
+      : {}),
+    ...(summary.highlightCount !== undefined
+      ? { highlightCount: Math.max(0, summary.highlightCount - removed.highlightCount) }
+      : {}),
     runningCount: Math.max(0, summary.runningCount - removed.runningCount),
     failedCount: Math.max(0, summary.failedCount - removed.failedCount),
     completedCount: Math.max(0, summary.completedCount - removed.completedCount),

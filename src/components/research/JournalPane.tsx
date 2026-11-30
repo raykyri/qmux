@@ -73,6 +73,7 @@ interface RecentActivityPaneProps {
   canGoForward?: boolean;
   onBack?: () => void;
   onForward?: () => void;
+  onBackToFeed?: () => void;
 }
 
 const JOURNAL_MENU_WIDTH = 180;
@@ -424,19 +425,14 @@ export function JournalTweetCard({ entry }: { entry: JournalTweetEntry }) {
             <span className="journal-tweet-handle">@{tweet.author.handle}</span>
           </a>
           {age ? (
-            <>
-              <span className="journal-tweet-dot" aria-hidden="true">
-                ·
-              </span>
-              <a
-                className="journal-tweet-age"
-                href={tweet.url}
-                title={formatTweetDate(tweet.createdAt) ?? undefined}
-                onClick={externalLinkClick(tweet.url)}
-              >
-                {age}
-              </a>
-            </>
+            <a
+              className="journal-tweet-age"
+              href={tweet.url}
+              title={formatTweetDate(tweet.createdAt) ?? undefined}
+              onClick={externalLinkClick(tweet.url)}
+            >
+              {age}
+            </a>
           ) : null}
         </div>
         {tweet.replyTo ? (
@@ -774,6 +770,7 @@ function RecentActivityPane({
   canGoForward = false,
   onBack,
   onForward,
+  onBackToFeed,
 }: RecentActivityPaneProps) {
   const [draft, setDraft] = useState("");
   const [menu, setMenu] = useState<{ entryId: string; left: number; top: number } | null>(
@@ -789,16 +786,25 @@ function RecentActivityPane({
   onForwardRef.current = onForward;
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || isEditableTarget(event.target)) {
+      if (event.defaultPrevented) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="menu"], [role="listbox"], .modal-backdrop, .popover-surface',
+        )
+      ) {
         return;
       }
       const primary = event.metaKey || event.ctrlKey;
+      const editable = isEditableTarget(event.target);
       let handler: (() => void) | undefined;
       if (primary && !event.altKey && !event.shiftKey && event.code === "BracketLeft") {
         handler = onBackRef.current;
       } else if (primary && !event.altKey && !event.shiftKey && event.code === "BracketRight") {
         handler = onForwardRef.current;
       } else if (
+        !editable &&
         event.altKey &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -807,6 +813,7 @@ function RecentActivityPane({
       ) {
         handler = onBackRef.current;
       } else if (
+        !editable &&
         event.altKey &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -1216,6 +1223,7 @@ function RecentActivityPane({
       forwardTitle={`Forward (${IS_MAC ? "⌘]" : "Ctrl+]"})`}
       onBack={onBack}
       onForward={onForward}
+      onBackToFeed={onBackToFeed}
     >
       <div ref={scrollRef} className="research-document-scroll journal-scroll">
         <div className="journal-column">

@@ -33,7 +33,7 @@
    intercepting the drop and makes the active target unmistakable. */
 .research-markdown-drop-overlay {
   position: absolute;
-  inset: 30px 5px 5px;
+  inset: 8px;
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -766,7 +766,38 @@
   cursor: default;
 }
 
+.research-folder-switcher.is-titlebar {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.research-folder-switcher.is-titlebar .research-folder-trigger {
+  width: auto;
+  max-width: min(190px, 100%);
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: var(--fs-sm);
+}
+
+.research-folder-switcher.is-titlebar .research-folder-trigger:hover,
+.research-folder-switcher.is-titlebar .research-folder-trigger[aria-expanded="true"] {
+  color: var(--text-interactive);
+  background: var(--sidebar-switcher-hover-bg);
+}
+
+.research-folder-switcher.is-titlebar .research-folder-trigger-name {
+  font-weight: 500;
+}
+
 .research-document-followup-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   flex: 0 0 auto;
   color: var(--text-subtle);
   font-size: var(--fs-base);
@@ -1288,6 +1319,7 @@
 
 .research-hidden-highlights-reveal {
   display: inline;
+  margin-left: 8px;
   padding: 0;
   border: 0;
   color: var(--text-subtle);
@@ -2167,6 +2199,346 @@
   align-items: center;
   gap: 7px;
   white-space: nowrap;
+}
+
+/* Editorial Stream Research Feed (sidebar-free full-canvas feed of questions). */
+.research-feed-workspace {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: var(--research-workspace-bg);
+}
+
+.research-feed-workspace[hidden] {
+  display: none;
+}
+
+.research-feed-scroll {
+  container-type: inline-size;
+  container-name: research-feed;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+
+.research-feed-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "composer"
+    "stream";
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: 28px 28px 80px;
+}
+
+.research-feed-stream {
+  grid-area: stream;
+  min-width: 0;
+}
+
+/* Reuses NewResearchDialog's existing .command-launcher.new-research-launcher
+   inline at the top of the feed, matching the column width without modal shadow. */
+.research-feed-composer-wrap {
+  grid-area: composer;
+  min-width: 0;
+  margin-bottom: 24px;
+}
+
+.research-feed-composer-wrap .new-research-launcher {
+  width: 100%;
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+}
+
+.research-feed-composer-wrap .new-research-composer .command-launcher-input {
+  min-height: 106px;
+}
+
+/* Filter bar */
+.research-feed-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+.research-feed-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.research-feed-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: calc(14px + var(--font-ui-size-offset));
+  font-weight: 500;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.research-feed-filter-pill:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-subtle);
+}
+
+.research-feed-filter-pill.is-active {
+  color: var(--text-strong);
+  background: var(--surface-fill-medium);
+  border-color: var(--surface-border-subtle);
+}
+
+.research-feed-filter-count {
+  display: none;
+}
+
+.research-feed-filter-pill.is-active .research-feed-filter-count {
+  color: var(--text-secondary);
+}
+
+/* Day-grouped editorial stream */
+.research-feed-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.research-feed-day-label {
+  margin: 0 0 8px;
+  color: var(--text-subtle);
+  font-size: calc(14px + var(--font-ui-size-offset));
+  font-weight: 400;
+}
+
+.research-feed-day-label::after {
+  display: none;
+}
+
+.research-feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.research-feed-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 0;
+  padding: 22px 0;
+  cursor: pointer;
+}
+
+.research-feed-item + .research-feed-item::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--surface-border-faint);
+}
+
+.research-feed-item:focus-visible,
+.research-feed-item.is-keyboard-focus {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 6px;
+}
+
+.research-feed-item.is-archived {
+  opacity: 0.78;
+}
+
+.research-feed-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  order: 2;
+}
+
+.research-feed-item-meta {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--text-subtle);
+  font-size: calc(14px + var(--font-ui-size-offset));
+}
+
+.research-feed-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.research-feed-status-dot.is-unseen {
+  background: var(--status-info-fg);
+}
+
+.research-feed-status-dot.is-failed {
+  background: var(--status-failed-fg);
+}
+
+.research-feed-model {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.research-feed-model > span,
+.research-feed-workspace-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-feed-adapter-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  object-fit: contain;
+}
+
+.research-feed-adapter-icon.is-mono-light {
+  filter: brightness(0) invert(1);
+  opacity: 0.9;
+}
+
+:root[data-appearance="light"] .research-feed-adapter-icon.is-mono-light {
+  filter: none;
+  opacity: 0.85;
+}
+
+.research-feed-kind-icon {
+  color: var(--text-activity);
+  flex: none;
+}
+
+.research-feed-workspace-tag {
+  color: var(--text-muted);
+  font-size: inherit;
+}
+
+.research-feed-kind-pill {
+  display: none;
+}
+
+.research-feed-time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.research-feed-item-actions {
+  position: absolute;
+  top: 22px;
+  right: 0;
+  display: inline-flex;
+}
+
+.research-feed-action-btn {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-subtle);
+  background: transparent;
+}
+
+.research-feed-action-btn:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-hover);
+}
+
+
+
+.research-feed-question-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-right: 34px;
+}
+
+.research-feed-question-icon {
+  display: none;
+}
+
+.research-feed-question {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-heading);
+  font-size: calc(15.5px + var(--font-ui-size-offset));
+  font-weight: 500;
+  font-variant-ligatures: no-common-ligatures;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+/* Strictly 1–2 lines of AI response underneath each question. */
+.research-feed-item .research-feed-preview {
+  display: -webkit-box;
+  order: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: calc(15.5px + var(--font-ui-size-offset));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.research-feed-title-tag {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-feed-empty {
+  padding: 52px 24px;
+  border: 1px dashed var(--surface-border-default);
+  border-radius: 12px;
+  color: var(--text-subtle);
+  font-size: var(--fs-base);
+  text-align: center;
+}
+
+.research-feed-item-menu {
+  position: fixed;
+  z-index: var(--z-popover);
 }
 
 @media (max-width: 900px) {

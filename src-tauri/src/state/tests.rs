@@ -14,6 +14,31 @@ use std::sync::{Arc, Mutex};
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[test]
+fn clear_all_notifications_removes_read_and_unread_entries() {
+    use crate::user_notifications::{NotificationLogEntry, NotificationTone};
+    let state = AppState::new(test_config(temp_workspace()));
+    let entry = |id: &str, read| NotificationLogEntry {
+        id: id.to_string(),
+        title: "Finished".to_string(),
+        body: "Done".to_string(),
+        tone: NotificationTone::Info,
+        pane_id: None,
+        created_at: 1,
+        read,
+    };
+    state.append_notification_log(entry("read", true)).unwrap();
+    state
+        .append_notification_log(entry("unread", false))
+        .unwrap();
+    assert!(state.clear_all_notifications().unwrap().entries.is_empty());
+    assert!(state.notification_log().unwrap().entries.is_empty());
+    assert!(state.clear_all_notifications().unwrap().entries.is_empty());
+    let next = state.append_notification_log(entry("new", false)).unwrap();
+    assert_eq!(next.entries.len(), 1);
+    assert_eq!(next.entries[0].id, "new");
+}
+
+#[test]
 fn research_file_links_use_durable_node_context_and_strict_grants() {
     let root = temp_workspace();
     let project = root.join("project");
@@ -4477,6 +4502,105 @@ fn unseen_failure_badge_clears_when_the_tree_is_viewed() {
     assert_eq!(summary.failed_count, 1);
     assert!(!summary.has_unseen_failure);
     assert!(!summary.has_unseen_update);
+}
+
+#[test]
+fn research_tree_summary_exposes_feed_preview_counts_and_live_pane_id() {
+    let state = AppState::new(test_config(temp_workspace()));
+    state.insert_group_after(sample_group(), None).unwrap();
+    state.insert_pane(sample_pane_runtime("pane-live")).unwrap();
+
+    let detail = state
+        .create_research_tree(CreateResearchTreeRequest {
+            prompt: "Why does Ghostty capture Command chords?".to_string(),
+            title: Some("Ghostty chords".to_string()),
+            adapter: "claude".to_string(),
+            model: Some("opus".to_string()),
+            effort: None,
+            group_id: "group-1".to_string(),
+        })
+        .unwrap();
+
+    let agent = sample_agent("feed-agent");
+    state.insert_agent(agent.clone()).unwrap();
+    state
+        .bind_research_node_run(&detail.tree.root_node_id, &agent, "pane-live")
+        .unwrap();
+    state
+        .set_research_node_response_preview(
+            &detail.tree.root_node_id,
+            "Ghostty intercepts Command equivalents inside AppKit before WebView dispatch."
+                .to_string(),
+            Some(100),
+        )
+        .unwrap();
+
+    let _followup = state
+        .fork_research_node(ForkResearchNodeRequest {
+            parent_node_id: detail.tree.root_node_id.clone(),
+            prompt: "How should qmux exempt Cmd-H?".to_string(),
+            title: None,
+            adapter: Some("claude".to_string()),
+            model: Some("opus".to_string()),
+            effort: None,
+            publication_proposal: None,
+            query_anchor: None,
+            inline: false,
+        })
+        .unwrap();
+
+    let summary = state.list_research_trees().unwrap().remove(0);
+    assert_eq!(
+        summary.root_prompt,
+        "Why does Ghostty capture Command chords?"
+    );
+    assert_eq!(
+        summary.response_preview.as_deref(),
+        Some("Ghostty intercepts Command equivalents inside AppKit before WebView dispatch.")
+    );
+    assert_eq!(summary.adapter.as_deref(), Some("claude"));
+    assert_eq!(summary.model.as_deref(), Some("opus"));
+    assert_eq!(summary.created_at, detail.tree.created_at);
+    assert_eq!(summary.followup_count, 1);
+    assert_eq!(summary.highlight_count, 0);
+    assert_eq!(summary.linked_pane_id.as_deref(), Some("pane-live"));
+
+    // Once the linked pane is closed, summary.linked_pane_id clears automatically.
+    state.remove_pane("pane-live").unwrap();
+    let after_close = state.list_research_trees().unwrap().remove(0);
+    assert!(after_close.linked_pane_id.is_none());
+
+    // Binding a live pane to a follow-up surfaces it deterministically when root has none.
+    state
+        .insert_pane(sample_pane_runtime("pane-followup"))
+        .unwrap();
+    let followup_agent = sample_agent("followup-agent");
+    state.insert_agent(followup_agent.clone()).unwrap();
+    state
+        .bind_research_node_run(&_followup.id, &followup_agent, "pane-followup")
+        .unwrap();
+    let with_followup_pane = state.list_research_trees().unwrap().remove(0);
+    assert_eq!(
+        with_followup_pane.linked_pane_id.as_deref(),
+        Some("pane-followup")
+    );
+
+    // Document summaries fall back to tree title for root_prompt and omit empty adapter/model.
+    let doc = state
+        .create_research_document(CreateResearchDocumentRequest {
+            markdown: "# Spec\n\nBody details for preview.".to_string(),
+            title: Some("Design Spec".to_string()),
+            group_id: "group-1".to_string(),
+        })
+        .unwrap();
+    state.archive_research_tree(&doc.tree.id).unwrap();
+    let all = state.list_research_trees_with_archived(true).unwrap();
+    let doc_summary = all.iter().find(|item| item.id == doc.tree.id).unwrap();
+    assert_eq!(doc_summary.kind, ResearchNodeKind::Document);
+    assert_eq!(doc_summary.root_prompt, "Design Spec");
+    assert!(doc_summary.adapter.is_none());
+    assert!(doc_summary.model.is_none());
+    assert!(doc_summary.archived_at.is_some());
 }
 
 #[test]

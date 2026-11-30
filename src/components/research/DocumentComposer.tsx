@@ -283,7 +283,7 @@ export default function DocumentComposer({
               }
             >
               {wordCount.toLocaleString()} / {RESEARCH_DOCUMENT_WORD_LIMIT.toLocaleString()} words
-              {overByteLimit ? " · over the 10 MB size limit" : ""}
+              {overByteLimit ? " (over the 10 MB size limit)" : ""}
             </span>
             {error ? (
               <p className="new-document-error" role="alert">

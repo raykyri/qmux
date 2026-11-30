@@ -1530,13 +1530,25 @@ export interface MockResearchFollowup {
 }
 
 export interface MockResearchDoc {
-  /** Sidebar title, breadcrumb, and the document's identity in the markup. */
+  /** Breadcrumb title, document heading, and identity in the markup. */
   title: string;
-  /** Drives the row's icon, exactly as the app's tree kinds do. */
+  /** Drives the item's icon, exactly as the app's tree kinds do. */
   kind: "run" | "document" | "conversation";
-  /** A run still streaming: spinner in the sidebar, Cancel in the header. */
+  /** Model or kind label shown in the Editorial Stream metadata row. */
+  model: string;
+  /** Workspace tag shown in the Editorial Stream and Right Pinned Rail. */
+  workspace: string;
+  /** Chronological day group label ("Today", "Yesterday", "Aug 24"). */
+  day: string;
+  /** Relative timestamp shown in the Editorial Stream and Pinned Rail. */
+  time: string;
+  /** 1-2 line response preview shown beneath the question in the Editorial Stream. */
+  preview: string;
+  /** Saved highlight count shown in the card footer when > 0. */
+  highlights?: number;
+  /** A run still streaming: bare spinner in the feed and top-center pill. */
   running?: boolean;
-  /** Answers that landed unseen carry the sidebar's "New" tag. */
+  /** Answers that landed unseen carry a subtle blue dot in the feed. */
   unseen?: boolean;
   /** Documents have no question bubble; runs and conversations do. */
   question?: string;
@@ -1562,6 +1574,13 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
   "scrollback-reflow": {
     title: "How libghostty reflows scrollback when a pane is resized",
     kind: "run",
+    model: "Opus",
+    workspace: "qmux",
+    day: "Today",
+    time: "18m ago",
+    preview:
+      "Reflow happens on the terminal's own page list rather than a flat line array. A 50k-line buffer reflows in roughly 8–11ms on an M-series machine, well under one 60Hz frame.",
+    highlights: 2,
     question:
       "When a qmux pane is resized, how does libghostty reflow its scrollback without losing the cursor or an active selection — and what does a reflow cost on a 50k-line buffer?",
     answer: [
@@ -1608,9 +1627,34 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
       },
     ],
   },
+  "muon-ramp-sweep": {
+    title: "Which Muon momentum ramps survive the five-minute budget",
+    kind: "run",
+    model: "Opus",
+    workspace: "autoresearch",
+    day: "Today",
+    time: "3m ago",
+    preview:
+      "Six of the nine configurations have reported. The ramp ending at 0.95 is ahead on val_bpb at every checkpoint so far, with three runs still streaming.",
+    running: true,
+    question:
+      "Sweep the Muon momentum ramp between 0.85 and 0.98 under the five-minute budget and keep only the settings where val_bpb actually drops.",
+    answer: [
+      run(
+        "Six of the nine configurations have reported. The ramp that ends at 0.95 is ahead on val_bpb at every checkpoint so far, but the gap is inside the seed-to-seed spread and three runs are still going.",
+      ),
+    ],
+    words: "318 words",
+  },
   "test262-stale": {
     title: "Which test262 failures went stale after the replaceAll fix",
     kind: "run",
+    model: "Sonnet",
+    workspace: "porffor",
+    day: "Today",
+    time: "42m ago",
+    preview:
+      "Eleven of the fourteen reported failures were recorded before the guard moved above the loop and never re-ran. The remaining three share a single coercion-order bug.",
     unseen: true,
     question:
       "After the empty-search advance landed, which built-ins/String failures in the last test262 run are stale results rather than real regressions?",
@@ -1626,6 +1670,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     ],
     words: "612 words",
     duration: "1m 40s",
+    thread: "1 follow-up",
     followups: [
       {
         prompt: "Write the smallest repro for the coercion-order failure.",
@@ -1634,8 +1679,14 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     ],
   },
   "codex-export": {
-    title: "replaceAll: empty search advances a code unit (exported)",
+    title: "replaceAll: empty search advances a code unit",
     kind: "conversation",
+    model: "GPT-5.4",
+    workspace: "porffor",
+    day: "Today",
+    time: "2h ago",
+    preview:
+      "Point-in-time conversation exported from the porffor pane after ./porf /tmp/replaceall-smoke.js and the filtered String directory passed cleanly.",
     question: "Exported from the porffor pane after the fix landed.",
     answer: [
       run(
@@ -1649,22 +1700,15 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     ],
     words: "2,940 words",
   },
-  "muon-ramp-sweep": {
-    title: "Which Muon momentum ramps survive the five-minute budget",
-    kind: "run",
-    running: true,
-    question:
-      "Sweep the Muon momentum ramp between 0.85 and 0.98 under the five-minute budget and keep only the settings where val_bpb actually drops.",
-    answer: [
-      run(
-        "Six of the nine configurations have reported. The ramp that ends at 0.95 is ahead on val_bpb at every checkpoint so far, but the gap is inside the seed-to-seed spread and three runs are still going.",
-      ),
-    ],
-    words: "318 words",
-  },
   "qk-norm-eval": {
     title: "QK norm: keep it only if val_bpb drops",
     kind: "run",
+    model: "Opus",
+    workspace: "autoresearch",
+    day: "Yesterday",
+    time: "Yesterday",
+    preview:
+      "Across five seeds the mean val_bpb difference is smaller than the standard deviation of either arm, though it makes the loss curve visibly smoother in the first 400 steps.",
     question:
       "Does QK norm earn its place in the five-minute budget, or is the win inside the seed noise?",
     answer: [
@@ -1681,6 +1725,13 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
   "landing-replica-notes": {
     title: "Landing replica: what the mock has to keep honest",
     kind: "document",
+    model: "Document",
+    workspace: "qmux",
+    day: "Yesterday",
+    time: "Yesterday",
+    preview:
+      "Three rules that keep the live replica honest: nothing in the markup requires JS, every control is either inert or real, and copy is either true or clearly a fixture.",
+    highlights: 1,
     answer: [
       run(
         "The replica is not a screenshot, so every claim it makes is a claim the app has to be able to keep. Three rules have held up so far:",
@@ -1699,6 +1750,12 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
   "terminal-map-layout": {
     title: "Terminal map: one column per pane, or one per group?",
     kind: "run",
+    model: "Sonnet",
+    workspace: "qmux",
+    day: "Aug 24",
+    time: "Aug 24",
+    preview:
+      "One rail per pane. Grouping collapses exactly which agent is waiting on you, while the group is already recoverable from the chip row above.",
     question:
       "The Home board can lay out one rail per pane or one per group. Which reads better when fourteen agents are open?",
     answer: [
@@ -1715,6 +1772,12 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
   "mockup-fonts": {
     title: "Which webfont subsets does the replica actually need?",
     kind: "run",
+    model: "Sonnet",
+    workspace: "qmux",
+    day: "Aug 24",
+    time: "Aug 24",
+    preview:
+      "Latin plus the box-drawing and bullet glyphs the agent's output uses. Subsetting takes the monospace file under 40KB without competing with body type.",
     question: "Which glyphs does the replica's terminal pane actually use?",
     answer: [
       run(
@@ -1730,8 +1793,19 @@ export type MockResearchUnit =
   | { kind: "doc"; id: string }
   | { kind: "folder"; name: string; collapsed: boolean; ids: string[] };
 
-/** Starred research sits above the rest of the list as its own group. */
-export const MOCK_RESEARCH_STARRED = ["scrollback-reflow"];
+/** Pinned research sits in the sticky Right Pinned Rail on wide layouts (and
+ * collapses to a horizontal top dock on narrow layouts). */
+export const MOCK_RESEARCH_STARRED = ["scrollback-reflow", "landing-replica-notes"];
+
+export const MOCK_RESEARCH_FEED_ORDER = [
+  "muon-ramp-sweep",
+  "scrollback-reflow",
+  "test262-stale",
+  "codex-export",
+  "qk-norm-eval",
+  "landing-replica-notes",
+  "terminal-map-layout",
+];
 
 export const MOCK_RESEARCH_UNITS: MockResearchUnit[] = [
   { kind: "folder", name: "porffor", collapsed: false, ids: ["test262-stale", "codex-export"] },
@@ -1747,6 +1821,7 @@ export const MOCK_RESEARCH_UNITS: MockResearchUnit[] = [
 
 export const MOCK_RESEARCH_ARCHIVED = ["mockup-fonts"];
 
+export const FEED_VIEW_ID = "feed";
 export const DEFAULT_RESEARCH_DOC_ID = "scrollback-reflow";
 
 /** The Journal tab's own view id, alongside the document ids above. */

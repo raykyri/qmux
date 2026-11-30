@@ -10,6 +10,7 @@ import {
   patchResearchSummaryForCreatedNode,
   patchResearchSummaryForNode,
   patchResearchSummaryForRemovedNodes,
+  patchResearchSummaryHighlightDelta,
   patchResearchSummaryTree,
   removeResearchDetailNodes,
   removeResearchNodeHighlights,
@@ -174,6 +175,14 @@ test("researchSummaryFromDetail exactly derives counts, kind, and unseen attenti
     rootNodeId: "node-root",
     kind: "document",
     workspaceId: "workspace-1",
+    rootPrompt: "Investigate",
+    responsePreview: null,
+    adapter: "codex",
+    model: null,
+    createdAt: 10,
+    followupCount: 4,
+    highlightCount: 0,
+    linkedPaneId: null,
     runningCount: 1,
     failedCount: 2,
     completedCount: 1,
@@ -307,6 +316,11 @@ test("summary node patch moves counts and lights attention only on a new settlem
 
   const metadataOnly = { ...failed, responseSnapshotAt: 70 };
   assert.equal(patchResearchSummaryForNode(settled, failed, metadataOnly, 70), settled);
+
+  const previewUpdated = { ...failed, responsePreview: "Live summary excerpt" };
+  const withPreview = patchResearchSummaryForNode(settled, failed, previewUpdated, 75);
+  assert.equal(withPreview.responsePreview, "Live summary excerpt");
+  assert.equal(withPreview.updatedAt, settled.updatedAt);
 });
 
 test("summary node patch clamps inconsistent counts and ignores mismatched records", () => {
@@ -376,4 +390,65 @@ test("tree summary patch adopts authoritative metadata and preserves derived fie
   assert.equal(patched.failedCount, summary.failedCount);
   assert.equal(patched.hasUnseenFailure, summary.hasUnseenFailure);
   assert.equal(patchResearchSummaryTree(patched, archived), patched);
+});
+
+test("summary helpers track highlight deltas, follow-up counts, document renames, and non-root pane detach", () => {
+  const root = node({ id: "node-root", status: "complete", completedAt: 20, highlights: [highlightA] });
+  const child = node({
+    id: "child-1",
+    parentNodeId: root.id,
+    status: "running",
+    paneId: "pane-child",
+    createdAt: 30,
+  });
+  const base = researchSummaryFromDetail(detail([root]));
+  assert.equal(base.highlightCount, 1);
+  assert.equal(base.followupCount, 0);
+
+  const withChild = patchResearchSummaryForCreatedNode(base, child, 31);
+  assert.equal(withChild.followupCount, 1);
+  assert.equal(withChild.linkedPaneId, "pane-child");
+
+  const detachedChild = { ...child, paneId: null };
+  const afterDetach = patchResearchSummaryForNode(withChild, child, detachedChild, 35);
+  assert.equal(afterDetach.linkedPaneId, null);
+
+  const afterRemove = patchResearchSummaryForRemovedNodes(withChild, "tree-1", [child], 40);
+  assert.equal(afterRemove.followupCount, 0);
+  assert.equal(afterRemove.linkedPaneId, null);
+
+  assert.equal(patchResearchSummaryHighlightDelta(base, 2).highlightCount, 3);
+  assert.equal(patchResearchSummaryHighlightDelta(base, -5).highlightCount, 0);
+
+  const docSummary = researchSummaryFromDetail(
+    detail([node({ kind: "document", prompt: "" })], { title: "Old Doc" }),
+  );
+  const renamedDoc = patchResearchSummaryTree(docSummary, tree({ title: "New Doc", updatedAt: 50 }));
+  assert.equal(renamedDoc.title, "New Doc");
+  assert.equal(renamedDoc.rootPrompt, "New Doc");
+
+  // Deterministic fallback linkedPaneId prefers active/newest node over older idle node.
+  const idleOlder = node({
+    id: "child-old",
+    parentNodeId: root.id,
+    status: "complete",
+    paneId: "pane-old",
+    createdAt: 15,
+  });
+  const activeNewer = node({
+    id: "child-new",
+    parentNodeId: root.id,
+    status: "running",
+    paneId: "pane-active",
+    createdAt: 40,
+  });
+  const deterministic = researchSummaryFromDetail(detail([root, idleOlder, activeNewer]));
+  assert.equal(deterministic.linkedPaneId, "pane-active");
+
+  // Non-root pane rebind updates linkedPaneId directly.
+  const reboundChild = { ...child, paneId: "pane-child-2" };
+  assert.equal(
+    patchResearchSummaryForNode(withChild, child, reboundChild, 36).linkedPaneId,
+    "pane-child-2",
+  );
 });

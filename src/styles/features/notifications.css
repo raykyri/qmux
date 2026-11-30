@@ -192,10 +192,17 @@ button.user-notification-open:hover {
 
 .notification-journal-toolbar {
   display: flex;
+  flex-wrap: wrap;
   flex: none;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.notification-journal-toolbar-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
 }
 
 .notification-journal-toggle {

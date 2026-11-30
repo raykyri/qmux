@@ -33,9 +33,13 @@
 .app-shell.reduce-motion .user-notification,
 .app-shell.reduce-motion .user-notification.is-entering,
 .app-shell.reduce-motion .user-notification.is-exiting,
+.app-shell.reduce-motion .research-pinned-card:hover,
+.app-shell.reduce-motion .research-feed-read-cue,
 [data-reduce-motion] .user-notification,
 [data-reduce-motion] .user-notification.is-entering,
-[data-reduce-motion] .user-notification.is-exiting {
+[data-reduce-motion] .user-notification.is-exiting,
+[data-reduce-motion] .research-pinned-card:hover,
+[data-reduce-motion] .research-feed-read-cue {
   transform: none;
 }
 
@@ -67,7 +71,9 @@
 
   .user-notification,
   .user-notification.is-entering,
-  .user-notification.is-exiting {
+  .user-notification.is-exiting,
+  .research-pinned-card:hover,
+  .research-feed-read-cue {
     transform: none;
   }
 }

@@ -83,8 +83,10 @@
 }
 
 .app-shell {
+  --app-titlebar-height: 40px;
   position: relative;
   display: grid;
+  grid-template-rows: var(--app-titlebar-height) minmax(0, 1fr);
   grid-template-columns: var(--sidebar-width, 268px) minmax(0, 1fr);
   height: 100%;
   max-height: 100vh;
@@ -103,10 +105,15 @@
   );
 }
 
+.app-shell.is-research-mode {
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--research-workspace-bg);
+}
+
 /* Native Ghostty surfaces composite from *behind* the webview, so no ancestor
    of the terminal panes may paint: any opaque pixel here would cover them.
-   Content chrome (turn panes, terminal empty state, split gutters) paints its
-   own opaque background instead. */
+   Content chrome (titlebar, turn panes, research workspace, split gutters)
+   paints its own opaque background instead. */
 .app-shell.is-native-terminals {
   background: transparent;
 }
@@ -117,8 +124,184 @@
     minmax(300px, var(--turn-pane-width, 420px));
 }
 
+.app-shell.is-research-mode.has-turn-sidebar {
+  grid-template-columns:
+    minmax(380px, 1fr)
+    minmax(300px, var(--turn-pane-width, 420px));
+}
+
+/* Unified top titlebar spanning both modes. Sits in row 1 so the top-center
+   Terminal / Research pill holds identical coordinates across switches and
+   never collides with native Ghostty surfaces in row 2. */
+.app-titlebar {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: var(--app-titlebar-height);
+  padding: 0 12px;
+  background: var(--chrome-header-bg);
+  border-bottom: 1px solid var(--surface-divider);
+  user-select: none;
+}
+
+.app-titlebar.is-mac .app-titlebar-left {
+  /* Clears macOS Overlay traffic-light buttons (~12..70px) inside the left
+     grid track so the center pill stays at true horizontal window center. */
+  padding-left: 64px;
+}
+
+.app-titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-titlebar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+/* Quiet borderless icon links in the left titlebar slot (no joined button-group chrome). */
+.app-titlebar-icon-link {
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.app-titlebar-icon-link:hover {
+  color: var(--text-interactive);
+  background: var(--sidebar-switcher-hover-bg);
+}
+
+.app-titlebar-icon-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-shadow);
+}
+
+.app-titlebar-icon-link.is-active {
+  color: var(--text-heading);
+  background: var(--sidebar-switcher-active-bg);
+}
+
+.app-titlebar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-titlebar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-titlebar-back-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  height: 26px;
+  min-height: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.app-titlebar-back-link:hover {
+  color: var(--text-interactive);
+  background: var(--sidebar-switcher-hover-bg);
+}
+
+.app-titlebar-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: clamp(148px, 18vw, 214px);
+  max-width: 100%;
+}
+
+.app-titlebar-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-subtle);
+  pointer-events: none;
+}
+
+.app-titlebar-search .app-titlebar-search-input {
+  width: 100%;
+  height: 26px;
+  min-height: 0;
+  padding: 0 24px 0 27px;
+  border: 1px solid var(--surface-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.app-titlebar-search .app-titlebar-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.app-titlebar-search .app-titlebar-search-input:focus {
+  border-color: var(--focus-ring);
+  box-shadow: none;
+}
+
+.app-titlebar-search-clear {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-subtle);
+  background: transparent;
+}
+
+.app-titlebar-search-clear:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-hover);
+}
+
+.app-titlebar-search-kbd {
+  position: absolute;
+  right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--surface-border-subtle);
+  border-radius: 3px;
+  color: var(--text-faint);
+  font-size: calc(10px + var(--font-ui-size-offset));
+  line-height: 1.4;
+  pointer-events: none;
+}
+
 .sidebar {
-  --sidebar-stack-gap: 14px;
+  grid-row: 2;
+  --sidebar-stack-gap: 12px;
   position: relative;
   display: flex;
   min-width: 0;
@@ -132,19 +315,16 @@
      bleeding through. Degrades to a plain dark panel if vibrancy is
      unavailable. Lower the alpha for a stronger see-through effect. */
   background: var(--left-pane-bg);
-  /* Top padding clears the macOS traffic-light buttons, which the Overlay
-     title bar draws over the top-left of the window (i.e. over the sidebar).
-     Horizontal padding is trimmed 10→6px and handed to the group cards' interior
-     padding, so groups sit closer to the edges and breathe more while tabs keep
-     their width. The action buttons re-add the 4px as margin so only the group
-     cards widen. */
-  padding: 32px 6px 12px;
+  /* The unified top titlebar now clears the macOS traffic lights, so the
+     terminal sidebar starts cleanly right beneath it. */
+  padding: 8px 6px 12px;
   /* System font (not monospace) so the pane list reads as a native sidebar. */
   font-family: var(--font-ui);
   user-select: none;
 }
 
 .sidebar-collapsed-placeholder {
+  grid-row: 2;
   min-width: 0;
 }
 
@@ -263,11 +443,18 @@
   box-shadow: 0 1px 2px color-mix(in srgb, black 25%, transparent);
 }
 
+.sidebar-mode-toggle button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-shadow);
+}
+
 .sidebar-mode-toggle button svg {
   flex: none;
 }
 
-.sidebar-mode-toggle button > span:not(.sidebar-mode-attention) {
+.sidebar-mode-toggle
+  button
+  > span:not(.sidebar-mode-attention):not(.research-inline-spinner):not(.sidebar-mode-dot):not(.sidebar-mode-shortcut-hint) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -307,9 +494,50 @@
   border-color: color-mix(in srgb, currentColor 55%, transparent);
 }
 
+.sidebar-mode-toggle.is-titlebar {
+  margin: 0;
+  padding: 2.5px;
+}
+
+.sidebar-mode-toggle.is-titlebar button {
+  min-width: 108px;
+  min-height: 25px;
+  padding: 0 11px;
+}
+
+.sidebar-mode-toggle.is-titlebar button.is-selected svg {
+  color: var(--accent-color);
+}
+
+:root[data-appearance="light"] .sidebar-mode-toggle.is-titlebar button.is-selected {
+  background: var(--content-card-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.sidebar-mode-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.sidebar-mode-dot.is-unseen {
+  background: var(--status-info-fg);
+}
+
+.research-inline-spinner {
+  display: inline-grid;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  place-items: center;
+  color: var(--accent-color);
+  animation: spinner-spin 0.9s linear infinite;
+}
+
 .sidebar-resizer {
   position: absolute;
-  top: 0;
+  top: var(--app-titlebar-height, 40px);
   bottom: 0;
   /* Live at app-shell level rather than inside .sidebar: the sidebar must clip
      overflowing tab content, which otherwise also clips this terminal-side
@@ -3476,11 +3704,13 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
 }
 
 .workspace {
+  grid-row: 2;
   position: relative;
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+  border: 1px solid var(--surface-border-subtle);
   overflow: hidden;
 }
 

@@ -197,15 +197,3 @@ test("--terminal-pane-fg matches the foreground of the theme the panes run", () 
     assert.equal(`#${definitionBody[1]}`, testCase.foregroundHex, testCase.themeName);
   }
 });
-
-test("the collapsed pane preview falls back to the appearance terminal tokens", () => {
-  const turnPaneCss = readFileSync(join(stylesDirectory, "features", "turn-pane.css"), "utf8");
-  assert.match(
-    turnPaneCss,
-    /--terminal-pip-surface:\s*var\(--terminal-pip-bg, var\(--terminal-pane-bg\)\)/,
-  );
-  assert.match(
-    turnPaneCss,
-    /--terminal-pip-ink:\s*var\(--terminal-pip-fg, var\(--terminal-pane-fg\)\)/,
-  );
-});

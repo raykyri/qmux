@@ -501,9 +501,22 @@ export interface ResearchTreeSummary {
   id: string;
   title: string;
   rootNodeId: string;
-  /** The root node's kind — what this sidebar item fundamentally is. */
+  /** The root node's kind — what this sidebar/feed item fundamentally is. */
   kind: ResearchNodeKind;
   workspaceId: string;
+  /** Raw root prompt (falls back to title for untitled documents). */
+  rootPrompt?: string;
+  /** Short 1–2 line preview of the root response/document for the feed. */
+  responsePreview?: string | null;
+  /** Adapter id for the root run (absent for plain documents). */
+  adapter?: string | null;
+  /** Model id for the root run, when recorded. */
+  model?: string | null;
+  createdAt?: number;
+  followupCount?: number;
+  highlightCount?: number;
+  /** Live terminal pane id currently attached to this research tree, if any. */
+  linkedPaneId?: string | null;
   runningCount: number;
   failedCount: number;
   completedCount: number;

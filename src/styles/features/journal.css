@@ -478,7 +478,6 @@
   text-overflow: ellipsis;
 }
 
-.journal-tweet-dot,
 .journal-tweet-age {
   flex: none;
   color: var(--text-subtle);

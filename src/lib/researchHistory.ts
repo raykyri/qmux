@@ -82,6 +82,7 @@ export function researchHistoryForward(history: ResearchHistory): ResearchHistor
  * opening a query from the feed must push here — the document's own node
  * stack remounts empty and cannot remember the feed. */
 export type ResearchWorkspaceVisit =
+  | { kind: "feed" }
   | { kind: "journal" }
   | { kind: "document"; treeId: string };
 
@@ -111,6 +112,7 @@ export function sameResearchWorkspaceVisit(
   right: ResearchWorkspaceVisit,
 ): boolean {
   if (left.kind !== right.kind) return false;
+  if (left.kind === "feed" && right.kind === "feed") return true;
   if (left.kind === "journal" && right.kind === "journal") return true;
   if (left.kind === "document" && right.kind === "document") return left.treeId === right.treeId;
   return false;
@@ -182,6 +184,33 @@ export function pruneResearchHistory(
   }
   if (entries.length === 0) {
     return initResearchHistory(fallbackNodeId);
+  }
+  return { entries, index: Math.max(0, index) };
+}
+
+/** Removes visits to a deleted research tree while keeping surviving visits and
+ * collapsing any adjacent duplicates created by the removal. */
+export function pruneResearchWorkspaceHistory(
+  history: ResearchWorkspaceHistory,
+  removedTreeId: string,
+): ResearchWorkspaceHistory {
+  const entries: ResearchWorkspaceVisit[] = [];
+  let index = -1;
+  for (let i = 0; i < history.entries.length; i += 1) {
+    const visit = history.entries[i];
+    if (visit.kind === "document" && visit.treeId === removedTreeId) {
+      continue;
+    }
+    const previous = entries[entries.length - 1];
+    if (!previous || !sameResearchWorkspaceVisit(previous, visit)) {
+      entries.push(visit);
+    }
+    if (i <= history.index) {
+      index = entries.length - 1;
+    }
+  }
+  if (entries.length === 0) {
+    return EMPTY_RESEARCH_WORKSPACE_HISTORY;
   }
   return { entries, index: Math.max(0, index) };
 }

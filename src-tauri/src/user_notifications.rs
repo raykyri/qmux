@@ -415,6 +415,15 @@ pub fn notification_log_mark_all_read(
 }
 
 #[tauri::command]
+pub fn notification_log_clear_all(
+    state: tauri::State<'_, AppState>,
+) -> Result<NotificationLog, String> {
+    let log = state.clear_all_notifications()?;
+    emit_log_changed(&state, &log);
+    Ok(log)
+}
+
+#[tauri::command]
 pub fn notification_log_clear(
     state: tauri::State<'_, AppState>,
     id: String,

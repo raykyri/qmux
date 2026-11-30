@@ -59,6 +59,7 @@ interface ResearchDocumentFrameProps {
   forwardTitle?: string;
   onBack?: () => void;
   onForward?: () => void;
+  onBackToFeed?: () => void;
 }
 
 /** The research-surface page chrome shared by states that are not a live
@@ -77,6 +78,7 @@ export function ResearchDocumentFrame({
   forwardTitle,
   onBack,
   onForward,
+  onBackToFeed,
 }: ResearchDocumentFrameProps) {
   return (
     <div className="research-workspace" hidden={hidden}>
@@ -91,6 +93,20 @@ export function ResearchDocumentFrame({
             onForward={onForward}
           />
           <div className="research-breadcrumb" aria-label="Research path">
+            {onBackToFeed ? (
+              <span>
+                <button
+                  className="control-button"
+                  type="button"
+                  onClick={onBackToFeed}
+                >
+                  Research
+                </button>
+                <span className="research-breadcrumb-separator" aria-hidden="true">
+                  /
+                </span>
+              </span>
+            ) : null}
             <span>
               <button className="control-button" type="button" disabled>
                 {title}

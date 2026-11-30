@@ -119,9 +119,13 @@
   box-shadow: inset 1px 0 0 var(--surface-divider);
 }
 
+.app-shell > .turn-pane {
+  grid-row: 2;
+}
+
 .turn-pane.is-expanded {
   position: absolute;
-  top: 0;
+  top: var(--app-titlebar-height, 40px);
   right: 0;
   bottom: 0;
   /* DRIFT GUARD: Expanded table bleed's single-pane rule derives its usable
@@ -766,166 +770,6 @@
   z-index: 5;
   display: flex;
   gap: 6px;
-}
-
-/* Viewport-text picture-in-picture over the expanded transcript: a mini-map
-   of the live terminal. The body is sized to the pane's grid (the
-   --terminal-pip-grid-* vars are set inline from PaneInfo) at a font fitted
-   to keep the whole screen visible, then the complete card is scaled down
-   proportionally and anchored against the transcript's right edge. Sits above
-   the expanded pane (z-index 7) and below stage-level restore chrome (9). */
-.terminal-pip {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  left: auto;
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  width: fit-content;
-  max-width: min(480px, calc(100% - var(--sidebar-width, 268px) - 28px));
-  max-height: min(70vh, 460px);
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  /* The preview mirrors the native terminal surface. TerminalPip overrides both
-     from the active Ghostty theme when the catalog has one; the built-in qmux
-     variants are deliberately absent from that catalog, so the fallbacks carry
-     the same colors through the appearance tokens instead. */
-  --terminal-pip-surface: var(--terminal-pip-bg, var(--terminal-pane-bg));
-  --terminal-pip-ink: var(--terminal-pip-fg, var(--terminal-pane-fg));
-  border: 1px solid color-mix(in srgb, var(--terminal-pip-ink) 18%, transparent);
-  border-radius: 10px;
-  background: var(--terminal-pip-surface);
-  color: var(--terminal-pip-ink);
-  box-shadow:
-    var(--shadow-md),
-    var(--shadow-ring);
-  text-align: left;
-  font: inherit;
-  transform: scale(0.34);
-  transform-origin: top right;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-/* A regular expanded transcript retains its 40px header. Keep the preview
-   below that chrome; split expansion is headerless and keeps the base offset. */
-.terminal-pip.has-pane-header {
-  top: 49px;
-}
-
-.terminal-pip:hover {
-  border-color: color-mix(in srgb, var(--terminal-pip-ink) 32%, transparent);
-  box-shadow:
-    var(--shadow-lg),
-    var(--shadow-ring);
-}
-
-.terminal-pip:focus-within {
-  outline: none;
-  box-shadow:
-    var(--shadow-lg),
-    0 0 0 2px var(--accent-color);
-}
-
-.terminal-pip-chrome {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  padding: 0 8px 0 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--terminal-pip-ink) 12%, transparent);
-  /* Mixed toward the ink rather than black so the strip separates from the
-     body in a light terminal theme as well as a dark one. */
-  background: color-mix(in srgb, var(--terminal-pip-surface) 88%, var(--terminal-pip-ink));
-  color: color-mix(in srgb, var(--terminal-pip-ink) 78%, transparent);
-}
-
-.terminal-pip.is-collapsed .terminal-pip-chrome {
-  border-bottom: 0;
-}
-
-.terminal-pip-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: calc(11px + var(--font-ui-size-offset));
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.terminal-pip-collapse {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  opacity: 0.72;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-.terminal-pip-collapse:hover,
-.terminal-pip-collapse:focus-visible {
-  background: color-mix(in srgb, var(--terminal-pip-ink) 10%, transparent);
-  outline: none;
-  opacity: 1;
-}
-
-.terminal-pip-preview {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 auto;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  text-align: left;
-  appearance: none;
-  -webkit-appearance: none;
-}
-
-.terminal-pip-preview:focus-visible {
-  outline: 1px solid var(--accent-color);
-  outline-offset: -1px;
-}
-
-.terminal-pip-body {
-  flex: 1 1 auto;
-  margin: 0;
-  padding: 8px 10px 10px;
-  overflow: hidden;
-  /* Grid-shaped frame (border-box, so padding is folded in): exactly the
-     pane's columns wide and at least its rows tall, keeping TUI layouts
-     aligned and blank screen space visible. */
-  width: calc(var(--terminal-pip-grid-columns, 80) * 1ch + 20px);
-  min-height: calc(var(--terminal-pip-grid-rows, 24) * 1.2em + 18px);
-  color: var(--terminal-pip-ink);
-  font-family: var(--terminal-pip-font-family, var(--font-mono));
-  font-size: var(--terminal-pip-font-size, 10px);
-  font-variant-ligatures: none;
-  line-height: 1.2;
-  letter-spacing: 0;
-  white-space: pre;
-  word-break: normal;
-  overflow-wrap: normal;
-  pointer-events: none;
-  user-select: none;
 }
 
 .turn-pane-floating-expand-button,

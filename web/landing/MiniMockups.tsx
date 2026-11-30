@@ -9,8 +9,6 @@
 import React from "react";
 import {
   ArrowDownIcon,
-  ChevronLeftIcon,
-  ChevronRightIcon,
   Columns2Icon,
   FileTextIcon,
   FolderGit2Icon,
@@ -101,7 +99,7 @@ function WorktreesMini() {
         </span>
         <span className="context-menu-item">
           <MessageSquareTextIcon size={13} />
-          <span>Export to Research…</span>
+          <span>Export to Agents…</span>
         </span>
         <div className="context-menu-divider" role="separator" />
         <span className="context-menu-item context-menu-danger">
@@ -257,14 +255,6 @@ function KeepWorkingMini() {
       <span className="turn-jump-to-latest is-visible">
         <ArrowDownIcon size={12} />
         Jump to latest
-      </span>
-      <span className="turn-message-navigation is-visible">
-        <span aria-label="Previous message">
-          <ChevronLeftIcon size={14} />
-        </span>
-        <span aria-label="Next message">
-          <ChevronRightIcon size={14} />
-        </span>
       </span>
       <span className="mini-scrollback-thumb" />
     </div>

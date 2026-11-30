@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button, Menu, MenuItem, PopoverPortal, useAnchoredPopover } from "../ui";
 import type { GroupInfo } from "../../types";
+import { claimNativeTerminalPointerForWebOverlay } from "../../lib/api";
 import type { ResearchFolderScope } from "../../lib/researchScope";
 import { listenToResearchFolderMenuToggle } from "../../lib/researchShortcuts";
 
@@ -22,6 +23,8 @@ interface ResearchFolderSwitcherProps {
   folderPickerBusy: boolean;
   /** Show the held-⌘ shortcut badge on the trigger. */
   shortcutHintsShown: boolean;
+  /** Compact single-line trigger for the unified top titlebar. */
+  variant?: "sidebar" | "titlebar";
   onSelectScope: (scope: ResearchFolderScope) => void;
   onNewFolder: () => Promise<GroupInfo | null>;
   onOpenFolder: (folder: GroupInfo) => Promise<void>;
@@ -36,6 +39,7 @@ export default function ResearchFolderSwitcher({
   treeCounts,
   folderPickerBusy,
   shortcutHintsShown,
+  variant = "sidebar",
   onSelectScope,
   onNewFolder,
   onOpenFolder,
@@ -55,8 +59,15 @@ export default function ResearchFolderSwitcher({
     onClose: () => setOpen(false),
     triggerRef,
     popoverRef: menuRef,
-    preferredWidth: "trigger",
+    preferredWidth: variant === "titlebar" ? 248 : "trigger",
   });
+
+  // In titlebar mode this dropdown can portal directly over a live research
+  // Ghostty terminal; claim native pointer routing while it is open.
+  useLayoutEffect(() => {
+    if (!open) return;
+    return claimNativeTerminalPointerForWebOverlay();
+  }, [open]);
 
   // The app dispatcher receives Cmd-O even while Ghostty owns native focus.
   useEffect(
@@ -77,9 +88,10 @@ export default function ResearchFolderSwitcher({
   }
 
   return (
-    <div className="research-folder-switcher">
+    <div className={`research-folder-switcher${variant === "titlebar" ? " is-titlebar" : ""}`}>
       <Button
         ref={triggerRef}
+        variant={variant === "titlebar" ? "unstyled" : "control"}
         className="research-folder-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -97,7 +109,9 @@ export default function ResearchFolderSwitcher({
           <span className="research-folder-trigger-name">
             {scopedFolder ? folderName(scopedFolder) : "Research folders"}
           </span>
-          {scopedFolder ? <span className="research-folder-path">{scopedFolder.dir}</span> : null}
+          {variant !== "titlebar" && scopedFolder ? (
+            <span className="research-folder-path">{scopedFolder.dir}</span>
+          ) : null}
         </span>
         <ChevronDown size={13} aria-hidden="true" className={open ? "is-open" : undefined} />
       </Button>

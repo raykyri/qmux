@@ -30,6 +30,61 @@ function landingDemo() {
   return { dom, mockup };
 }
 
+test("landing mock matches titlebar controls and keeps transcript pinning per panel", (t) => {
+  const html = renderLandingPage("https://qmux.app")
+    .replace(/<style>[\s\S]*?<\/style>/g, "")
+    .replace(/data-mock-features="[^"]*"/g, 'data-mock-features="sessions panes menus panels"');
+  const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  Object.defineProperty(dom.window, "matchMedia", { value: () => ({ matches: true }) });
+  dom.window.eval(readFileSync(new URL("../site/mockup.js", import.meta.url), "utf8"));
+  const mock = dom.window.document.querySelector<HTMLElement>(".app-mockup")!;
+  const shell = mock.querySelector(".app-shell")!;
+  const click = (selector: string) => mock.querySelector<HTMLButtonElement>(selector)!.click();
+  assert.ok(mock.querySelector('.app-titlebar [data-mock-action="expand-transcript"]'));
+  assert.equal(mock.querySelector('.turn-sidebar > .turn-pane-header'), null);
+  assert.equal(mock.querySelector('.app-titlebar [data-mock-action="hide-right"]'), null);
+  assert.equal(mock.querySelector('.app-titlebar [aria-label*="Unpin user"]'), null);
+  click('.terminal-pane-toolbar [data-mock-action="hide-right"]');
+  assert.equal(shell.classList.contains("is-right-collapsed"), true);
+  click('.terminal-pane-toolbar [data-mock-action="show-right"]');
+  assert.equal(shell.classList.contains("is-right-collapsed"), false);
+  click('.terminal-pane-toolbar [data-mock-action="hide-right"]');
+  click('.app-titlebar [data-mock-action="prompt-library"]');
+  assert.equal(shell.classList.contains("is-right-collapsed"), false);
+  assert.equal(mock.querySelector<HTMLElement>('[data-mock-panel="prompt-library"]')!.hidden, false);
+  click('.app-titlebar [data-mock-action="prompt-library"]');
+  click('[data-mock-action="expand-terminal"]');
+  assert.equal(shell.classList.contains("is-terminal-expanded"), true);
+  click('[data-mock-action="expand-terminal"]');
+  assert.equal(shell.classList.contains("is-terminal-expanded"), false);
+  const activeTranscript = () => mock.querySelector<HTMLElement>('.turn-timeline:not([hidden])')!;
+  const first = activeTranscript();
+  click('.composer-menu [data-mock-menu-trigger]');
+  const pin = mock.querySelector<HTMLButtonElement>('[data-mock-menu-action="pin-user-message"]')!;
+  assert.equal(pin.getAttribute("aria-checked"), "true");
+  assert.equal(mock.querySelector('.app-titlebar [data-mock-action="queue-split"]'), null);
+  const split = mock.querySelector<HTMLButtonElement>('[data-mock-menu-action="queue-split"]')!;
+  assert.equal(split.nextElementSibling?.getAttribute("role"), "separator");
+  split.click();
+  assert.equal(split.getAttribute("aria-checked"), "true");
+  assert.equal(mock.querySelector('.turn-sidebar-input')?.classList.contains("is-split"), true);
+  click('.composer-menu [data-mock-menu-trigger]');
+  pin.click();
+  assert.equal(first.dataset.mockPinnedUser, "false");
+  const other = [...mock.querySelectorAll<HTMLElement>("[data-mock-session-tab]")]
+    .find((row) => !row.classList.contains("is-selected"))!;
+  other.querySelector<HTMLButtonElement>(".pane-tab")!.click();
+  assert.notEqual(activeTranscript(), first);
+  click('.composer-menu [data-mock-menu-trigger]');
+  assert.equal(pin.getAttribute("aria-checked"), "true");
+  dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  assert.equal(mock.querySelector<HTMLElement>('[data-mock-menu="composer"]')!.hidden, true);
+  click('[data-mock-action="expand-transcript"]');
+  assert.equal(shell.classList.contains("is-transcript-expanded"), true);
+  assert.equal(mock.querySelector('.dir-history-split'), null);
+});
+
 test("landing demo preserves browsers per tab and gives Restored badge precedence", (t) => {
   const { dom, mockup } = landingDemo();
   t.after(() => dom.window.close());
@@ -37,7 +92,7 @@ test("landing demo preserves browsers per tab and gives Restored badge precedenc
   const first = rows[0];
   const second = rows[1];
   const overlay = mockup.querySelector<HTMLElement>('[data-mock-panel="browser"]')!;
-  const toggle = mockup.querySelector<HTMLButtonElement>('.turn-pane-header [data-mock-action="browser"]')!;
+  const toggle = mockup.querySelector<HTMLButtonElement>('.app-titlebar-right-controls [data-mock-action="browser"]')!;
   const firstBadge = first.querySelector<HTMLElement>("[data-mock-browser-badge]")!;
   const secondBadge = second.querySelector<HTMLElement>("[data-mock-browser-badge]")!;
   const restored = dom.window.document.createElement("small");
@@ -91,6 +146,127 @@ test("landing demo collapses task, environment, and skill messages independently
   assert.match(timeline.querySelector(".turn-card.role-user:not(.is-tagged-instruction-message)")!.textContent!, /add a qmux group/);
   const ids = [...dom.window.document.querySelectorAll<HTMLElement>("[data-mock-disclosure-body]")].map((body) => body.id);
   assert.equal(new Set(ids).size, ids.length, "disclosure controls have distinct targets across replicas");
+});
+
+test("landing demo unified titlebar, appearance toggle, and research editorial stream", (t) => {
+  const html = renderLandingPage("https://qmux.app").replace(/<style>[\s\S]*?<\/style>/g, "");
+  const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  Object.defineProperty(dom.window, "matchMedia", { value: () => ({ matches: true }) });
+  dom.window.eval(readFileSync(new URL("../site/mockup.js", import.meta.url), "utf8"));
+
+  const mockups = [...dom.window.document.querySelectorAll<HTMLElement>(".app-mockup")];
+  assert.equal(mockups.length, 2);
+
+  for (const mockup of mockups) {
+    const titlebar = mockup.querySelector(".app-titlebar")!;
+    assert.ok(titlebar.querySelector('.app-titlebar-actions [aria-label="Settings"]'));
+    for (const action of ["prompt-library", "journal", "browser", "artifacts", "expand-transcript"]) {
+      const control = mockup.querySelector(`[data-mock-action="${action}"]`)!;
+      assert.ok(titlebar.contains(control), `${action} belongs in the top header`);
+    }
+    assert.equal(mockup.querySelector(".turn-sidebar .turn-pane-header"), null);
+  }
+
+  // Hero terminal replica: top-left sidebar toggle + light/dark appearance toggle.
+  const hero = mockups[0];
+  const heroShell = hero.querySelector<HTMLElement>(".app-shell")!;
+  const sidebarToggle = hero.querySelector<HTMLButtonElement>('[data-mock-action="toggle-sidebar"]')!;
+  const appearanceToggle = hero.querySelector<HTMLButtonElement>('[data-mock-action="toggle-appearance"]')!;
+  assert.equal(heroShell.classList.contains("is-sidebar-collapsed"), false);
+  sidebarToggle.click();
+  assert.equal(heroShell.classList.contains("is-sidebar-collapsed"), true);
+  assert.equal(sidebarToggle.getAttribute("aria-pressed"), "true");
+  sidebarToggle.click();
+  assert.equal(heroShell.classList.contains("is-sidebar-collapsed"), false);
+
+  assert.equal(hero.dataset.appearance, undefined);
+  appearanceToggle.click();
+  assert.equal(hero.dataset.appearance, "light");
+  appearanceToggle.click();
+  assert.equal(hero.dataset.appearance, undefined);
+
+  // Research replica: sidebar-free Editorial Stream + Right Pinned Rail + live pin/filter/nav.
+  const research = mockups[1];
+  const researchShell = research.querySelector<HTMLElement>(".app-shell")!;
+  const feed = research.querySelector<HTMLElement>("[data-mock-research-feed]")!;
+  const feedColumn = research.querySelector<HTMLElement>("[data-mock-research-feed-column]")!;
+  const pinnedDock = research.querySelector<HTMLElement>("[data-mock-research-pinned-dock]")!;
+  const reader = research.querySelector<HTMLElement>("[data-mock-research-reader]")!;
+  assert.equal(researchShell.classList.contains("is-research-mode"), true);
+  assert.equal(feed.hidden, false);
+  assert.equal(reader.hidden, true);
+  assert.equal(feedColumn.classList.contains("has-pinned-rail"), true);
+  assert.equal(pinnedDock.hidden, false);
+  assert.equal(research.querySelectorAll("[data-mock-pinned-card]").length, 2);
+
+  // Unpin both pinned cards -> pinned rail hides and stream recenters.
+  for (const unpinBtn of [...pinnedDock.querySelectorAll<HTMLButtonElement>("[data-mock-research-pin]")]) {
+    unpinBtn.click();
+  }
+  assert.equal(pinnedDock.hidden, true);
+  assert.equal(feedColumn.classList.contains("has-pinned-rail"), false);
+  assert.equal(research.querySelector('[data-mock-filter-count="pinned"]')?.textContent, "0");
+
+  // Re-pin from feed card -> pinned rail reappears.
+  const firstFeedPin = research.querySelector<HTMLButtonElement>(
+    '[data-mock-research-item="scrollback-reflow"] [data-mock-research-pin]',
+  )!;
+  firstFeedPin.click();
+  assert.equal(pinnedDock.hidden, false);
+  assert.equal(feedColumn.classList.contains("has-pinned-rail"), true);
+  assert.equal(research.querySelectorAll("[data-mock-pinned-card]").length, 1);
+
+  // Filter pills + titlebar search.
+  const archivedPill = research.querySelector<HTMLButtonElement>('[data-mock-research-filter="archived"]')!;
+  archivedPill.click();
+  assert.equal(pinnedDock.hidden, true);
+  assert.equal(
+    research.querySelector<HTMLElement>('[data-mock-research-item="mockup-fonts"]')?.hidden,
+    false,
+  );
+  research.querySelector<HTMLButtonElement>('[data-mock-research-filter="all"]')!.click();
+  const searchInput = research.querySelector<HTMLInputElement>(".app-titlebar-search-input")!;
+  searchInput.value = "libghostty";
+  searchInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  const visibleMatches = [...research.querySelectorAll<HTMLElement>("[data-mock-research-item]")].filter(
+    (item) => !item.hidden,
+  );
+  assert.equal(visibleMatches.length, 1);
+  assert.equal(visibleMatches[0].dataset.mockResearchItem, "scrollback-reflow");
+  research.querySelector<HTMLButtonElement>(".app-titlebar-search-clear")!.click();
+  assert.equal(searchInput.value, "");
+
+  // Open a question -> reader opens, search hides, Research breadcrumb & Back return to feed.
+  research.querySelector<HTMLElement>('[data-mock-research-item="scrollback-reflow"]')!.click();
+  assert.equal(feed.hidden, true);
+  assert.equal(reader.hidden, false);
+  assert.equal(research.querySelector<HTMLElement>("[data-mock-research-search-wrap]")!.hidden, true);
+  assert.equal(
+    research.querySelector<HTMLElement>('[data-mock-research-doc="scrollback-reflow"]')!.hidden,
+    false,
+  );
+  const backBtn = research.querySelector<HTMLButtonElement>("[data-mock-research-back]")!;
+  assert.equal(backBtn.disabled, false);
+  backBtn.click();
+  assert.equal(feed.hidden, false);
+  assert.equal(reader.hidden, true);
+
+  // Inline feed composer prepends a live question under Today.
+  const composer = research.querySelector<HTMLTextAreaElement>(".mock-feed-composer-input")!;
+  composer.value = "How does cache prefix sharing work across side branches?";
+  research.querySelector<HTMLButtonElement>("[data-mock-feed-composer-submit]")!.click();
+  assert.equal(composer.value, "");
+  assert.match(
+    research.querySelector('[data-mock-day-group="Today"] .research-feed-question')?.textContent ?? "",
+    /cache prefix sharing/,
+  );
+
+  // Centered top pill switches between Terminal and Research modes.
+  research.querySelector<HTMLButtonElement>('[data-mock-mode="terminal"]')!.click();
+  assert.equal(researchShell.classList.contains("is-research-mode"), false);
+  research.querySelector<HTMLButtonElement>('[data-mock-mode="research"]')!.click();
+  assert.equal(researchShell.classList.contains("is-research-mode"), true);
 });
 
 const pane: PaneInfo = {
@@ -1099,8 +1275,8 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(heroAgentMarkup("Devin"), /<path d="M2\.033 9\.867/);
   assert.match(heroAgentMarkup("Pi"), /width="16" height="16"/);
   assert.doesNotMatch(body, /class="visually-hidden">ACP</);
-  assert.match(body, /<a href="#features">Features<\/a>/);
-  assert.match(body, /<section class="grid-section" id="features" aria-label="Features">/);
+  assert.doesNotMatch(body, /href="#features"/);
+  assert.doesNotMatch(body, /id="features"/);
   assert.match(body, /html \{\s*scroll-behavior: smooth;/);
   assert.match(body, /href="https:\/\/github\.com\/raykyri\/qmux\/releases"/);
   assert.doesNotMatch(body, /releases\/download|\.dmg|Download v\d/);
@@ -1110,30 +1286,25 @@ test("the landing page renders the app replica and its own image policy", async 
   const appMockup = body.indexOf('class="app-mockup"');
   const productThesis = body.indexOf('class="product-thesis"');
   const miniMockups = body.indexOf('class="mini-mockups"');
-  const secondaryProductIntro = body.indexOf('class="secondary-product-intro"');
-  const secondaryProductShot = body.indexOf('class="secondary-product-shot"');
+  const researchProductIntro = body.indexOf('class="research-product-intro"');
+  const researchProductShot = body.indexOf('class="research-product-shot"');
   const secondAppMockup = body.indexOf('class="app-mockup"', appMockup + 1);
-  const featureModules = body.indexOf('class="feature-list"');
   assert.ok(
     appMockup >= 0 &&
       productThesis > appMockup &&
       miniMockups > productThesis &&
-      secondaryProductIntro > miniMockups &&
-      secondaryProductShot > secondaryProductIntro &&
-      secondAppMockup > secondaryProductShot &&
-      featureModules > secondAppMockup,
+      researchProductIntro > miniMockups &&
+      researchProductShot > researchProductIntro &&
+      secondAppMockup > researchProductShot,
   );
-  assert.match(
-    body,
-    /class="app-shell has-turn-sidebar is-sidebar-collapsed is-transcript-expanded"/,
-  );
-  assert.match(body, /Choose your own adventure\./);
+  assert.doesNotMatch(body, /secondary-product-/);
+  assert.doesNotMatch(body, /Choose your own adventure\./);
   assert.match(
     body,
     /Rapid iteration, long running workflows, or juggling lots of agents\? We(?:&#x27;|')ve got you covered\./,
   );
   assert.match(body, /Your terminal, powered up\./);
-  assert.match(
+  assert.doesNotMatch(
     body,
     /Use your terminal agents like a desktop app, or switch modes when you need it\./,
   );
@@ -1148,28 +1319,10 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.doesNotMatch(body, /qmux running a Codex agent over the Porffor JavaScript engine/);
   assert.doesNotMatch(body, /Play the session/);
   assert.doesNotMatch(body, /Type in the composer to queue a turn/);
-  // The curated feature list reaches the markup without retired entries.
-  assert.match(body, /Based on libghostty/);
-  assert.doesNotMatch(body, /Built on libghostty\./);
-  assert.match(body, /<strong>Open source<\/strong>/);
-  assert.match(body, /Fully open-source and local-first, under the MIT license\./);
+  assert.doesNotMatch(body, /Dozens of hand-picked features/);
+  assert.doesNotMatch(body, /feature-product-|feature-list/);
   assert.match(body, /Antigravity/);
-  assert.match(body, /<strong>Artifacts and previews<\/strong>/);
-  assert.ok(
-    body.indexOf("<strong>Open source</strong>") >
-      body.indexOf("<strong>Keyboard-first</strong>"),
-  );
   assert.doesNotMatch(body, /Lorem ipsum/);
-  assert.doesNotMatch(body, /<strong>First-class agents<\/strong>/);
-  assert.doesNotMatch(body, /<strong>Vertical splittable tabs<\/strong>/);
-  assert.doesNotMatch(body, /<strong>Git worktrees<\/strong>/);
-  // The prompt library is a shipped feature again, so it belongs in the list.
-  assert.match(body, /<strong>Prompt library<\/strong>/);
-  assert.match(body, /<strong>Journal<\/strong>/);
-  assert.ok(
-    body.indexOf("<strong>Journal</strong>") > body.indexOf("<strong>Prompt library</strong>"),
-  );
-  assert.doesNotMatch(body, /<strong>Browser overlay<\/strong>/);
   // The FAQ and footer brand mark have been removed completely.
   assert.doesNotMatch(body, /href="#faq-title"/);
   assert.doesNotMatch(body, /id="faq"/);
@@ -1185,22 +1338,18 @@ test("the landing page renders the app replica and its own image policy", async 
     body,
     /data-mock-features="replay queue groups sessions panes panels menus sidebar-menus images disclosures"/,
   );
-  assert.match(
-    body,
-    /data-mock-features="queue groups sessions panes panels menus sidebar-menus images disclosures"/,
-  );
   // Every visible sidebar tab ships a complete terminal/transcript pair in
   // each replica. The defaults are visible without JavaScript and the
   // enhancement swaps the rest independently.
-  // Three replicas list all fourteen tabs; the research replica ships only the
+  // Two replicas list all fourteen tabs; the research replica ships only the
   // default session's terminal/transcript pair, because its mode toggle is what
   // it demonstrates rather than session switching.
-  assert.equal((body.match(/data-mock-session-tab=/g) ?? []).length, 42);
-  assert.equal((body.match(/data-mock-session-view=/g) ?? []).length, 58);
-  assert.ok((body.match(/class="mock-terminal-block"/g) ?? []).length >= 230);
-  assert.ok((body.match(/class="mock-terminal-line"/g) ?? []).length >= 860);
-  assert.equal((body.match(/data-mock-session-status="active"/g) ?? []).length, 12);
-  assert.equal((body.match(/class="turn-thinking"/g) ?? []).length, 9);
+  assert.equal((body.match(/data-mock-session-tab=/g) ?? []).length, 28);
+  assert.equal((body.match(/data-mock-session-view=/g) ?? []).length, 30);
+  assert.ok((body.match(/class="mock-terminal-block"/g) ?? []).length >= 130);
+  assert.ok((body.match(/class="mock-terminal-line"/g) ?? []).length >= 500);
+  assert.equal((body.match(/data-mock-session-status="active"/g) ?? []).length, 8);
+  assert.equal((body.match(/class="turn-thinking"/g) ?? []).length, 5);
   assert.match(body, /data-mock-session-view="qmux-landing-transcript"/);
   assert.match(body, /data-mock-session-view="porffor-replace-all" hidden/);
   assert.match(body, /data-mock-session-view="nanochat-tokenizer" hidden/);
@@ -1221,25 +1370,23 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /data-mock-group="autoresearch"/);
   assert.match(body, /class="pane-group-name">autoresearch@GCP builder<\/span>/);
   assert.doesNotMatch(body, /pane-group-remote-label/);
-  assert.match(body, /<strong>Managed remote terminals<\/strong>/);
   assert.match(body, /class="turn-image"/);
   assert.match(body, /src="\/qmux\.png"/);
   assert.match(body, /alt="The qmux desktop interface"/);
-  assert.equal((body.match(/data-mock-image-src="\/qmux\.png"/g) ?? []).length, 3);
-  assert.equal((body.match(/data-mock-image-lightbox="true"/g) ?? []).length, 2);
+  assert.equal((body.match(/data-mock-image-src="\/qmux\.png"/g) ?? []).length, 2);
+  assert.equal((body.match(/data-mock-image-lightbox="true"/g) ?? []).length, 1);
   assert.match(body, /class="mock-image-lightbox-img"[^>]*width="2704" height="1704"/);
   assert.doesNotMatch(body, /qmux desktop layout reference/);
   assert.match(body, /class="turn-card role-assistant turn-image-card" data-step="12"/);
   assert.equal(
     (body.match(/data-mock-visualization="recent-activity-design\.fragment\.html"/g) ?? [])
       .length,
-    3,
+    2,
   );
   assert.match(body, /class="turn-visualization-attachment"/);
   assert.match(body, />Recent activity design</);
   assert.match(body, />Interactive visualization</);
   assert.match(body, /data-mock-browser-page="visualization" hidden/);
-  assert.match(body, /interactive visualization attachments/);
   assert.match(body, /\.\/porf \/tmp\/replaceall-smoke\.js/);
   assert.match(body, /10 passed in 0\.42s/);
   assert.match(body, /All results match for block_size=512\./);
@@ -1253,10 +1400,10 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /class="prompt-library-section-label">Project</);
   assert.match(body, /class="prompt-library-section-path" title="~\/code\/qmux"/);
   assert.match(body, /aria-label="Collapse left sidebar"/);
-  assert.match(body, /title="Split transcript and queue"/);
+  assert.match(body, /data-mock-menu-action="queue-split"/);
   assert.match(body, /data-mock-action="journal"/);
   assert.match(body, /data-mock-panel="journal" hidden/);
-  assert.equal((body.match(/data-mock-panel="journal" hidden/g) ?? []).length, 2);
+  assert.equal((body.match(/data-mock-panel="journal" hidden/g) ?? []).length, 1);
   assert.match(body, /Show notifications/);
   assert.match(body, /Mark all read/);
   assert.match(body, /CI finished on main/);
@@ -1268,17 +1415,19 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /data-mock-menu="message"[^>]*hidden/);
   assert.match(body, /data-mock-menu="composer"[^>]*hidden/);
   assert.match(body, /Copy transcript as JSON/);
-  // Collapsing a pane needs a way back, so both restore controls ship inert in
-  // the markup rather than being created at runtime.
-  assert.match(body, /data-mock-action="hide-sidebar"/);
-  assert.match(body, /data-mock-action="show-sidebar"/);
+  // Collapsing a pane needs a way back: the unified titlebar hosts the left
+  // sidebar toggle and appearance switch, while the collapsed right pane floats
+  // its restore control at top-right.
+  assert.match(body, /class="app-titlebar is-mac"/);
+  assert.match(body, /data-mock-action="toggle-sidebar"/);
+  assert.match(body, /data-mock-action="toggle-appearance"/);
   assert.match(body, /data-mock-action="show-right"/);
   // The sidebar's right-click menus ship closed: one details menu per tab and
   // one group menu per group, mirroring the app's pairing.
-  assert.equal((body.match(/data-mock-tab-menu=/g) ?? []).length, 28);
-  assert.equal((body.match(/data-mock-group-menu=/g) ?? []).length, 14);
+  assert.equal((body.match(/data-mock-tab-menu=/g) ?? []).length, 14);
+  assert.equal((body.match(/data-mock-group-menu=/g) ?? []).length, 7);
   assert.match(body, /class="pane-context-details"/);
-  assert.match(body, /Export to Research…/);
+  assert.match(body, /Export to Agents…/);
   assert.match(body, /data-mock-menu-collapse/);
   assert.match(body, /Close group/);
   assert.match(body, /<span>Add split below<\/span>/);
@@ -1288,37 +1437,36 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /<span>Detach from split<\/span>/);
   assert.match(body, /<span>Branches and worktrees…<\/span>/);
   assert.doesNotMatch(body, /<span>Split terminal<\/span>/);
-  // The third replica opens in research mode: the sidebar's second list, the
-  // Recent Activity row above it, and the stage behind them all ship
-  // server-rendered, so the mode is complete before any script runs.
+  // The second replica opens in research mode: a sidebar-free full-canvas
+  // Editorial Stream feed with a responsive Right Pinned Rail, inline composer,
+  // filter pills, and all full document + Recent Activity views behind it.
   assert.match(body, /data-mock-features="research journal research-menus disclosures"/);
   assert.match(body, /class="app-shell has-turn-sidebar is-research-mode"/);
-  assert.match(body, /class="sidebar is-code-mode is-research-mode"/);
-  assert.match(body, /data-mock-sidebar-list="terminal" hidden/);
-  assert.match(body, /data-mock-sidebar-list="research"/);
+  assert.match(body, /class="sidebar-mode-toggle is-titlebar"/);
   assert.match(body, /data-mock-mode="terminal"/);
   assert.match(body, /data-mock-mode="research"/);
-  assert.equal((body.match(/data-mock-research-row=/g) ?? []).length, 8);
+  assert.match(body, /data-mock-research-feed/);
+  assert.match(body, /class="research-feed-column has-pinned-rail"/);
+  assert.match(body, /class="research-pinned-dock"/);
+  assert.equal((body.match(/data-mock-pinned-card=/g) ?? []).length, 2);
+  assert.equal((body.match(/data-mock-research-item=/g) ?? []).length, 8);
   assert.equal((body.match(/data-mock-research-doc=/g) ?? []).length, 9);
-  assert.match(
-    body,
-    /data-mock-research-row="journal" data-mock-research-title="Recent Activity"/,
-  );
-  assert.match(body, /class="research-sidebar-starred"/);
-  assert.match(body, /class="research-sidebar-folder is-collapsed"/);
-  assert.match(body, /class="research-sidebar-unseen">New</);
-  assert.match(body, /class="research-sidebar-spinner"/);
-  assert.doesNotMatch(body, /class="research-sidebar-row is-archived"/);
-  assert.match(body, /class="research-folder-switcher"/);
+  assert.match(body, /data-mock-research-open="journal" data-mock-research-title="Recent Activity"/);
+  assert.match(body, /class="research-inline-spinner"/);
+  assert.match(body, /class="research-feed-status-dot is-unseen"/);
+  assert.match(body, /class="research-folder-switcher is-titlebar"/);
   assert.match(body, /aria-label="Switch to light mode"/);
   assert.match(body, /aria-label="Conversation history"/);
   assert.match(body, /aria-label="Clear artifacts"/);
   assert.match(body, /class="pane-tab-gitmeta"/);
-  // The open document: breadcrumb, question bubble, the two marked passages,
-  // an anchored follow-up card, and the thread composer.
-  assert.match(body, /data-mock-research-doc="scrollback-reflow"(?! hidden)/);
+  // The full document views ship inside the hidden reader, ready to open from
+  // the Editorial Stream feed with breadcrumb, question bubble, marked passages,
+  // anchored follow-up card, and thread composer.
+  assert.match(body, /data-mock-research-reader="true" hidden/);
+  assert.match(body, /data-mock-research-doc="scrollback-reflow" hidden/);
   assert.match(body, /data-mock-research-doc="journal" hidden/);
-  assert.match(body, /class="research-breadcrumb" aria-label="Research path"/);
+  assert.match(body, /class="research-breadcrumb" aria-label="Agents path"/);
+  assert.match(body, /data-mock-research-back-feed/);
   assert.match(body, /class="research-prompt"/);
   assert.match(body, /class="mock-research-mark is-saved"/);
   assert.match(body, /class="mock-research-mark is-anchor"/);
@@ -1328,10 +1476,9 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /Type your query/);
   assert.match(body, /2 follow-ups/);
   assert.match(body, /aria-label="Copy answer as Markdown"/);
-  // A run still streaming carries its segment's own terminal and cancel
-  // controls, and the sidebar spinner that goes with them.
+  // A run still streaming carries its segment's own terminal and cancel controls.
   assert.match(body, /class="control-button research-segment-action">Cancel</);
-  // Recent Activity is reachable from the same replica: a composer, an undo bar
+  // Recent Activity is reachable from the feed toolbar: a composer, an undo bar
   // that ships closed, a query card, and a feed holding a note, a link, and a tweet.
   assert.match(body, /data-mock-journal-input/);
   assert.match(body, /Add a note or paste a URL/);
@@ -1340,7 +1487,7 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /class="recent-activity-day-label">Today</);
   assert.match(body, /You asked Claude Opus/);
   assert.match(body, /You saved Note/);
-  assert.match(body, /aria-label="Open research"/);
+  assert.match(body, /aria-label="Open agents"/);
   assert.match(body, /class="recent-query-card"/);
   assert.match(body, /2 min ago/);
   assert.match(body, /title="web\/landing\/mockupData.ts">mockupData.ts</);
@@ -1360,16 +1507,9 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /class="journal-tweet-stat"/);
   assert.match(body, /class="journal-tweet-verified"/);
   assert.doesNotMatch(body, /journal-tweet-foot/);
-  // Recent Activity is an ordinary research row, with no notebook icon of its own.
-  assert.match(
-    body,
-    /class="research-sidebar-row journal-sidebar-row"[^>]*>\s*<span class="control-button research-sidebar-select">/,
-  );
   // A resting sidebar shows no ⌘-number hints: those appear only while the
   // modifier is held, which a still frame cannot represent.
   assert.doesNotMatch(body, /pane-tab-shortcut-hint/);
-  // Folder counts are bare numbers.
-  assert.match(body, /class="research-sidebar-folder-count">2</);
   // The replica fetches nothing from anyone else's host, tweet media included.
   assert.equal((body.match(/src="https?:\/\//g) ?? []).length, 0);
   // Both menu families ship closed, carrying the app's own keycaps.

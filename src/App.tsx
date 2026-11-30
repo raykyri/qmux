@@ -55,6 +55,7 @@ import type {
   SetStateAction,
 } from "react";
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronsDownUp,
@@ -68,17 +69,14 @@ import {
   FolderGit2,
   Globe,
   GitBranch,
-  History,
+  ArrowLeft,
   Layers,
   LoaderCircle,
   MessageSquareText,
   Minus,
-  Moon,
   MoreHorizontal,
   PanelBottomClose,
   PanelBottomOpen,
-  PanelLeftClose,
-  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Pencil,
@@ -87,9 +85,9 @@ import {
   RefreshCw,
   Rows2,
   ScrollText,
+  Search,
   Settings,
   SquareTerminal,
-  Sun,
   Volume2,
   X,
 } from "lucide-react";
@@ -175,19 +173,17 @@ import {
   ThreadGraphRequestTracker,
   uniqueResolvedThreadIds,
 } from "./lib/threadGraphRefresh";
+import AppTitlebar from "./components/AppTitlebar";
 import LinkContextMenu from "./components/LinkContextMenu";
 import FileMatchMenu from "./components/FileMatchMenu";
 import PublishDialog, { type PublishDialogTarget } from "./components/PublishDialog";
-import SidebarModeToggle from "./components/SidebarModeToggle";
 import TerminalPane from "./components/TerminalPane";
 import type { TerminalPaneHandle } from "./components/TerminalPane";
-import TerminalPip from "./components/TerminalPip";
 import {
   UserNotificationStack,
   type UserNotificationItem,
   type UserNotificationTone,
 } from "./components/UserNotificationStack";
-import { shouldShowTerminalPip, shouldShowTerminalPipToggle } from "./lib/terminalPip";
 import { terminalThemeNameFor } from "./lib/terminalThemeName";
 import TurnOverlay, {
   formatTurnsTranscript,
@@ -197,9 +193,8 @@ import TurnOverlay, {
 import TurnPaneHeader from "./components/TurnPaneHeader";
 import type { LinkActions } from "./components/TranscriptMarkdown";
 import RecoveredQueuePanel from "./components/RecoveredQueuePanel";
-import ResearchSidebarSection, {
-  type ResearchVisibilityFilter,
-} from "./components/research/ResearchSidebarSection";
+import type { ResearchVisibilityFilter } from "./components/research/ResearchSidebarSection";
+import ResearchFeed from "./components/research/ResearchFeed";
 import ResearchFolderSwitcher from "./components/research/ResearchFolderSwitcher";
 import ResearchFolderDialog from "./components/research/ResearchFolderDialog";
 import {
@@ -252,6 +247,7 @@ import {
   patchResearchSummaryForCreatedNode,
   patchResearchSummaryForNode,
   patchResearchSummaryForRemovedNodes,
+  patchResearchSummaryHighlightDelta,
   patchResearchSummaryTree,
   removeResearchDetailNodes,
   removeResearchNodeHighlights,
@@ -262,19 +258,12 @@ import {
   type ParsedResearchEvent,
 } from "./lib/researchEvents";
 import {
-  addTreesToResearchFolder,
   createResearchFolder,
-  dissolveResearchFolder,
   emptyResearchFolderState,
   isEmptyResearchFolderState,
   loadResearchFolderState,
-  removeTreesFromResearchFolderMembership,
   removeTreesFromResearchFolders,
-  renameResearchFolder,
-  replaceResearchStarOrder,
-  researchFolderMemberIds,
   RESEARCH_FOLDERS_STORAGE_KEY,
-  setResearchFolderCollapsed,
   toggleResearchStar,
   visibleResearchTreeIds,
   type ResearchFolderState,
@@ -471,6 +460,7 @@ import {
   canGoWorkspaceBack,
   canGoWorkspaceForward,
   initResearchWorkspaceHistory,
+  pruneResearchWorkspaceHistory,
   pushResearchWorkspaceHistory,
   researchWorkspaceHistoryBack,
   researchWorkspaceHistoryForward,
@@ -651,6 +641,7 @@ import {
   getNotificationLog,
   markNotificationRead,
   markAllNotificationsRead,
+  clearAllNotifications,
   clearNotificationLogEntry,
   getResearchTree,
   markAppInterfaceReady,
@@ -803,14 +794,6 @@ const HOME_TAB_ID = "__home__";
 const ACTIVE_RESEARCH_TREE_KEY = "qmux.active-research-tree.v1";
 const RESEARCH_VISIBILITY_FILTER_KEY = "qmux.research-visibility-filter.v1";
 const LEGACY_SHOW_ARCHIVED_RESEARCH_KEY = "qmux.show-archived-research.v1";
-const RESEARCH_VISIBILITY_FILTER_OPTIONS: ReadonlyArray<{
-  id: ResearchVisibilityFilter;
-  label: string;
-}> = [
-  { id: "active", label: "Show active" },
-  { id: "archived", label: "Show archived" },
-  { id: "all", label: "Show all" },
-];
 const ACTIVE_RESEARCH_PANE_KEY = "qmux.active-research-pane.v1";
 const RESEARCH_FOLDER_SCOPE_KEY = "qmux.research-folder-scope.v1";
 // Whether the Journal page is forward on the research surface. Selection-level
@@ -2308,9 +2291,47 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, []);
   const [researchWorkspaceHistory, setResearchWorkspaceHistory] = useState(() =>
     initResearchWorkspaceHistory(
-      localStorage.getItem(JOURNAL_OPEN_KEY) === "true" ? { kind: "journal" } : null,
+      localStorage.getItem(JOURNAL_OPEN_KEY) === "true"
+        ? { kind: "journal" }
+        : { kind: "feed" },
     ),
   );
+  const [researchFeedSearch, setResearchFeedSearch] = useState("");
+  const researchSearchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const handleSlashSearch = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== "/" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        sidebarModeRef.current !== "research" ||
+        activeSurfaceRef.current !== "research" ||
+        activeResearchTreeIdRef.current !== null ||
+        journalOpenRef.current ||
+        newDocumentOpenRef.current ||
+        isEditableTarget(event.target)
+      ) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="menu"], [role="listbox"], .modal-backdrop, .popover-surface',
+        )
+      ) {
+        return;
+      }
+      if (!researchSearchInputRef.current) {
+        return;
+      }
+      event.preventDefault();
+      researchSearchInputRef.current.focus();
+      researchSearchInputRef.current.select();
+    };
+    window.addEventListener("keydown", handleSlashSearch);
+    return () => window.removeEventListener("keydown", handleSlashSearch);
+  }, []);
   const researchWorkspaceHistoryRef = useRef(researchWorkspaceHistory);
   researchWorkspaceHistoryRef.current = researchWorkspaceHistory;
   const [researchVisibilityFilter, setResearchVisibilityFilter] =
@@ -2446,7 +2467,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const leftSidebarCollapsedRef = useRef(leftSidebarCollapsed);
   leftSidebarCollapsedRef.current = leftSidebarCollapsed;
-  const effectiveSidebarWidth = leftSidebarCollapsed ? 0 : sidebarWidth;
+  const effectiveSidebarWidth =
+    sidebarMode === "research" || leftSidebarCollapsed ? 0 : sidebarWidth;
   // Application-level settings, loaded from localStorage once on mount and
   // persisted on every change. Shared by every pane. Font size is also adjustable
   // in-session with Cmd-=/Cmd--.
@@ -2533,18 +2555,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       disposed = true;
     };
   }, []);
-  // Multi-selecting in the sidebar is navigation like a single click: it must
-  // dismiss a pristine composer, or its placeholder stays hidden behind the
-  // composer page and the selection appears to do nothing.
-  const changeResearchMultiSelection = useCallback(
-    (ids: string[]) => {
-      if (ids.length > 0) {
-        dismissPristineNewDocumentComposer();
-      }
-      setResearchMultiSelectIds(ids);
-    },
-    [dismissPristineNewDocumentComposer],
-  );
   const [publicationTarget, setPublicationTarget] = useState<PublishDialogTarget | null>(null);
   const [publicationBindings, setPublicationBindings] = useState<PublicationBinding[]>([]);
   const handlePublicationBindingChange = useCallback((binding: PublicationBinding) => {
@@ -3217,11 +3227,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // while the DOM overlay and native surface visibility settle.
     return claimNativeTerminalPointerForWebOverlay();
   }, [assistantTurnReaderOpen]);
-  // PiP is opt-in per pane. Keeping the flag separate from transcript expansion
-  // lets a pane remember the choice across expand/restore and tab round trips.
-  const [terminalPipEnabledByPane, setTerminalPipEnabledByPane] = useState<
-    Record<string, boolean>
-  >({});
   // Tabs in a group share their right-pane visibility; switching groups restores
   // that group's choice. Groups without a choice start with the pane open.
   const [rightBarCollapsedByGroup, setRightBarCollapsedByGroup] = useState<
@@ -3593,7 +3598,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // return to its durable document instead of falling across into Terminal mode
     // — including when it was the last pane of the session, where the empty-pane
     // path would otherwise leave the surface on "pane" against a Research sidebar.
-    if (sidebarMode === "research" && activeResearchTreeId) {
+    if (sidebarMode === "research") {
       setActiveSurface("research");
       return;
     }
@@ -3938,14 +3943,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     }
   }, [activeResearchDetail]);
-  const researchPanes = useMemo(
-    () => panesForScope(panes, groups, "research"),
-    [groups, panes],
-  );
-  const scopedResearchPanes = useMemo(
-    () => researchPanes.filter((pane) => pane.groupId === researchScope),
-    [researchPanes, researchScope],
-  );
   const cycleableResearchTrees = useMemo(() => {
     if (researchVisibilityFilter === "archived") {
       return archivedResearchTrees;
@@ -3975,23 +3972,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       researchScope,
     ],
   );
-  // Shortcut number per research tree id, mirroring the terminal tabs' Cmd-1..9
-  // hints. A tree's number is its position among the cycleable research tabs
-  // (the exact target Cmd-N jumps to via focusResearchTab), so the badge always
-  // names the key that selects that row. Only the first nine get a number.
-  const researchShortcutIndexByTreeId = useMemo(() => {
-    const map = new Map<string, number>();
-    cycleableResearchTabIds.forEach((tabId, index) => {
-      if (index >= 9) {
-        return;
-      }
-      const treeId = researchTreeIdFromTabId(tabId);
-      if (treeId) {
-        map.set(treeId, index);
-      }
-    });
-    return map;
-  }, [cycleableResearchTabIds]);
   const researchAttentionState = useMemo(() => researchAttention(researchTrees), [researchTrees]);
   const runningResearchCount = researchAttentionState.runningCount;
   const unseenResearchCount = researchAttentionState.unseenCount;
@@ -4599,12 +4579,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
     setSplitTranscriptExpandedByPane((current) => {
-      const next = Object.fromEntries(
-        Object.entries(current).filter(([paneId]) => ids.has(paneId)),
-      );
-      return Object.keys(next).length === Object.keys(current).length ? current : next;
-    });
-    setTerminalPipEnabledByPane((current) => {
       const next = Object.fromEntries(
         Object.entries(current).filter(([paneId]) => ids.has(paneId)),
       );
@@ -5368,10 +5342,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     toggleTranscriptExpandedForPane(paneId);
   }
 
-  function toggleTerminalPipForPane(paneId: string) {
-    setTerminalPipEnabledByPane((current) => toggledPaneRecord(current, paneId));
-  }
-
   function expandNewAgentTranscriptByDefault(pane: PaneInfo) {
     if (settingsRef.current.codeMode || pane.kind !== "agent") {
       return;
@@ -5756,14 +5726,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const floatingRestoreRightFraction = floatingRestoreAnchorRect
     ? 1 - floatingRestoreAnchorRect.leftFraction - floatingRestoreAnchorRect.widthFraction
     : 0;
-  // The controls are children of the app shell, but split fractions describe
-  // the stage (shell minus sidebar). These layouts have no global right bar.
+  // The controls live inside .main-stage, whose coordinates already match
+  // split fractions directly below the top titlebar.
   const floatingRestoreAnchorRight = floatingRestoreAnchorRect
     ? splitCalc(
         floatingRestoreRightFraction,
-        12
-          - floatingRestoreAnchorRect.leftPx - floatingRestoreAnchorRect.widthPx
-          - floatingRestoreRightFraction * effectiveSidebarWidth,
+        12 - floatingRestoreAnchorRect.leftPx - floatingRestoreAnchorRect.widthPx,
       )
     : "";
   const floatingPaneRestoreControlsLayoutKey = [
@@ -5780,13 +5748,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const floatingPaneRestoreControlsRef = useNativeWebOverlayRegion<HTMLDivElement>(
     floatingPaneRestoreControlsVisible,
     floatingPaneRestoreControlsLayoutKey,
-  );
-  // The collapsed sidebar's reopen control floats over the stage, which is a
-  // native terminal once the sidebar is gone. Register it so Ghostty does not
-  // swallow the click.
-  const sidebarRestoreControlsRef = useNativeWebOverlayRegion<HTMLDivElement>(
-    IS_MAC && leftSidebarCollapsed,
-    leftSidebarCollapsed,
   );
   const hasGlobalTurnSidebar = hasVisibleRightBar && !splitRightPaneMode;
   const overlayTurnPaneSurfaces = splitLayoutActive
@@ -5819,29 +5780,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     focusedAssistantTurn,
     focusedAssistantTurnSurface,
   ]);
-  // Column splits, and the side-by-side bands of a nested layout, have no
-  // docked column, so PiP follows the expanded overlay. A nested full-width
-  // band docks its own transcript, and the same overlay is what covers the
-  // stage when that transcript is expanded.
-  const pipRightPaneCollapsed = splitOverlayTranscriptMode ? false : rightBarCollapsed;
-  const terminalPipToggleVisible = shouldShowTerminalPipToggle({
-    transcriptExpanded: activeTranscriptExpanded,
-    rightPaneCollapsed: pipRightPaneCollapsed,
-    nativeTerminalAvailable: IS_MAC,
-  });
-  const activeTerminalPipVisible = Boolean(
-    activePane &&
-      !focusedAssistantTurn &&
-      shouldShowTerminalPip({
-        transcriptExpanded: activeTranscriptExpanded,
-        toggledOn: Boolean(terminalPipEnabledByPane[activePane.id]),
-        rightPaneCollapsed: pipRightPaneCollapsed,
-        nativeTerminalAvailable: IS_MAC,
-      }),
-  );
-  const activePaneHasTurnPaneHeader = Boolean(
-    hasGlobalTurnSidebar && activePaneHasTurnSidebar,
-  );
   const activePaneReservesTurnPaneWidth = Boolean(
     hasGlobalTurnSidebar ||
       (splitRightPaneMode &&
@@ -7579,9 +7517,20 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 ? current : [...current, summary];
               if (summary.archivedAt) setArchivedResearchTrees(adoptSummary);
               else setResearchTrees(adoptSummary);
-              activeResearchTreeIdRef.current = researchTreeToRestore.id;
-              setActiveResearchTreeId(researchTreeToRestore.id);
-              localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, researchTreeToRestore.id);
+              const restoredTreeId = researchTreeToRestore.id;
+              activeResearchTreeIdRef.current = restoredTreeId;
+              setActiveResearchTreeId(restoredTreeId);
+              localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, restoredTreeId);
+              setResearchWorkspaceHistory((current) => {
+                const seeded =
+                  current.index < 0 ? initResearchWorkspaceHistory({ kind: "feed" }) : current;
+                const next = pushResearchWorkspaceHistory(seeded, {
+                  kind: "document",
+                  treeId: restoredTreeId,
+                });
+                researchWorkspaceHistoryRef.current = next;
+                return next;
+              });
               setActiveResearchDetail((current) =>
                 reconcileResearchTreeDetail(current, detail),
               );
@@ -8464,10 +8413,21 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, []);
   const navigateToResearchDocument = useCallback(
     (treeId: string) => {
-      recordResearchWorkspaceVisit({ kind: "document", treeId });
+      setResearchWorkspaceHistory((current) => {
+        const seeded =
+          current.index < 0
+            ? initResearchWorkspaceHistory({ kind: "feed" })
+            : current;
+        const next = pushResearchWorkspaceHistory(seeded, {
+          kind: "document",
+          treeId,
+        });
+        researchWorkspaceHistoryRef.current = next;
+        return next;
+      });
       void selectResearchTree(treeId);
     },
-    [recordResearchWorkspaceVisit, selectResearchTree],
+    [selectResearchTree],
   );
   const openRecentResearchQuery = useCallback(
     (query: RecentResearchQuery) => {
@@ -8562,9 +8522,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const openJournal = useCallback(() => {
     const treeId = activeResearchTreeIdRef.current;
     setResearchWorkspaceHistory((current) => {
+      const seeded =
+        current.index < 0 && !treeId
+          ? initResearchWorkspaceHistory({ kind: "feed" })
+          : current;
       const withDocument = treeId
-        ? pushResearchWorkspaceHistory(current, { kind: "document", treeId })
-        : current;
+        ? pushResearchWorkspaceHistory(seeded, { kind: "document", treeId })
+        : seeded;
       const next = pushResearchWorkspaceHistory(withDocument, { kind: "journal" });
       researchWorkspaceHistoryRef.current = next;
       return next;
@@ -8573,13 +8537,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, [showJournal]);
   const applyResearchWorkspaceVisit = useCallback(
     (visit: ResearchWorkspaceVisit) => {
+      if (visit.kind === "feed") {
+        focusResearchHome();
+        return;
+      }
       if (visit.kind === "journal") {
         showJournal();
         return;
       }
       void selectResearchTree(visit.treeId);
     },
-    [selectResearchTree, showJournal],
+    [focusResearchHome, selectResearchTree, showJournal],
   );
   const goResearchWorkspaceBack = useCallback(() => {
     const step = researchWorkspaceHistoryBack(researchWorkspaceHistoryRef.current);
@@ -8599,6 +8567,58 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setResearchWorkspaceHistory(step.history);
     applyResearchWorkspaceVisit(step.visit);
   }, [applyResearchWorkspaceVisit]);
+  useEffect(() => {
+    const isOnResearchFeed = () =>
+      sidebarModeRef.current === "research" &&
+      activeSurfaceRef.current === "research" &&
+      activeResearchTreeIdRef.current === null &&
+      !journalOpenRef.current &&
+      !newDocumentOpenRef.current;
+    const hasOpenOverlay = () =>
+      Boolean(
+        document.querySelector(
+          '[role="dialog"], [role="menu"], [role="listbox"], .modal-backdrop, .popover-surface',
+        ),
+      );
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !isOnResearchFeed() || hasOpenOverlay()) {
+        return;
+      }
+      const editable = isEditableTarget(event.target);
+      const mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      const isBack =
+        (mod && !event.altKey && !event.shiftKey && event.code === "BracketLeft") ||
+        (!editable && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.altKey && event.key === "ArrowLeft");
+      const isForward =
+        (mod && !event.altKey && !event.shiftKey && event.code === "BracketRight") ||
+        (!editable && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.altKey && event.key === "ArrowRight");
+      if (isBack) {
+        event.preventDefault();
+        goResearchWorkspaceBack();
+      } else if (isForward) {
+        event.preventDefault();
+        goResearchWorkspaceForward();
+      }
+    };
+    const handleMouseUp = (event: MouseEvent) => {
+      if (!isOnResearchFeed() || hasOpenOverlay()) {
+        return;
+      }
+      if (event.button === 3) {
+        event.preventDefault();
+        goResearchWorkspaceBack();
+      } else if (event.button === 4) {
+        event.preventDefault();
+        goResearchWorkspaceForward();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mouseup", handleMouseUp);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [goResearchWorkspaceBack, goResearchWorkspaceForward]);
   // In-flight tweet hydrations by entry id, so a re-render or a second
   // journal open can't double-fetch the same entry.
   const journalHydrationsRef = useRef(new Set<string>());
@@ -8796,7 +8816,23 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         return;
       }
 
+      const alreadyInResearch = sidebarModeRef.current === "research";
       setSidebarMode("research");
+      if (newDocumentOpenRef.current && newDocumentDirtyRef.current) {
+        setActiveSurface("research");
+        return;
+      }
+      if (
+        alreadyInResearch &&
+        (activeResearchTreeIdRef.current !== null ||
+          journalOpenRef.current ||
+          (newDocumentOpen && !newDocumentDirtyRef.current) ||
+          activeSurfaceRef.current === "pane")
+      ) {
+        recordResearchWorkspaceVisit({ kind: "feed" });
+        focusResearchHome();
+        return;
+      }
       // A journal left forward survives the round trip through terminal mode,
       // like a remembered research pane or tree.
       if (journalOpenRef.current) {
@@ -8837,6 +8873,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     [
       archivedResearchTrees,
       focusResearchHome,
+      newDocumentOpen,
+      recordResearchWorkspaceVisit,
       researchTrees,
       selectResearchTree,
       setActivePaneId,
@@ -8844,6 +8882,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     ],
   );
   const createResearchFromSidebar = useCallback(() => {
+    const wasOnResearchFeed =
+      sidebarModeRef.current === "research" &&
+      activeSurfaceRef.current === "research" &&
+      !activeResearchTreeIdRef.current &&
+      !journalOpenRef.current &&
+      !newDocumentOpenRef.current;
     // Bring the research surface forward alongside the sidebar mode: opening
     // this from a terminal and cancelling would otherwise strand sidebarMode
     // "research" with activeSurface "pane" (a terminal pane on the research
@@ -8851,6 +8895,16 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setNewAgentOpen(false);
     setSidebarMode("research");
     setActiveSurface("research");
+    if (wasOnResearchFeed) {
+      const inlineInput = document.querySelector<HTMLTextAreaElement>(
+        ".research-feed-composer-wrap .command-launcher-input",
+      );
+      if (inlineInput) {
+        inlineInput.scrollIntoView({ block: "nearest" });
+        inlineInput.focus();
+        return;
+      }
+    }
     setNewResearchOpen(true);
   }, [setActiveSurface, setSidebarMode]);
   const createDocumentFromSidebar = useCallback(() => {
@@ -8858,6 +8912,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // brings the research surface forward so it is actually visible.
     setSidebarMode("research");
     setActiveSurface("research");
+    activeResearchPaneIdRef.current = null;
+    setActiveResearchPaneId(null);
+    localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
     if (newDocumentOpenRef.current && newDocumentDirtyRef.current) {
       // Re-invoking "new document" surfaces the existing draft. Resetting
       // here would change the composer's resetKey and silently erase it.
@@ -8926,8 +8983,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     let scaleFactor = globalThis.devicePixelRatio || 1;
     let scaleFactorRevision = 0;
 
-    const isOverSidebar = (position: { x: number; y: number }) => {
-      const bounds = sidebarRef.current?.getBoundingClientRect();
+    const isOverResearchStage = (position: { x: number; y: number }) => {
+      const bounds = mainStageRef.current?.getBoundingClientRect();
       if (!bounds) {
         return false;
       }
@@ -8945,7 +9002,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         !markdownDropBlockedRef.current &&
         !composerRefusesImport() &&
         sidebarModeRef.current === "research" &&
-        isOverSidebar(position);
+        isOverResearchStage(position);
       setMarkdownDropTargetActive(active);
       return active;
     };
@@ -9017,7 +9074,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           !markdownDropBlockedRef.current &&
           !composerRefusesImport() &&
           sidebarModeRef.current === "research" &&
-          isOverSidebar(payload.position);
+          isOverResearchStage(payload.position);
         markdownDragEligible = false;
         setMarkdownDropTargetActive(false);
         if (!shouldImport || !droppedPath) {
@@ -9408,11 +9465,22 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           break;
         }
         case "research.document.updated": {
-          patchNode(event.node, event.timestamp);
+          const previous = patchNode(event.node, event.timestamp);
           setActiveResearchDetail((current) => patchResearchDetailTree(current, event.tree));
-          const patchSummary = (summary: ResearchTreeSummary) =>
-            patchResearchSummaryTree(summary, event.tree);
-          patchSummaryState(event.tree.id, patchSummary);
+          const nextPreview = event.node.responsePreview?.trim() || null;
+          patchSummaryState(event.tree.id, (summary) => {
+            const withTree = patchResearchSummaryTree(summary, event.tree);
+            const withHighlights =
+              !previous && event.removedHighlightCount > 0
+                ? patchResearchSummaryHighlightDelta(withTree, -event.removedHighlightCount)
+                : withTree;
+            return withHighlights.responsePreview === nextPreview
+              ? withHighlights
+              : { ...withHighlights, responsePreview: nextPreview };
+          });
+          if (!previous || event.removedHighlightCount > 0) {
+            scheduleResearchTreeRecovery(event.tree.id);
+          }
           break;
         }
         case "research.node.created": {
@@ -9441,7 +9509,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             event.timestamp,
             lifecycleChanged || activityBindingChanged,
           );
-          if (lifecycleChanged || activeResearchDetailRef.current === null) {
+          if (lifecycleChanged || activityBindingChanged || activeResearchDetailRef.current === null) {
             scheduleResearchTreeRecovery(event.node.treeId);
           }
           if (
@@ -9469,9 +9537,20 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           invalidateNavigationSnapshot();
           invalidateVisibleDetailSnapshot(event.tree.id);
           setActiveResearchDetail((current) => patchResearchDetailTree(current, event.tree));
-          // The event carries tree metadata, but not its stable position in the
-          // opposite collection. This user-scale transition takes the rare full
-          // path so custom sidebar ordering remains exact.
+          const existingSummary =
+            researchTreesRef.current.find((tree) => tree.id === event.tree.id) ??
+            archivedResearchTreesRef.current.find((tree) => tree.id === event.tree.id);
+          if (existingSummary) {
+            const movedSummary = patchResearchSummaryTree(existingSummary, event.tree);
+            if (event.tree.archivedAt) {
+              setResearchTrees((current) => removeResearchTreeSummary(current, event.tree.id));
+              setArchivedResearchTrees((current) => upsertResearchTreeSummary(current, movedSummary));
+            } else {
+              setArchivedResearchTrees((current) => removeResearchTreeSummary(current, event.tree.id));
+              setResearchTrees((current) => upsertResearchTreeSummary(current, movedSummary));
+            }
+          }
+          // Reconcile exact ordering via full refresh after moving immediately.
           scheduleResearchRefresh();
           break;
         }
@@ -9479,9 +9558,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           const cachedNode = researchNodeEventCacheRef.current.get(event.nodeId);
           if (cachedNode) {
             const node = addResearchNodeHighlight(cachedNode, event.highlight);
+            const delta = node.highlights.length - cachedNode.highlights.length;
             researchNodeEventCacheRef.current.set(event.nodeId, node);
             invalidateVisibleDetailSnapshot(node.treeId);
-          } else if (activeResearchDetailRef.current === null) {
+            if (delta !== 0) {
+              patchSummaryState(node.treeId, (summary) =>
+                patchResearchSummaryHighlightDelta(summary, delta),
+              );
+            }
+          } else {
             scheduleResearchRefresh();
           }
           setActiveResearchDetail((current) =>
@@ -9498,9 +9583,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           const cachedNode = researchNodeEventCacheRef.current.get(event.nodeId);
           if (cachedNode) {
             const node = removeResearchNodeHighlights(cachedNode, highlightIds);
+            const delta = node.highlights.length - cachedNode.highlights.length;
             researchNodeEventCacheRef.current.set(event.nodeId, node);
             invalidateVisibleDetailSnapshot(node.treeId);
-          } else if (activeResearchDetailRef.current === null) {
+            if (delta !== 0) {
+              patchSummaryState(node.treeId, (summary) =>
+                patchResearchSummaryHighlightDelta(summary, delta),
+              );
+            }
+          } else {
             scheduleResearchRefresh();
           }
           setActiveResearchDetail((current) =>
@@ -9579,8 +9670,25 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               .filter((tree) => tree.id !== event.treeId)
               .map((tree) => tree.id),
           );
-          if (activeResearchTreeIdRef.current === event.treeId) {
-            focusResearchHome();
+          const deletingActive = activeResearchTreeIdRef.current === event.treeId;
+          setResearchWorkspaceHistory((current) => {
+            const pruned = pruneResearchWorkspaceHistory(current, event.treeId);
+            const next = deletingActive
+              ? pushResearchWorkspaceHistory(pruned, { kind: "feed" })
+              : pruned;
+            researchWorkspaceHistoryRef.current = next;
+            return next;
+          });
+          if (deletingActive) {
+            if (sidebarModeRef.current === "research") {
+              focusResearchHome();
+            } else {
+              activeResearchTreeIdRef.current = null;
+              setActiveResearchTreeId(null);
+              setActiveResearchDetail(null);
+              setActiveResearchDetailError(null);
+              localStorage.removeItem(ACTIVE_RESEARCH_TREE_KEY);
+            }
           }
           break;
         }
@@ -9673,6 +9781,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       // document submit's own composer is dirty here, so it is unaffected and
       // closes itself right after this adopt.
       dismissPristineNewDocumentComposer();
+      setJournalOpen(false);
+      setResearchMultiSelectIds([]);
       setSidebarMode("research");
       setActiveSurface("research");
       activeResearchPaneIdRef.current = null;
@@ -9681,6 +9791,16 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       activeResearchTreeIdRef.current = detail.tree.id;
       setActiveResearchTreeId(detail.tree.id);
       localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, detail.tree.id);
+      setResearchWorkspaceHistory((current) => {
+        const seeded =
+          current.index < 0 ? initResearchWorkspaceHistory({ kind: "feed" }) : current;
+        const next = pushResearchWorkspaceHistory(seeded, {
+          kind: "document",
+          treeId: detail.tree.id,
+        });
+        researchWorkspaceHistoryRef.current = next;
+        return next;
+      });
       setActiveResearchDetail((current) =>
         reconcileResearchTreeDetail(current, detail),
       );
@@ -9692,6 +9812,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     [
       changeResearchFolderScope,
       dismissPristineNewDocumentComposer,
+      setJournalOpen,
       setSidebarMode,
     ],
   );
@@ -9859,12 +9980,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     async (treeId: string) => {
       try {
         await restoreResearchTree(treeId);
-        await selectResearchTree(treeId);
+        navigateToResearchDocument(treeId);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [selectResearchTree],
+    [navigateToResearchDocument],
   );
   // Both delete entry points must reconcile the active document identically.
   // Keeping this in one path prevents the document menu from falling to an
@@ -9878,20 +9999,20 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       commitResearchFolderState(
         removeTreesFromResearchFolders(researchFolderStateRef.current, [treeId]),
       );
-      if (activeResearchTreeIdRef.current === treeId) {
-        const nextTree = nextTreeInResearchScope(
-          researchTreesRef.current,
-          researchScopeRef.current,
-          treeId,
-        );
-        if (nextTree) {
-          await selectResearchTree(nextTree.id);
-        } else {
-          focusResearchHome();
-        }
+      const deletingActive = activeResearchTreeIdRef.current === treeId;
+      setResearchWorkspaceHistory((current) => {
+        const pruned = pruneResearchWorkspaceHistory(current, treeId);
+        const next = deletingActive
+          ? pushResearchWorkspaceHistory(pruned, { kind: "feed" })
+          : pruned;
+        researchWorkspaceHistoryRef.current = next;
+        return next;
+      });
+      if (deletingActive) {
+        focusResearchHome();
       }
     },
-    [commitResearchFolderState, focusResearchHome, selectResearchTree],
+    [commitResearchFolderState, focusResearchHome],
   );
   const removeResearchTreeFromSidebar = useCallback(
     async (treeId: string) => {
@@ -9905,24 +10026,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [removeResearchTreeAndSelectFallback],
   );
-  const requestResearchFolderCreation = useCallback((treeIds: string[]) => {
-    const first = researchTreesRef.current.find((tree) => tree.id === treeIds[0]);
-    if (treeIds.length > 0 && !first) {
-      return;
-    }
-    const workspaceId = first?.workspaceId ?? researchScopeRef.current;
-    if (!workspaceId) {
-      return;
-    }
-    setNewResearchFolderRequest({
-      workspaceId,
-      treeIds: treeIds.filter((treeId) =>
-        researchTreesRef.current.some(
-          (tree) => tree.id === treeId && tree.workspaceId === workspaceId,
-        ),
-      ),
-    });
-  }, []);
   const confirmResearchFolderCreation = useCallback(
     (name: string) => {
       const request = newResearchFolderRequest;
@@ -9941,149 +10044,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [commitResearchFolderState, newResearchFolderRequest],
   );
-  const addResearchTreesToFolder = useCallback(
-    (folderId: string, treeIds: string[]) => {
-      commitResearchFolderState(
-        addTreesToResearchFolder(researchFolderStateRef.current, folderId, treeIds),
-      );
-      setResearchMultiSelectIds([]);
-    },
-    [commitResearchFolderState],
-  );
-  const removeResearchTreesFromFolder = useCallback(
-    (treeIds: string[]) => {
-      commitResearchFolderState(
-        removeTreesFromResearchFolderMembership(
-          researchFolderStateRef.current,
-          treeIds,
-        ),
-      );
-      setResearchMultiSelectIds([]);
-    },
-    [commitResearchFolderState],
-  );
-  const setResearchFolderCollapsedFromSidebar = useCallback(
-    (folderId: string, collapsed: boolean) => {
-      commitResearchFolderState(
-        setResearchFolderCollapsed(
-          researchFolderStateRef.current,
-          folderId,
-          collapsed,
-        ),
-      );
-    },
-    [commitResearchFolderState],
-  );
-  const renameResearchFolderFromSidebar = useCallback(
-    (folderId: string, name: string) => {
-      commitResearchFolderState(
-        renameResearchFolder(researchFolderStateRef.current, folderId, name),
-      );
-    },
-    [commitResearchFolderState],
-  );
-  const dissolveResearchFolderFromSidebar = useCallback(
-    (folderId: string) => {
-      commitResearchFolderState(
-        dissolveResearchFolder(researchFolderStateRef.current, folderId),
-      );
-    },
-    [commitResearchFolderState],
-  );
   const toggleResearchStarFromSidebar = useCallback(
     (id: string) => {
       commitResearchFolderState(toggleResearchStar(researchFolderStateRef.current, id));
     },
     [commitResearchFolderState],
-  );
-  const reorderResearchStarsFromSidebar = useCallback(
-    (orderedIds: string[]) => {
-      commitResearchFolderState(
-        replaceResearchStarOrder(researchFolderStateRef.current, orderedIds),
-      );
-    },
-    [commitResearchFolderState],
-  );
-  // Live member trees of a client-side folder — membership entries whose tree
-  // no longer exists are skipped rather than pruned here.
-  const researchFolderLiveMembers = useCallback((folderId: string) => {
-    const memberIds = new Set(
-      researchFolderMemberIds(researchFolderStateRef.current, folderId),
-    );
-    return [
-      ...researchTreesRef.current,
-      ...archivedResearchTreesRef.current,
-    ].filter((tree) => memberIds.has(tree.id));
-  }, []);
-  const archiveResearchFolderFromSidebar = useCallback(
-    async (folderId: string) => {
-      const members = researchFolderLiveMembers(folderId).filter(
-        (tree) => !tree.archivedAt,
-      );
-      try {
-        for (const tree of members) {
-          await archiveResearchTree(tree.id);
-        }
-        if (members.some((tree) => tree.id === activeResearchTreeIdRef.current)) {
-          focusResearchHome();
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [focusResearchHome, researchFolderLiveMembers],
-  );
-  const deleteResearchFolderFromSidebar = useCallback(
-    async (folderId: string) => {
-      setError(null);
-      const members = researchFolderLiveMembers(folderId);
-      const memberIds = new Set(members.map((tree) => tree.id));
-      // Reconcile the selection up front rather than once per member: the
-      // per-tree fallback would page the document through folder members
-      // that are themselves about to be deleted, fetching each one. Land
-      // directly on the first tree that survives the whole delete.
-      const activeTreeId = activeResearchTreeIdRef.current;
-      if (activeTreeId && memberIds.has(activeTreeId)) {
-        const nextTree =
-          treesForResearchScope(
-            researchTreesRef.current,
-            researchScopeRef.current,
-          ).find((tree) => !memberIds.has(tree.id)) ?? null;
-        if (nextTree) {
-          await selectResearchTree(nextTree.id);
-        } else {
-          focusResearchHome();
-        }
-      }
-      const deleted: string[] = [];
-      try {
-        for (const tree of members) {
-          await removeResearchTree(tree.id);
-          deleted.push(tree.id);
-        }
-        commitResearchFolderState(
-          dissolveResearchFolder(
-            removeTreesFromResearchFolders(researchFolderStateRef.current, deleted),
-            folderId,
-          ),
-        );
-      } catch (err) {
-        // A partial failure keeps the confirmation open with the error, but
-        // the trees already gone must still leave the folder state.
-        if (deleted.length > 0) {
-          commitResearchFolderState(
-            removeTreesFromResearchFolders(researchFolderStateRef.current, deleted),
-          );
-        }
-        throw err;
-      }
-    },
-    [
-      commitResearchFolderState,
-      focusResearchHome,
-      researchFolderLiveMembers,
-      selectResearchTree,
-    ],
   );
   const createResearchFollowup = useCallback(
     async (
@@ -10266,6 +10231,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, [adoptNotificationLog]);
   const handleMarkAllNotificationsRead = useCallback(() => {
     void markAllNotificationsRead().then(adoptNotificationLog).catch(() => undefined);
+  }, [adoptNotificationLog]);
+  const handleClearAllNotifications = useCallback(() => {
+    setUserNotifications([]);
+    void clearAllNotifications().then(adoptNotificationLog).catch(() => undefined);
   }, [adoptNotificationLog]);
   const handleClearNotification = useCallback((id: string) => {
     dismissUserNotification(id);
@@ -10869,13 +10838,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       hint: "⇧⌘H",
       action: () => toggleConversationHistory(),
     });
-    commands.push({
-      id: "action:toggle-left-sidebar",
-      section: "Actions",
-      title: "Toggle left sidebar",
-      hint: LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL,
-      action: () => setLeftSidebarCollapsedForActivePane(!leftSidebarCollapsed),
-    });
+    if (sidebarMode === "terminal") {
+      commands.push({
+        id: "action:toggle-left-sidebar",
+        section: "Actions",
+        title: "Toggle left sidebar",
+        hint: LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL,
+        action: () => setLeftSidebarCollapsedForActivePane(!leftSidebarCollapsed),
+      });
+    }
     commands.push({
       id: "action:toggle-right-bar",
       section: "Actions",
@@ -11979,19 +11950,26 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       setActiveResearchPaneId(null);
       localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
     }
-    // Removing the selected folder/tree should land on an available research
-    // item in the surviving scope, not leave an unexplained empty document.
-    if (scopeWasRemoved || activeTreeWasRemoved) {
-      const nextTree = treeForResearchScope(
-        remainingTrees,
-        nextScope,
-        activeTreeWasRemoved ? null : activeTreeId,
-      );
-      if (nextTree) {
-        await selectResearchTree(nextTree.id);
-      } else {
-        focusResearchHome();
+    if (detachedTreeIds.size > 0) {
+      setResearchWorkspaceHistory((current) => {
+        let next = current;
+        for (const removedId of detachedTreeIds) {
+          next = pruneResearchWorkspaceHistory(next, removedId);
+        }
+        if (activeTreeWasRemoved) {
+          next = pushResearchWorkspaceHistory(next, { kind: "feed" });
+        }
+        researchWorkspaceHistoryRef.current = next;
+        return next;
+      });
+    }
+    // Removing a folder while on the Feed keeps the user on the Feed; removing
+    // the folder of an open document returns cleanly to the Feed.
+    if (activeTreeWasRemoved || (scopeWasRemoved && activeTreeId !== null)) {
+      if (!activeTreeWasRemoved) {
+        recordResearchWorkspaceVisit({ kind: "feed" });
       }
+      focusResearchHome();
     }
     void refreshResearchNavigation().catch(() => undefined);
   }
@@ -13603,7 +13581,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const focusResearchTabById = (tabId: string) => {
       const treeId = researchTreeIdFromTabId(tabId);
       if (treeId) {
-        void selectResearchTree(treeId);
+        navigateToResearchDocument(treeId);
         return;
       }
       // Mirror handlePaneTabClick: keep the durable document paired with the
@@ -13713,7 +13691,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           toggleConversationHistory();
           return;
         case "toggleLeftSidebar":
-          setLeftSidebarCollapsedForActivePane(!leftSidebarCollapsedRef.current);
+          if (currentSidebarMode === "terminal") {
+            setLeftSidebarCollapsedForActivePane(!leftSidebarCollapsedRef.current);
+          }
           return;
         case "toggleRightBar":
           setRightBarCollapsedForPane(
@@ -14504,10 +14484,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         : SETTINGS_CONTEXT_MENU_RESEARCH_HEIGHT;
     const maxX = Math.max(8, window.innerWidth - SETTINGS_CONTEXT_MENU_WIDTH - 8);
     const maxY = Math.max(8, window.innerHeight - menuHeight - 8);
-    const x = clamp(rect.right - SETTINGS_CONTEXT_MENU_WIDTH, 8, maxX);
+    const x =
+      sidebarMode === "research"
+        ? clamp(rect.left, 8, maxX)
+        : clamp(rect.right - SETTINGS_CONTEXT_MENU_WIDTH, 8, maxX);
     const upwardY = rect.top - menuHeight - 6;
     const downwardY = rect.bottom + 6;
     const y = clamp(upwardY >= 8 ? upwardY : downwardY, 8, maxY);
+    setNewMenuOpen(false);
     setPaneContextMenu(null);
     setGroupMenu(null);
     setSettingsMenu((current) => (current ? null : { x, y }));
@@ -14865,33 +14849,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const label = expanded ? "Restore transcript" : "Expand transcript";
     return (
       <div className="turn-pane-floating-controls">
-        {terminalPipToggleVisible ? (
-          <button
-            type="button"
-            className={`control-button turn-pane-header-button${
-              terminalPipEnabledByPane[surface.pane.id] ? " is-active" : ""
-            }`}
-            title={
-              terminalPipEnabledByPane[surface.pane.id]
-                ? "Hide terminal preview"
-                : "Show terminal preview"
-            }
-            aria-label={
-              terminalPipEnabledByPane[surface.pane.id]
-                ? "Hide terminal picture in picture"
-                : "Show terminal picture in picture"
-            }
-            aria-pressed={Boolean(terminalPipEnabledByPane[surface.pane.id])}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              activateTerminalPane(surface.pane.id);
-              toggleTerminalPipForPane(surface.pane.id);
-            }}
-          >
-            <PictureInPicture2 size={14} aria-hidden="true" />
-          </button>
-        ) : null}
         <button
           type="button"
           className={`control-button turn-pane-header-button turn-pane-floating-expand-button${
@@ -15145,9 +15102,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 )
               }
               transcriptExpanded={activeTranscriptExpanded}
-              showTerminalPipToggle={terminalPipToggleVisible}
-              terminalPipEnabled={Boolean(terminalPipEnabledByPane[surface.pane.id])}
-              onToggleTerminalPip={() => toggleTerminalPipForPane(surface.pane.id)}
               transcriptShortcutLabel={EXPAND_TOGGLE_SHORTCUT_LABEL}
               onToggleTranscriptExpanded={toggleActiveTranscriptExpanded}
               onCollapseRightBar={() =>
@@ -15170,6 +15124,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               }
               onMarkNotificationRead={handleMarkNotificationRead}
               onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+            onClearAllNotifications={handleClearAllNotifications}
               onClearNotification={handleClearNotification}
               onOpenNotificationPane={handleNotificationOpenPane}
             />
@@ -15453,15 +15408,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     },
     [activeResearchTreeId, navigateToResearchDocument, newDocumentOpen, researchSurfaceActive],
-  );
-  const reorderResearchTreesFromSidebar = useCallback(
-    (archived: boolean, orderedTreeIds: string[]) => {
-      const scope = researchScopeRef.current;
-      if (scope) {
-        applyResearchTreeOrder(archived, scope, orderedTreeIds);
-      }
-    },
-    [applyResearchTreeOrder],
   );
 
   const renamingGroup = renameGroupId ? groupById.get(renameGroupId) : undefined;
@@ -17010,31 +16956,161 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   return (
     <main
       ref={appRef}
-      className={`app-shell ${hasGlobalTurnSidebar ? "has-turn-sidebar" : ""}${
-        activeTranscriptVisibleExpanded ? " has-expanded-transcript" : ""
-      }${settings.reduceMotion ? " reduce-motion" : ""}${
-        IS_MAC ? " is-native-terminals" : ""
-      }`}
+      className={`app-shell${sidebarMode === "research" ? " is-research-mode" : ""} ${
+        hasGlobalTurnSidebar ? "has-turn-sidebar" : ""
+      }${activeTranscriptVisibleExpanded ? " has-expanded-transcript" : ""}${
+        settings.reduceMotion ? " reduce-motion" : ""
+      }${IS_MAC ? " is-native-terminals" : ""}`}
       style={appStyle}
     >
-      {leftSidebarCollapsed ? (
-        <div
-          ref={sidebarRestoreControlsRef}
-          className="turn-pane-sidebar-controls is-grouped sidebar-restore-controls"
-        >
-          <Button
-            variant="icon"
-            className="turn-pane-header-button"
-            title={`Show left sidebar (${LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL})`}
-            aria-label="Show left sidebar"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => setLeftSidebarCollapsedForActivePane(false)}
-          >
-            <PanelLeftOpen size={14} aria-hidden="true" />
-          </Button>
-        </div>
-      ) : null}
-      {!leftSidebarCollapsed ? (
+      <AppTitlebar
+        isMac={IS_MAC}
+        mode={sidebarMode}
+        appearance={settings.appearance}
+        leftSidebarCollapsed={leftSidebarCollapsed}
+        leftSidebarToggleShortcutLabel={LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL}
+        shortcutHintsShown={shortcutHintsShown}
+        runningResearchCount={runningResearchCount}
+        unseenResearchCount={unseenResearchCount}
+        failedResearchCount={failedResearchCount}
+        newMenuOpen={newMenuOpen}
+        newMenuTriggerRef={newMenuTriggerRef}
+        settingsMenuOpen={settingsOpen}
+        onToggleNewMenu={() => {
+          setPaneContextMenu(null);
+          setGroupMenu(null);
+          setSettingsMenu(null);
+          setNewMenuOpen((open) => !open);
+        }}
+        onToggleHistory={toggleConversationHistory}
+        onToggleAppearance={toggleAppearance}
+        onToggleLeftSidebar={() => setLeftSidebarCollapsedForActivePane(!leftSidebarCollapsed)}
+        onOpenSettings={() => {
+          setNewMenuOpen(false);
+          setPaneContextMenu(null);
+          setGroupMenu(null);
+          setSettingsMenu(null);
+          setSettingsOpen(true);
+        }}
+        onChangeMode={changeSidebarMode}
+        leftExtra={
+          sidebarMode === "research" ? (
+            <ResearchFolderSwitcher
+              variant="titlebar"
+              folders={researchGroups}
+              scope={researchScope}
+              treeCounts={researchFolderTreeCounts}
+              folderPickerBusy={folderPickerStatus !== null}
+              shortcutHintsShown={shortcutHintsShown}
+              onSelectScope={(scope) => {
+                changeResearchFolderScope(scope);
+                setResearchMultiSelectIds([]);
+                const allTrees = [...researchTrees, ...archivedResearchTrees];
+                const scopedTrees = treesForResearchScope(allTrees, scope);
+                const activeInScope =
+                  activeResearchTreeId === null ||
+                  scopedTrees.some((tree) => tree.id === activeResearchTreeId);
+                const activeResearchPane = panesRef.current.find(
+                  (pane) => pane.id === activeResearchPaneIdRef.current,
+                );
+                const activePaneInScope =
+                  !activeResearchPane ||
+                  workspaceIsInResearchScope(activeResearchPane.groupId, scope);
+                if (!activePaneInScope) {
+                  activeResearchPaneIdRef.current = null;
+                  setActiveResearchPaneId(null);
+                  localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
+                }
+                if (newDocumentOpenRef.current) {
+                  if (!newDocumentDirtyRef.current) {
+                    setNewDocumentWorkspaceId(scope);
+                    saveSessionDraftJson(SESSION_DRAFT_KEYS.newDocumentContext, {
+                      workspaceId: scope,
+                    });
+                  }
+                  return;
+                }
+                if (researchHomeActive) {
+                  return;
+                }
+                if (!activeInScope || !activePaneInScope) {
+                  recordResearchWorkspaceVisit({ kind: "feed" });
+                  focusResearchHome();
+                }
+              }}
+              onNewFolder={chooseResearchWorkspaceFolder}
+              onOpenFolder={openResearchWorkspaceFolder}
+              onRenameFolder={openGroupRenameDialog}
+              onMoveFolder={moveResearchWorkspaceFolder}
+              onRemoveFolder={(workspace) => {
+                setResearchFolderRemovalError(null);
+                setCloseDialog({ kind: "researchFolderRemove", workspace });
+              }}
+            />
+          ) : null
+        }
+        rightSlot={
+          sidebarMode === "research" && !researchSurfaceActive ? (
+            <Button
+              variant="control"
+              size="sm"
+              className="app-titlebar-back-link"
+              onClick={() => {
+                activeResearchPaneIdRef.current = null;
+                setActiveResearchPaneId(null);
+                localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
+                setActiveSurface("research");
+              }}
+            >
+              <ArrowLeft size={13} aria-hidden="true" />
+              <span>Back to Research</span>
+            </Button>
+          ) : sidebarMode === "research" && researchStageView === "home" ? (
+            <div className="app-titlebar-search">
+              <Search size={13} className="app-titlebar-search-icon" aria-hidden="true" />
+              <Input
+                ref={researchSearchInputRef}
+                type="search"
+                className="app-titlebar-search-input"
+                value={researchFeedSearch}
+                onChange={(event) => setResearchFeedSearch(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    if (researchFeedSearch) {
+                      setResearchFeedSearch("");
+                    } else {
+                      event.currentTarget.blur();
+                    }
+                  }
+                }}
+                placeholder="Filter questions…"
+                aria-label="Filter research questions"
+              />
+              {researchFeedSearch ? (
+                <Button
+                  variant="icon"
+                  className="app-titlebar-search-clear"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  onClick={() => {
+                    setResearchFeedSearch("");
+                    researchSearchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={12} aria-hidden="true" />
+                </Button>
+              ) : (
+                <span className="app-titlebar-search-kbd" aria-hidden="true">
+                  /
+                </span>
+              )}
+            </div>
+          ) : null
+        }
+      />
+
+      {sidebarMode === "terminal" && !leftSidebarCollapsed ? (
         <NativeResizeHandle
           className="sidebar-resizer"
           layoutKey={terminalGeometryResizing ? undefined : sidebarWidth}
@@ -17049,200 +17125,22 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           onKeyDown={resizeSidebarWithKeyboard}
         />
       ) : null}
-      {leftSidebarCollapsed ? (
-        <div className="sidebar-collapsed-placeholder" aria-hidden="true" />
-      ) : (
-        <aside
-          ref={sidebarRef}
-          className={`sidebar${sidebarWidth < LEFT_SIDEBAR_COMPACT_WIDTH ? " is-narrow" : ""}${
-            settings.codeMode ? " is-code-mode" : ""
-          }${sidebarMode === "research" ? " is-research-mode" : ""}`}
-        >
-          <div className="titlebar-drag" data-tauri-drag-region aria-hidden="true" />
-          <div className="sidebar-header-controls is-grouped">
-            <Button
-              ref={newMenuTriggerRef}
-              variant="icon"
-              className={`sidebar-header-button${newMenuOpen ? " is-active" : ""}`}
-              aria-label="New"
-              title="New"
-              aria-haspopup="menu"
-              aria-expanded={newMenuOpen}
-              aria-controls={newMenuOpen ? "sidebar-new-menu" : undefined}
-              onClick={() => {
-                setPaneContextMenu(null);
-                setGroupMenu(null);
-                setSettingsMenu(null);
-                setNewMenuOpen((open) => !open);
-              }}
-            >
-              <Plus size={14} aria-hidden="true" />
-            </Button>
-            <button
-              type="button"
-              className="icon-button sidebar-header-button"
-              aria-label="Conversation history"
-              title="Conversation history (⇧⌘H)"
-              onClick={() => toggleConversationHistory()}
-            >
-              <History size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className="icon-button sidebar-header-button"
-              aria-label={
-                settings.appearance === "light" ? "Switch to dark mode" : "Switch to light mode"
-              }
-              aria-pressed={settings.appearance === "light"}
-              title={settings.appearance === "light" ? "Dark mode" : "Light mode"}
-              onClick={toggleAppearance}
-            >
-              {settings.appearance === "light" ? (
-                <Moon size={14} aria-hidden="true" />
-              ) : (
-                <Sun size={14} aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
-              className="icon-button sidebar-header-button"
-              title={`Collapse left sidebar (${LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL})`}
-              aria-label="Collapse left sidebar"
-              onClick={() => setLeftSidebarCollapsedForActivePane(true)}
-            >
-              <PanelLeftClose size={14} aria-hidden="true" />
-            </button>
-          </div>
-        <SidebarModeToggle
-          mode={sidebarMode}
-          shortcutHintsShown={shortcutHintsShown}
-          runningResearchCount={runningResearchCount}
-          unseenResearchCount={unseenResearchCount}
-          failedResearchCount={failedResearchCount}
-          onChange={changeSidebarMode}
-        />
-        {sidebarMode === "research" ? (
-          <ResearchFolderSwitcher
-            folders={researchGroups}
-            scope={researchScope}
-            treeCounts={researchFolderTreeCounts}
-            folderPickerBusy={folderPickerStatus !== null}
-            shortcutHintsShown={shortcutHintsShown}
-            onSelectScope={(scope) => {
-              changeResearchFolderScope(scope);
-              setResearchMultiSelectIds([]);
-              // Keep the selection inside the new scope: an active document
-              // from another folder would otherwise sit with no sidebar row.
-              const allTrees = [...researchTrees, ...archivedResearchTrees];
-              const scopedTrees = treesForResearchScope(allTrees, scope);
-              const activeInScope = scopedTrees.some(
-                (tree) => tree.id === activeResearchTreeId,
-              );
-              const activeResearchPane = panesRef.current.find(
-                (pane) => pane.id === activeResearchPaneIdRef.current,
-              );
-              const activePaneInScope =
-                !activeResearchPane ||
-                workspaceIsInResearchScope(activeResearchPane.groupId, scope);
-              if (!activePaneInScope) {
-                activeResearchPaneIdRef.current = null;
-                setActiveResearchPaneId(null);
-                localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
-              }
-              if (researchHomeActive) {
-                return;
-              }
-              if (!activeInScope || !activePaneInScope) {
-                const tree = treeForResearchScope(allTrees, scope, activeResearchTreeId);
-                if (tree) {
-                  void selectResearchTree(tree.id);
-                } else {
-                  activeResearchTreeIdRef.current = null;
-                  setActiveResearchTreeId(null);
-                  setActiveResearchDetail(null);
-                  setActiveResearchDetailError(null);
-                  localStorage.removeItem(ACTIVE_RESEARCH_TREE_KEY);
-                  // Set both halves of the surface/mode pair explicitly: a
-                  // valid in-scope research pane may still be selected here, so
-                  // this can't defer to focusResearchHome (which would clear
-                  // it). Keeping sidebarMode pinned prevents a surface/mode
-                  // mismatch if this is ever reached outside research mode.
-                  setSidebarMode("research");
-                  setActiveSurface("research");
-                }
-              }
-            }}
-            onNewFolder={chooseResearchWorkspaceFolder}
-            onOpenFolder={openResearchWorkspaceFolder}
-            onRenameFolder={openGroupRenameDialog}
-            onMoveFolder={moveResearchWorkspaceFolder}
-            onRemoveFolder={(workspace) => {
-              setResearchFolderRemovalError(null);
-              setCloseDialog({ kind: "researchFolderRemove", workspace });
-            }}
-          />
-        ) : null}
+      {sidebarMode === "terminal" ? (
+        leftSidebarCollapsed ? (
+          <div className="sidebar-collapsed-placeholder" aria-hidden="true" />
+        ) : (
+          <aside
+            ref={sidebarRef}
+            className={`sidebar${sidebarWidth < LEFT_SIDEBAR_COMPACT_WIDTH ? " is-narrow" : ""}${
+              settings.codeMode ? " is-code-mode" : ""
+            }`}
+          >
         <nav
           ref={paneListRef}
           className={`pane-list${draggingPaneId || draggingGroupId ? " is-dragging" : ""}`}
-          aria-label={sidebarMode === "terminal" ? "Terminal tabs" : "Research"}
+          aria-label="Terminal tabs"
         >
-          {/* Recent Activity uses the same row/select/copy nesting every
-              research row uses. Its fixed-row inset mirrors the scrollable
-              research section below. */}
-          {sidebarMode === "research" ? (
-            <div
-              className={`research-sidebar-row journal-sidebar-row${
-                researchStageView === "journal" ? " is-selected" : ""
-              }`}
-            >
-              <button
-                type="button"
-                className="control-button research-sidebar-select"
-                aria-current={researchStageView === "journal" ? "page" : undefined}
-                title="Recent Activity"
-                onClick={openJournal}
-              >
-                <span className="research-sidebar-copy">
-                  <span className="research-sidebar-title">
-                    <span className="research-sidebar-title-text">Recent Activity</span>
-                  </span>
-                </span>
-              </button>
-            </div>
-          ) : null}
-          {sidebarMode === "research" ? (
-            <ResearchSidebarSection
-              trees={scopedResearchTrees}
-              archivedTrees={scopedArchivedResearchTrees}
-              workspaceId={researchScope}
-              visibilityFilter={researchVisibilityFilter}
-              activeTreeId={activeResearchTreeId}
-              multiSelectedIds={researchMultiSelection}
-              folderState={researchFolderState}
-              shortcutHintsShown={shortcutHintsShown}
-              shortcutIndexByTreeId={researchShortcutIndexByTreeId}
-              onMultiSelectChange={changeResearchMultiSelection}
-              onRequestCreateFolder={requestResearchFolderCreation}
-              onAddToFolder={addResearchTreesToFolder}
-              onRemoveFromFolder={removeResearchTreesFromFolder}
-              onFolderCollapsedChange={setResearchFolderCollapsedFromSidebar}
-              onRenameFolder={renameResearchFolderFromSidebar}
-              onDissolveFolder={dissolveResearchFolderFromSidebar}
-              onArchiveFolder={archiveResearchFolderFromSidebar}
-              onDeleteFolder={deleteResearchFolderFromSidebar}
-              onToggleStar={toggleResearchStarFromSidebar}
-              onReorderStars={reorderResearchStarsFromSidebar}
-              onSelect={selectResearchTreeFromSidebar}
-              onRename={renameResearchTreeTitle}
-              onArchive={archiveResearchTreeFromSidebar}
-              onRegenerateTitle={regenerateResearchTreeTitle}
-              onRestore={restoreResearchTreeFromSidebar}
-              onRemove={removeResearchTreeFromSidebar}
-              onReorder={reorderResearchTreesFromSidebar}
-            />
-          ) : null}
-          {sidebarMode === "terminal" ? terminalGroups.map((group, groupIndex) => {
+          {terminalGroups.map((group, groupIndex) => {
             const groupPanes = panes.filter((pane) => pane.groupId === group.id);
             const hasGroupPanes = groupPanes.length > 0;
             const isActiveGroup = activePane?.groupId === group.id;
@@ -17390,112 +17288,55 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               ))}
               </Fragment>
             );
-          }) : null}
-          {sidebarMode === "terminal" ? pendingRemoteGroups
+          })}
+          {pendingRemoteGroups
             .filter((pending) => !terminalGroups.some((group) => group.id === pending.afterGroupId))
-            .map((pending) => <PendingRemoteGroup key={pending.id} group={pending} />) : null}
-          {sidebarMode === "terminal" ? (
-            <div
-              className={`pane-new-group-drop-zone${
-                paneDropTarget?.kind === "new-group" ? " is-drop-target" : ""
-              }`}
-              aria-hidden="true"
-            >
-              {draggingPaneId && paneCanMoveAcrossGroups(panes, draggingPaneId) ? (
-                <span className="pane-new-group-drop-hint">Drop here to create a new group</span>
-              ) : null}
-            </div>
-          ) : null}
-          {sidebarMode === "research" && scopedResearchPanes.length > 0 ? (
-            <section className="research-live-terminals" aria-label="Live research terminals">
-              <div className="research-sidebar-heading">
-                <span>Live terminals</span>
-                <span
-                  className="research-workspace-total"
-                  aria-label={`${scopedResearchPanes.length} live research terminals`}
-                >
-                  {scopedResearchPanes.length}
-                </span>
-              </div>
-              <div className="pane-list-body">
-                {scopedResearchPanes.map((pane, index) =>
-                  renderPaneTabRow(pane, index, scopedResearchPanes, pane.groupId, false),
-                )}
-              </div>
-            </section>
-          ) : null}
+            .map((pending) => <PendingRemoteGroup key={pending.id} group={pending} />)}
+          <div
+            className={`pane-new-group-drop-zone${
+              paneDropTarget?.kind === "new-group" ? " is-drop-target" : ""
+            }`}
+            aria-hidden="true"
+          >
+            {draggingPaneId && paneCanMoveAcrossGroups(panes, draggingPaneId) ? (
+              <span className="pane-new-group-drop-hint">Drop here to create a new group</span>
+            ) : null}
+          </div>
         </nav>
 
         <div
-          className={`sidebar-actions${
-            sidebarMode === "terminal" && !settings.codeMode ? " is-agent-only" : ""
-          }`}
+          className={`sidebar-actions${!settings.codeMode ? " is-agent-only" : ""}`}
         >
-          {sidebarMode === "terminal" ? (
-            <>
-              {settings.codeMode ? (
-                <div className="sidebar-action-with-hint">
-                  <button className="control-button" type="button" onClick={addShellPane}>
-                    <SquareTerminal size={14} aria-hidden="true" />
-                    <span>New shell</span>
-                  </button>
-                  {shortcutHintsShown ? (
-                    <span
-                      className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
-                      aria-hidden="true"
-                    >
-                      ⌘T
-                    </span>
-                  ) : null}
-                </div>
+          {settings.codeMode ? (
+            <div className="sidebar-action-with-hint">
+              <button className="control-button" type="button" onClick={addShellPane}>
+                <SquareTerminal size={14} aria-hidden="true" />
+                <span>New shell</span>
+              </button>
+              {shortcutHintsShown ? (
+                <span
+                  className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
+                  aria-hidden="true"
+                >
+                  ⌘T
+                </span>
               ) : null}
-              <div className="sidebar-action-with-hint">
-                <button className="control-button" type="button" onClick={openNewAgentPopover}>
-                  <MessageSquareText size={14} aria-hidden="true" />
-                  <span>New agent</span>
-                </button>
-                {shortcutHintsShown ? (
-                  <span
-                    className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
-                    aria-hidden="true"
-                  >
-                    {settings.codeMode ? "⌘N" : "⌘N · ⌘T"}
-                  </span>
-                ) : null}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="sidebar-action-with-hint">
-                <button className="control-button" type="button" onClick={() => void createResearchFromSidebar()}>
-                  <Plus size={14} aria-hidden="true" />
-                  <span>New query</span>
-                </button>
-                {shortcutHintsShown ? (
-                  <span
-                    className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
-                    aria-hidden="true"
-                  >
-                    ⌘T
-                  </span>
-                ) : null}
-              </div>
-              <div className="sidebar-action-with-hint">
-                <button className="control-button" type="button" onClick={() => void createDocumentFromSidebar()}>
-                  <FileText size={14} aria-hidden="true" />
-                  <span>New doc</span>
-                </button>
-                {shortcutHintsShown ? (
-                  <span
-                    className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
-                    aria-hidden="true"
-                  >
-                    ⌘D
-                  </span>
-                ) : null}
-              </div>
-            </>
-          )}
+            </div>
+          ) : null}
+          <div className="sidebar-action-with-hint">
+            <button className="control-button" type="button" onClick={openNewAgentPopover}>
+              <MessageSquareText size={14} aria-hidden="true" />
+              <span>New agent</span>
+            </button>
+            {shortcutHintsShown ? (
+              <span
+                className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
+                aria-hidden="true"
+              >
+                {settings.codeMode ? "⌘N" : "⌘N ⌘T"}
+              </span>
+            ) : null}
+          </div>
           <div className="sidebar-action-with-hint">
             <button
               type="button"
@@ -17519,15 +17360,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             ) : null}
           </div>
         </div>
-        {markdownDropTargetActive ? (
-          <div className="research-markdown-drop-overlay" role="status" aria-live="polite">
-            <FileUp size={34} strokeWidth={1.5} aria-hidden="true" />
-            <strong>Drop Markdown file</strong>
-            <span>Open it in a new document</span>
-          </div>
-        ) : null}
         </aside>
-      )}
+        )
+      ) : null}
 
       {newMenuOpen ? (
         <PopoverPortal>
@@ -17539,6 +17374,23 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             style={newMenuStyle ?? undefined}
           >
             <div className="group-context-actions">
+              <MenuItem
+                onClick={() => chooseNewMenuAction(() => {
+                  void createResearchFromSidebar();
+                })}
+              >
+                <BookOpen size={13} aria-hidden="true" />
+                <span>New research query</span>
+              </MenuItem>
+              <MenuItem
+                onClick={() => chooseNewMenuAction(() => {
+                  void createDocumentFromSidebar();
+                })}
+              >
+                <FileText size={13} aria-hidden="true" />
+                <span>New document</span>
+              </MenuItem>
+              <div className="context-menu-divider" role="separator" />
               <MenuItem
                 onClick={() => chooseNewMenuAction(() => {
                   setSidebarMode("terminal");
@@ -17619,29 +17471,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                   <Globe size={13} aria-hidden="true" />
                   <span>Open remote shell...</span>
                 </button>
-              </>
-            ) : null}
-            {sidebarMode === "research" ? (
-              <>
-                {RESEARCH_VISIBILITY_FILTER_OPTIONS.map(({ id, label }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="menuitemradio"
-                    className="control-button settings-research-filter-option"
-                    aria-checked={researchVisibilityFilter === id}
-                    onClick={() => {
-                      setSettingsMenu(null);
-                      changeResearchVisibilityFilter(id);
-                    }}
-                  >
-                    {researchVisibilityFilter === id ? (
-                      <Check size={13} aria-hidden="true" />
-                    ) : null}
-                    <span>{label}</span>
-                  </button>
-                ))}
-                <div className="context-menu-divider" role="separator" />
               </>
             ) : null}
             <button className="control-button"
@@ -18587,6 +18416,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               initialMarkdown={newDocumentInitialMarkdown}
               workspaceId={newDocumentWorkspaceId}
               onClose={closeNewDocumentComposer}
+              onBackToFeed={() => {
+                closeNewDocumentComposer();
+                recordResearchWorkspaceVisit({ kind: "feed" });
+                focusResearchHome();
+              }}
               onCreate={submitNewDocument}
               onDirtyChange={handleNewDocumentDirtyChange}
               sessionDraftKey={SESSION_DRAFT_KEYS.newDocumentFields}
@@ -18617,6 +18451,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               canGoForward={canGoWorkspaceForward(researchWorkspaceHistory)}
               onBack={goResearchWorkspaceBack}
               onForward={goResearchWorkspaceForward}
+              onBackToFeed={() => {
+                recordResearchWorkspaceVisit({ kind: "feed" });
+                focusResearchHome();
+              }}
             />
           ) : null}
           {/* The tree-id term repeats the selector's own condition solely to
@@ -18662,14 +18500,46 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               workspaceCanGoForward={canGoWorkspaceForward(researchWorkspaceHistory)}
               onWorkspaceBack={goResearchWorkspaceBack}
               onWorkspaceForward={goResearchWorkspaceForward}
+              pinned={researchFolderState.starred.includes(activeResearchTreeId)}
+              onTogglePin={() => toggleResearchStarFromSidebar(activeResearchTreeId)}
+              onBackToFeed={() => {
+                recordResearchWorkspaceVisit({ kind: "feed" });
+                focusResearchHome();
+              }}
             />
           ) : null}
-          <div className="research-empty-state" hidden={researchStageView !== "home"}>
-            <div className="research-empty-placeholder">
-              <MessageSquareText size={48} aria-hidden="true" />
-              <span>Select a research item or start a new query</span>
+          <ResearchFeed
+            visible={researchStageView === "home"}
+            trees={scopedResearchTrees}
+            archivedTrees={scopedArchivedResearchTrees}
+            starredIds={researchFolderState.starred}
+            workspaceScope={researchScope}
+            researchFolders={researchGroups}
+            searchQuery={researchFeedSearch}
+            adapters={config?.adapters ?? []}
+            requireCmdEnterToSend={settings.requireCmdEnterToSend}
+            onOpenAgentSettings={() => {
+              setSettingsTab("agents");
+              setSettingsOpen(true);
+            }}
+            onCreateResearch={submitNewResearch}
+            onSelectTree={selectResearchTreeFromSidebar}
+            onTogglePin={toggleResearchStarFromSidebar}
+            onOpenJournal={openJournal}
+            onOpenLinkedPane={handleResearchDocumentOpenPane}
+            onRenameTree={renameResearchTreeTitle}
+            onRegenerateTitle={regenerateResearchTreeTitle}
+            onArchiveTree={archiveResearchTreeFromSidebar}
+            onRestoreTree={restoreResearchTreeFromSidebar}
+            onRemoveTree={removeResearchTreeFromSidebar}
+          />
+          {markdownDropTargetActive && sidebarMode === "research" ? (
+            <div className="research-markdown-drop-overlay" role="status" aria-live="polite">
+              <FileUp size={34} strokeWidth={1.5} aria-hidden="true" />
+              <strong>Drop Markdown file</strong>
+              <span>Open it in a new document</span>
             </div>
-          </div>
+          ) : null}
           {panes.map((pane) => (
             <TerminalPane
               key={pane.id}
@@ -18857,6 +18727,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               aria-hidden="true"
             />
           ))}
+          {renderFloatingPaneRestoreControls()}
         </div>
       </section>
 
@@ -18924,37 +18795,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           {focusedAssistantTurn ? null : renderAgentDebugPanel(activeTurnPaneSurface)}
         </aside>
       ) : null}
-      {/* Text-mode terminal mini-map while the transcript covers the stage:
-          polls Ghostty viewport text and paints it at the pane's grid shape.
-          Click restores. */}
-      {activeTerminalPipVisible && activePane ? (
-        <TerminalPip
-          paneId={activePane.id}
-          title={displayPaneTitle(activePane, agentByPaneId.get(activePane.id))}
-          hasPaneHeader={activePaneHasTurnPaneHeader}
-          columns={activePane.cols}
-          rows={activePane.rows}
-          theme={
-            // The four built-in qmux variants are deliberately outside the
-            // user-facing catalog, so a lookup for one misses. Passing null
-            // then lets .terminal-pip fall back to the appearance tokens,
-            // which carry those same colors; substituting another catalog
-            // entry would paint a dark preview under the light appearance.
-            themeCatalog?.find((theme) => theme.name === terminalThemeName) ?? null
-          }
-          fontFamily={terminalFontFamily}
-          fontSize={terminalFontSize}
-          onRestore={() => {
-            activateTerminalPane(activePane.id);
-            // Default splitMode follows splitRightPaneMode: non-split expansion
-            // lives in transcriptExpandedByPane; hardcoding true would leave
-            // single-pane expanded state stuck open.
-            setTranscriptExpandedForPane(activePane.id, false);
-          }}
-        />
-      ) : null}
-      {renderFloatingPaneRestoreControls()}
-
       {activeBrowserOwnerId && activeBrowserOverlay?.open ? (
         <BrowserOverlay
           key={activeBrowserOwnerId}
@@ -19147,7 +18987,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             adoptCreatedResearchTree(detail);
             // Name the folder: the research sidebar shows one folder at a
             // time, so an export into another scope is otherwise invisible.
-            showAppToast(`Exported to Research · ${workspace.name}`);
+            showAppToast(`Exported to Research (${workspace.name})`);
           }}
         />
       ) : null}

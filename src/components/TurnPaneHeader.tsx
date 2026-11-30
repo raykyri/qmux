@@ -2,7 +2,6 @@ import {
   Globe,
   PanelRightClose,
   Paperclip,
-  PictureInPicture2,
   Pin,
   ScrollText,
   SquareCenterlineDashedVertical,
@@ -53,9 +52,6 @@ interface TurnPaneHeaderProps {
   artifactTrayOpen?: boolean;
   onToggleArtifactTray?: () => void;
   transcriptExpanded: boolean;
-  showTerminalPipToggle: boolean;
-  terminalPipEnabled: boolean;
-  onToggleTerminalPip: () => void;
   transcriptShortcutLabel: string;
   onToggleTranscriptExpanded: () => void;
   onCollapseRightBar: () => void;
@@ -71,6 +67,7 @@ interface TurnPaneHeaderProps {
   onShowNotificationsChange: (show: boolean) => void;
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
+  onClearAllNotifications: () => void;
   onClearNotification: (id: string) => void;
   onOpenNotificationPane: (paneId: string) => void;
 }
@@ -92,9 +89,6 @@ export default function TurnPaneHeader({
   artifactTrayOpen = false,
   onToggleArtifactTray,
   transcriptExpanded,
-  showTerminalPipToggle,
-  terminalPipEnabled,
-  onToggleTerminalPip,
   transcriptShortcutLabel,
   onToggleTranscriptExpanded,
   onCollapseRightBar,
@@ -106,6 +100,7 @@ export default function TurnPaneHeader({
   onShowNotificationsChange,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
+  onClearAllNotifications,
   onClearNotification,
   onOpenNotificationPane,
 }: TurnPaneHeaderProps) {
@@ -307,6 +302,7 @@ export default function TurnPaneHeader({
           onShowNotificationsChange={onShowNotificationsChange}
           onMarkRead={onMarkNotificationRead}
           onMarkAllRead={onMarkAllNotificationsRead}
+          onClearAll={onClearAllNotifications}
           onClear={onClearNotification}
           onOpenPane={onOpenNotificationPane}
         />
@@ -365,24 +361,6 @@ export default function TurnPaneHeader({
           >
             <Paperclip size={14} aria-hidden="true" />
             <span className="artifact-tray-badge">{artifactCount}</span>
-          </Button>
-        ) : null}
-        {showTerminalPipToggle ? (
-          <Button variant="unstyled"
-            type="button"
-            className={`control-button turn-pane-header-button${
-              terminalPipEnabled ? " is-active" : ""
-            }`}
-            title={terminalPipEnabled ? "Hide terminal preview" : "Show terminal preview"}
-            aria-label={
-              terminalPipEnabled
-                ? "Hide terminal picture in picture"
-                : "Show terminal picture in picture"
-            }
-            aria-pressed={terminalPipEnabled}
-            onClick={onToggleTerminalPip}
-          >
-            <PictureInPicture2 size={14} aria-hidden="true" />
           </Button>
         ) : null}
         <Button variant="unstyled"

@@ -4102,6 +4102,22 @@ impl AppState {
         Ok(log)
     }
 
+    pub fn clear_all_notifications(
+        &self,
+    ) -> Result<crate::user_notifications::NotificationLog, String> {
+        let log = {
+            let mut model = self
+                .inner
+                .model
+                .lock()
+                .map_err(|_| "model lock poisoned".to_string())?;
+            model.notification_log.entries.clear();
+            model.notification_log.clone()
+        };
+        self.persist();
+        Ok(log)
+    }
+
     pub fn clear_notification(
         &self,
         id: &str,

@@ -7,6 +7,7 @@ interface NewDocumentPaneProps {
   initialMarkdown?: string;
   workspaceId: string | null;
   onClose: () => void;
+  onBackToFeed?: () => void;
   onCreate: (input: {
     markdown: string;
     title: string | null;
@@ -27,12 +28,17 @@ export default function NewDocumentPane({
   initialMarkdown = "",
   workspaceId,
   onClose,
+  onBackToFeed,
   onCreate,
   onDirtyChange,
   sessionDraftKey,
 }: NewDocumentPaneProps) {
   return (
-    <ResearchDocumentFrame title="New document" hidden={hidden}>
+    <ResearchDocumentFrame
+      title="New document"
+      hidden={hidden}
+      onBackToFeed={onBackToFeed ?? onClose}
+    >
       <article className="research-document-scroll">
         <div className="research-document-content">
           <div className="research-response-grid">

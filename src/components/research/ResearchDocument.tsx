@@ -1,7 +1,7 @@
 import { ComposerDrafts, remainingComposerDraft } from "../../lib/composerDrafts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink, Highlighter, LoaderCircle, MoreHorizontal, Pencil, RefreshCw, ScrollText, Share2, Terminal, Trash2, Wrench, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink, Highlighter, LoaderCircle, MoreHorizontal, Pencil, Pin, RefreshCw, ScrollText, Share2, Terminal, Trash2, Wrench, X } from "lucide-react";
 import {
   IS_MAC,
   isEditableTarget,
@@ -161,12 +161,17 @@ interface ResearchDocumentProps {
   onPublicationBindingChange: (binding: PublicationBinding) => void;
   /** Show held-⌘ shortcut badges (the ⌘J follow-ups hint). */
   shortcutHintsShown: boolean;
-  /** Workspace-level back/forward (Recent Activity ↔ documents). Used when
+  /** Workspace-level back/forward (Feed ↔ Recent Activity ↔ documents). Used when
    * this tree's own visit stack has nowhere left to go. */
   workspaceCanGoBack?: boolean;
   workspaceCanGoForward?: boolean;
   onWorkspaceBack?: () => void;
   onWorkspaceForward?: () => void;
+  /** Pin/unpin this question in the Research feed's top Pinned dock. */
+  pinned?: boolean;
+  onTogglePin?: () => void;
+  /** Returns directly to the Research feed. */
+  onBackToFeed?: () => void;
 }
 
 // The backend caps snapshots at 64MB, which is still far beyond what markdown
@@ -1252,16 +1257,13 @@ const ResearchAnswerPane = memo(function ResearchAnswerPane({
                     windowed-off turns, whose expander already renders directly
                     above this footer under the same condition. */}
                 {view.hasTranscriptActivity && !view.showFullTrace ? (
-                  <>
-                    {" · "}
-                    <button
-                      type="button"
-                      className="control-button research-hidden-highlights-reveal"
-                      onClick={() => onShowFullTrace(node.id)}
-                    >
-                      Show full transcript
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    className="control-button research-hidden-highlights-reveal"
+                    onClick={() => onShowFullTrace(node.id)}
+                  >
+                    Show full transcript
+                  </button>
                 ) : null}
               </span>
             ) : null}
@@ -1670,6 +1672,9 @@ function ResearchDocument({
   workspaceCanGoForward = false,
   onWorkspaceBack,
   onWorkspaceForward,
+  pinned = false,
+  onTogglePin,
+  onBackToFeed,
 }: ResearchDocumentProps) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // Browser-style visit history for the header's back/forward controls, reset
@@ -2625,7 +2630,7 @@ function ResearchDocument({
   const selectNodeRef = useRef(selectNode);
   selectNodeRef.current = selectNode;
 
-  const canGoBack = historyCanGoBack(history) || workspaceCanGoBack;
+  const canGoBack = historyCanGoBack(history) || workspaceCanGoBack || Boolean(onBackToFeed);
   const canGoForward = historyCanGoForward(history) || workspaceCanGoForward;
 
   const goBack = useCallback(() => {
@@ -2635,8 +2640,12 @@ function ResearchDocument({
       setHistory(step.history);
       return;
     }
-    onWorkspaceBack?.();
-  }, [applySelection, history, onWorkspaceBack]);
+    if (workspaceCanGoBack && onWorkspaceBack) {
+      onWorkspaceBack();
+      return;
+    }
+    onBackToFeed?.();
+  }, [applySelection, history, onBackToFeed, onWorkspaceBack, workspaceCanGoBack]);
 
   const goForward = useCallback(() => {
     const step = researchHistoryForward(history);
@@ -2658,16 +2667,25 @@ function ResearchDocument({
   // are ignored while typing so the follow-up composer keeps word-wise motion.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isEditableTarget(event.target)) {
+      if (event.defaultPrevented) {
+        return;
+      }
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="menu"], [role="listbox"], .modal-backdrop, .popover-surface',
+        )
+      ) {
         return;
       }
       const primary = event.metaKey || event.ctrlKey;
+      const editable = isEditableTarget(event.target);
       let handler: (() => void) | null = null;
       if (primary && !event.altKey && !event.shiftKey && event.code === "BracketLeft") {
         handler = goBack;
       } else if (primary && !event.altKey && !event.shiftKey && event.code === "BracketRight") {
         handler = goForward;
       } else if (
+        !editable &&
         event.altKey &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -2676,6 +2694,7 @@ function ResearchDocument({
       ) {
         handler = goBack;
       } else if (
+        !editable &&
         event.altKey &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -4801,9 +4820,9 @@ function ResearchDocument({
     }
     if (result.removedHighlightCount > 0) {
       onToast(
-        `Document updated · ${result.removedHighlightCount.toLocaleString()} highlight${
+        `Document updated (${result.removedHighlightCount.toLocaleString()} highlight${
           result.removedHighlightCount === 1 ? "" : "s"
-        } removed`,
+        } removed)`,
       );
     } else {
       onToast("Document updated");
@@ -4839,7 +4858,16 @@ function ResearchDocument({
       : onRetryDetail;
     const headerTitle = detail?.tree.title ?? treeTitle ?? "Loading research…";
     return (
-      <ResearchDocumentFrame title={headerTitle}>
+      <ResearchDocumentFrame
+        title={headerTitle}
+        canGoBack={workspaceCanGoBack}
+        canGoForward={workspaceCanGoForward}
+        backTitle={`Back (${IS_MAC ? "⌘[" : "Ctrl+["})`}
+        forwardTitle={`Forward (${IS_MAC ? "⌘]" : "Ctrl+]"})`}
+        onBack={onWorkspaceBack}
+        onForward={onWorkspaceForward}
+        onBackToFeed={onBackToFeed}
+      >
         <div className="research-placeholder">
           {placeholderError ? null : (
             <LoaderCircle className="research-spinner" size={24} aria-hidden="true" />
@@ -5340,6 +5368,17 @@ function ResearchDocument({
               onForward={goForward}
             />
             <div className="research-breadcrumb" aria-label="Research path">
+              {onBackToFeed ? (
+                <span key="research-feed-root">
+                  <button
+                    className="control-button"
+                    type="button"
+                    onClick={onBackToFeed}
+                  >
+                    Research
+                  </button>
+                </span>
+              ) : null}
               {breadcrumbDisplay.map((entry, displayIndex) =>
                 entry.kind === "ellipsis" ? (
                   <span key="ellipsis">
@@ -5353,7 +5392,7 @@ function ResearchDocument({
                   </span>
                 ) : (
                   <span key={entry.node.id}>
-                    {displayIndex > 0 ? (
+                    {displayIndex > 0 || onBackToFeed ? (
                       <span className="research-breadcrumb-separator">/</span>
                     ) : null}
                     <button
@@ -5380,14 +5419,29 @@ function ResearchDocument({
             ) : null}
             {threadLength > 1 || legacyFollowupCount > 0 ? (
               <span className="research-document-followup-count">
-                {threadLength > 1
-                  ? `${threadLength} in thread${
-                      branchCount > 0
-                        ? ` · ${branchCount} ${branchCount === 1 ? "branch" : "branches"}`
-                        : ""
-                    }`
-                  : `${legacyFollowupCount} ${legacyFollowupCount === 1 ? "follow-up" : "follow-ups"}`}
+                {threadLength > 1 ? (
+                  <>
+                    <span>{`${threadLength} in thread`}</span>
+                    {branchCount > 0 ? (
+                      <span>{`${branchCount} ${branchCount === 1 ? "branch" : "branches"}`}</span>
+                    ) : null}
+                  </>
+                ) : (
+                  `${legacyFollowupCount} ${legacyFollowupCount === 1 ? "follow-up" : "follow-ups"}`
+                )}
               </span>
+            ) : null}
+            {!archived && onTogglePin ? (
+              <button
+                type="button"
+                className={`control-button research-trace-toggle${pinned ? " is-active" : ""}`}
+                aria-pressed={pinned}
+                title={pinned ? "Unpin question" : "Pin question"}
+                aria-label={pinned ? "Unpin question" : "Pin question"}
+                onClick={onTogglePin}
+              >
+                <Pin size={14} aria-hidden="true" />
+              </button>
             ) : null}
             {selectedView?.hasTranscriptActivity && selectedNodeId ? (
               <button

@@ -8,11 +8,6 @@ export const SITE_TITLE = "qmux — The queueing terminal multiplexer";
 export const SITE_DESCRIPTION =
   "qmux is a macOS desktop terminal with a native control plane for AI coding agents.";
 
-export interface Feature {
-  name: string;
-  copy: string;
-}
-
 export interface SupportedAgent {
   id: "claude" | "codex" | "opencode" | "grok" | "muse" | "pi" | "cursor" | "devin" | "antigravity";
   label: string;
@@ -29,65 +24,4 @@ export const SUPPORTED_AGENTS: SupportedAgent[] = [
   { id: "cursor", label: "Cursor" },
   { id: "devin", label: "Devin" },
   { id: "antigravity", label: "Antigravity" },
-];
-
-export const FEATURES: Feature[] = [
-  {
-    name: "Rich text transcripts",
-    copy:
-      "Easy-to-read transcripts with Markdown, tables, code, diagrams, and interactive visualization attachments. Background notifications, environment updates, and skill instructions collapse out of the way.",
-  },
-  {
-    name: "Cross-agent queueing",
-    copy: "Queue up follow-ups while an agent works. Edit, reorder, remix work between panes.",
-  },
-  {
-    name: "Automatic recovery",
-    copy: "Agents and tab groups automatically respawn on restart.",
-  },
-  {
-    name: "Managed remote terminals",
-    copy:
-      "Run shells and supported agents over SSH; tmux keeps the remote process alive through disconnects.",
-  },
-  {
-    name: "Session forking",
-    copy: "Fork sessions while they work, and open a worktree from the tab menu.",
-  },
-  {
-    name: "Based on libghostty",
-    copy: "Fast and responsive, with a real libghostty terminal, rendered natively using Metal.",
-  },
-  {
-    name: "Artifacts and previews",
-    copy: "Open Markdown, images, and local files without leaving qmux.",
-  },
-  {
-    name: "Vertical tabs and splits",
-    copy: "Organize terminal and agent panes with vertical tabs and flexible split layouts.",
-  },
-  {
-    name: "Prompt library",
-    copy: "Reuse Markdown prompts globally or per project.",
-  },
-  {
-    name: "Journal",
-    copy: "A feed of current and past notifications, with unread marks and overlay toasts you can mute.",
-  },
-  {
-    name: "Research trees",
-    copy: "Explore questions in branching research trees and publish browsable results.",
-  },
-  {
-    name: "Built-in browser",
-    copy: "Open normal URLs in the native browser beside the terminal. A tab badge shows where a browser is open before you switch.",
-  },
-  {
-    name: "Keyboard-first",
-    copy: "Launch agents, navigate tabs, and manage panes without a mouse.",
-  },
-  {
-    name: "Open source",
-    copy: "Fully open-source and local-first, under the MIT license.",
-  },
 ];

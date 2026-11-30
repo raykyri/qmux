@@ -36,6 +36,9 @@ export const MOCKUP_CSS = `
   --text-subtle: #7f8884;
   --text-disabled: #797d80;
   --text-heading: #f4f3ec;
+  --text-dim: #5a615e;
+  --text-max: #ffffff;
+  --text-on-accent: #0f1413;
   --placeholder-color: #6b726d;
   --control-fg: var(--text-strong);
   --control-fg-muted: #b9c0bc;
@@ -49,6 +52,7 @@ export const MOCKUP_CSS = `
   --status-info-bg: rgba(109, 167, 236, 0.08);
   --status-success-fg: #81c784;
   --status-attention-fg: #e0796d;
+  --status-failed-fg: #d98787;
   --pane-status-active-dot: #5fb89f;
   --danger-fg-strong: #ffb4a3;
   --danger-bg: #2c1a17;
@@ -58,10 +62,14 @@ export const MOCKUP_CSS = `
 
   --surface-border-subtle: rgba(255, 255, 255, 0.075);
   --surface-border-default: rgba(255, 255, 255, 0.12);
+  --surface-border-overlay-strong: rgba(255, 255, 255, 0.16);
   --surface-border-faint: rgba(255, 255, 255, 0.06);
   --surface-fill-subtle: rgba(255, 255, 255, 0.05);
   --surface-fill-faint: rgba(255, 255, 255, 0.03);
   --surface-fill-hover: rgba(255, 255, 255, 0.06);
+  --surface-fill-medium: rgba(255, 255, 255, 0.085);
+  --surface-highlight: rgba(255, 255, 255, 0.05);
+  --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.25);
   --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.45);
   --sidebar-switcher-bg: rgba(0, 0, 0, 0.18);
   --sidebar-switcher-hover-bg: rgba(255, 255, 255, 0.045);
@@ -70,12 +78,14 @@ export const MOCKUP_CSS = `
   --sidebar-group-bg: rgba(255, 255, 255, 0.013);
 
   /* green-blob (the default application theme) */
+  --left-pane-bg: #101314;
   --terminal-pane-bg: #111315;
   --right-pane-bg: #171b1d;
   --workspace-bg: #17191b;
   --research-workspace-bg: #151719;
   --research-sidebar-hover-bg: #1b1f21;
   --field-bg: #111315;
+  --panel-bg: #191d1f;
   --chrome-header-bg: #14171a;
   --content-card-bg: #1d2224;
   --transcript-code-bg: #111416;
@@ -93,6 +103,7 @@ export const MOCKUP_CSS = `
   --control-bg: #24282b;
   --control-bg-hover: #2c3134;
   --control-border: #3a3d3f;
+  --control-border-hover: #495054;
   --control-border-hover-accent: #4a5d56;
   --focus-ring: #6cae9d;
   --popover-bg: #1d2224;
@@ -163,6 +174,154 @@ export const MOCKUP_CSS = `
   }
 }
 
+/* Light appearance toggled from the top-left titlebar Sun/Moon icon link.
+   Matches green-blob light tokens from src/styles/tokens.css. */
+.app-mockup[data-appearance="light"] {
+  color-scheme: light;
+  --text-primary: #23282a;
+  --text-strong: #15191a;
+  --text-secondary: #4a5350;
+  --text-body-soft: #33393b;
+  --text-muted: #6b746f;
+  --text-tertiary: #5c655f;
+  --text-activity: #6a736e;
+  --text-faint: #7d8581;
+  --text-interactive: #1c2123;
+  --text-subtle: #6e7772;
+  --text-disabled: #8f9693;
+  --text-heading: #121617;
+  --text-dim: #9aa19d;
+  --text-max: #000000;
+  --text-on-accent: #ffffff;
+  --placeholder-color: #8e958f;
+  --control-fg: var(--text-strong);
+  --control-fg-muted: #4e5754;
+
+  --status-active-fg: #9a6b12;
+  --status-active-border: rgba(154, 107, 18, 0.42);
+  --status-pending-fg: #767f7a;
+  --status-warning-fg: #9a6f16;
+  --status-info-fg: #2a6fc0;
+  --status-info-bg: rgba(42, 111, 192, 0.08);
+  --status-success-fg: #2f8a4d;
+  --status-attention-fg: #c0563f;
+  --status-failed-fg: #b5484a;
+  --pane-status-active-dot: #2f9c7d;
+  --danger-fg-strong: #7a2418;
+  --danger-bg: #fdeae6;
+  --danger-bg-hover: #fbdcd5;
+  --danger-border: #e3a79b;
+  --split-border-active: rgba(154, 107, 18, 0.85);
+
+  --surface-border-subtle: rgba(0, 0, 0, 0.08);
+  --surface-border-default: rgba(0, 0, 0, 0.12);
+  --surface-border-overlay-strong: rgba(0, 0, 0, 0.14);
+  --surface-border-faint: rgba(0, 0, 0, 0.06);
+  --surface-fill-subtle: rgba(0, 0, 0, 0.04);
+  --surface-fill-faint: rgba(0, 0, 0, 0.025);
+  --surface-fill-hover: rgba(0, 0, 0, 0.05);
+  --surface-fill-medium: rgba(0, 0, 0, 0.08);
+  --surface-highlight: rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 4px 12px rgba(20, 24, 26, 0.12);
+  --shadow-inset: inset 0 1px 3px rgba(20, 24, 26, 0.1);
+  --sidebar-switcher-bg: rgba(0, 0, 0, 0.05);
+  --sidebar-switcher-hover-bg: rgba(0, 0, 0, 0.045);
+  --sidebar-switcher-active-bg: rgba(0, 0, 0, 0.09);
+  --sidebar-group-bg: rgba(0, 0, 0, 0.015);
+
+  --left-pane-bg: #f0f2f1;
+  --terminal-pane-bg: #f7f8f7;
+  --right-pane-bg: #fbfcfb;
+  --workspace-bg: #f4f6f5;
+  --research-workspace-bg: #f6f7f6;
+  --research-sidebar-hover-bg: #eaedec;
+  --field-bg: #ffffff;
+  --panel-bg: #f0f2f1;
+  --chrome-header-bg: #f1f3f2;
+  --content-card-bg: #ffffff;
+  --transcript-code-bg: #f3f5f4;
+  --surface-divider: #dde2df;
+  --surface-border-strong: #cfd6d3;
+  --chrome-control-bg: rgba(241, 243, 242, 0.9);
+  --chrome-control-bg-hover: rgba(228, 232, 230, 0.95);
+  --accent-color: #1f8a6f;
+  --accent-shadow: rgba(31, 138, 111, 0.3);
+  --accent-strong: #176e58;
+  --content-inset-bg: #f1f3f2;
+  --queued-turn-border: #c2ccc8;
+  --home-cascade-card-border: #d5dbd8;
+  --home-cascade-current-bg: #eef1ef;
+  --control-bg: #eef1f0;
+  --control-bg-hover: #e4e8e6;
+  --control-border: #cfd5d2;
+  --control-border-hover: #bcc4c0;
+  --control-border-hover-accent: #9fc2b6;
+  --focus-ring: #1f8a6f;
+  --popover-bg: #ffffff;
+  --popover-item-hover-bg: #eaedec;
+  --popover-shadow: 0 10px 28px rgba(20, 24, 26, 0.16);
+  --dialog-border: #c6cdca;
+  --dialog-shadow: 0 22px 70px rgba(20, 24, 26, 0.22);
+  --context-menu-bg: #ffffff;
+  --context-menu-shadow:
+    0 0 0 0.5px rgba(20, 24, 26, 0.14),
+    0 12px 32px rgba(20, 24, 26, 0.14);
+}
+
+.app-mockup[data-appearance="light"] .mock-terminal-screen {
+  color: #23282a;
+}
+
+.app-mockup[data-appearance="light"] .mock-terminal::before {
+  background: linear-gradient(to bottom, var(--terminal-pane-bg) 30%, rgba(247, 248, 247, 0));
+}
+
+.app-mockup[data-appearance="light"] .mock-terminal::after {
+  background: linear-gradient(to right, rgba(247, 248, 247, 0), var(--terminal-pane-bg));
+}
+
+.app-mockup[data-appearance="light"] .tt-strong { color: #15191a; }
+.app-mockup[data-appearance="light"] .tt-command { color: #1f7a44; }
+.app-mockup[data-appearance="light"] .tt-argument { color: #196b85; }
+.app-mockup[data-appearance="light"] .tt-string { color: #8c6412; }
+.app-mockup[data-appearance="light"] .tt-path { color: #2b5c8f; }
+.app-mockup[data-appearance="light"] .tt-dim { color: #6e7772; }
+
+.app-mockup[data-appearance="light"] .pane-group-name {
+  color: var(--text-strong);
+}
+
+.app-mockup[data-appearance="light"] .pane-tab-row.is-selected .pane-tab {
+  --pane-tab-status-bg: #e4e8e6;
+  color: var(--text-max);
+}
+
+.app-mockup[data-appearance="light"] .pane-tab {
+  --pane-tab-status-bg: #e9eceb;
+}
+
+.app-mockup[data-appearance="light"] .turn-sidebar-input {
+  background: linear-gradient(to top, var(--right-pane-bg) 88%, rgba(251, 252, 251, 0));
+}
+
+.app-mockup[data-appearance="light"] .prompt-library-menu,
+.app-mockup[data-appearance="light"] .notification-journal-menu {
+  background: var(--popover-bg);
+}
+
+.app-mockup[data-appearance="light"] .research-prompt .turn-markdown,
+.app-mockup[data-appearance="light"] .research-followup-card > strong {
+  color: var(--text-heading);
+}
+
+.app-mockup[data-appearance="light"] .mock-research-mark.is-saved {
+  background: rgba(214, 178, 30, 0.22);
+}
+
+.app-mockup[data-appearance="light"] .mock-research-mark.is-anchor {
+  background: rgba(214, 178, 30, 0.28);
+}
+
 .app-mockup *,
 .app-mockup *::before,
 .app-mockup *::after {
@@ -230,10 +389,12 @@ export const MOCKUP_CSS = `
 .app-mockup .app-shell {
   /* The app's sidebar defaults to 268px and is user-resizable; 276px is just
      above the 270px threshold where it drops its action-button icons. */
+  --app-titlebar-height: 40px;
   --sidebar-width: 276px;
   --turn-pane-width: 420px;
   position: relative;
   display: grid;
+  grid-template-rows: var(--app-titlebar-height) minmax(0, 1fr);
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr) var(--turn-pane-width);
   height: 680px;
   max-height: calc(100vh - 4rem);
@@ -242,34 +403,207 @@ export const MOCKUP_CSS = `
   background: var(--workspace-bg);
 }
 
+/* Unified top titlebar spanning both Terminal and Research modes. Sits in row 1
+   so the top-center Terminal / Research pill holds identical coordinates across
+   switches and clears the macOS traffic lights inside the left grid track. */
+.app-mockup .app-titlebar {
+  grid-row: 1;
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: var(--app-titlebar-height);
+  padding: 0 11px 0 12px;
+  background: var(--chrome-header-bg);
+  border-bottom: 1px solid var(--surface-divider);
+  user-select: none;
+}
+
+.app-mockup .app-titlebar.is-mac .app-titlebar-left {
+  padding-left: 64px;
+}
+
+.app-mockup .app-titlebar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-mockup .app-titlebar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex: none;
+}
+
+.app-mockup .app-titlebar-icon-link {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.app-mockup .app-titlebar-icon-link[hidden] {
+  display: none;
+}
+
+.app-mockup .app-titlebar-icon-link.is-active {
+  color: var(--text-heading);
+  background: var(--sidebar-switcher-active-bg);
+}
+
+/* Sun shows in dark mode (click to switch to light); Moon shows in light mode. */
+.app-mockup:not([data-appearance="light"]) [data-mock-action="toggle-appearance"] .mock-icon-dark,
+.app-mockup[data-appearance="light"] [data-mock-action="toggle-appearance"] .mock-icon-light {
+  display: none;
+}
+
+/* Collapse/show left sidebar icon swap. */
+.app-mockup .app-shell:not(.is-sidebar-collapsed) [data-mock-action="toggle-sidebar"] .mock-icon-show-sidebar,
+.app-mockup .app-shell.is-sidebar-collapsed [data-mock-action="toggle-sidebar"] .mock-icon-hide-sidebar {
+  display: none;
+}
+
+.app-mockup .app-titlebar-center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.app-mockup .app-titlebar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.app-mockup .app-titlebar-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: clamp(148px, 18vw, 214px);
+  max-width: 100%;
+}
+
+.app-mockup .app-titlebar-search[hidden] {
+  display: none;
+}
+
+.app-mockup .app-titlebar-search-icon {
+  position: absolute;
+  left: 8px;
+  color: var(--text-subtle);
+  pointer-events: none;
+}
+
+.app-mockup .app-titlebar-search-placeholder,
+.app-mockup .app-titlebar-search-input {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  min-height: 0;
+  padding: 0 24px 0 27px;
+  border: 1px solid var(--surface-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--field-bg);
+  color: var(--placeholder-color);
+  font-family: var(--font-ui);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-mockup .app-titlebar-search-input {
+  display: block;
+  color: var(--text-primary);
+  outline: none;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.app-mockup .app-titlebar-search-input::placeholder {
+  color: var(--placeholder-color);
+}
+
+.app-mockup .app-titlebar-search-input:focus {
+  border-color: var(--focus-ring);
+}
+
+.app-mockup .app-titlebar-search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.app-mockup .app-titlebar-search-kbd {
+  position: absolute;
+  right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--surface-border-subtle);
+  border-radius: 3px;
+  color: var(--text-faint);
+  font-size: calc(10px + var(--font-ui-size-offset));
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.app-mockup .app-titlebar-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-subtle);
+  background: transparent;
+}
+
+.app-mockup .app-titlebar-search-clear[hidden] {
+  display: none;
+}
+
 .app-mockup .sidebar {
+  grid-row: 2;
   position: relative;
   display: flex;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   overflow: hidden;
-  padding: 32px 6px 12px;
+  padding: 7px 6px 12px;
   /* --left-pane-bg composited over --workspace-bg: the app gets this tint from
      macOS window vibrancy, which a web page has no equivalent for. */
-  background: #101314;
+  background: var(--left-pane-bg);
   border-right: 1px solid var(--surface-divider);
 }
 
-/* Positioned against the window, not the sidebar: macOS draws them over the
-   frameless window's top-left corner whether a sidebar is there or not. */
+/* Match the native traffic-light position. */
 .app-mockup .mock-traffic-lights {
   position: absolute;
-  top: 11px;
-  left: 13px;
-  z-index: 10;
+  top: 13.5px;
+  left: 9px;
+  z-index: 12;
   display: flex;
   gap: 8px;
 }
 
 .app-mockup .mock-traffic-light {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
 }
 
@@ -285,34 +619,6 @@ export const MOCKUP_CSS = `
   background: #28c840;
 }
 
-.app-mockup .sidebar-header-controls {
-  position: absolute;
-  top: 4px;
-  right: 10px;
-  display: flex;
-}
-
-.app-mockup .sidebar-header-button {
-  display: inline-flex;
-  width: 24px;
-  height: 24px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-md);
-  color: var(--text-muted);
-}
-
-.app-mockup .sidebar-header-controls.is-grouped > .sidebar-header-button:not(:last-child) {
-  border-top-right-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.app-mockup .sidebar-header-controls.is-grouped > .sidebar-header-button:not(:first-child) {
-  margin-left: -1px;
-  border-top-left-radius: 0;
-  border-bottom-left-radius: 0;
-}
-
 .app-mockup .sidebar-mode-toggle {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -324,22 +630,34 @@ export const MOCKUP_CSS = `
   background: var(--sidebar-switcher-bg);
 }
 
-/* The sidebar's own toggle becomes a real tablist once the research feature
+.app-mockup .sidebar-mode-toggle.is-titlebar {
+  margin: 0;
+  padding: 2.5px;
+  border-color: transparent;
+}
+
+/* The top-center toggle becomes a real tablist once the research feature
    runs, so every rule here has to survive the span-to-button swap. */
 .app-mockup .sidebar-mode-toggle > span,
 .app-mockup .sidebar-mode-toggle > button {
   display: flex;
   min-width: 0;
-  min-height: 27px;
+  min-height: 25px;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 0 8px;
+  padding: 0 11px;
   border: 0;
   border-radius: 5px;
-  color: #818a85;
+  color: var(--text-subtle);
   font-size: calc(13px + var(--font-ui-size-offset));
   background: transparent;
+  white-space: nowrap;
+}
+
+.app-mockup .sidebar-mode-toggle.is-titlebar > span,
+.app-mockup .sidebar-mode-toggle.is-titlebar > button {
+  min-width: 108px;
 }
 
 .app-mockup .sidebar-mode-toggle > span.is-selected,
@@ -347,6 +665,24 @@ export const MOCKUP_CSS = `
   color: var(--text-interactive);
   background: var(--sidebar-switcher-active-bg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+
+.app-mockup[data-appearance="light"] .sidebar-mode-toggle.is-titlebar > span.is-selected,
+.app-mockup[data-appearance="light"] .sidebar-mode-toggle.is-titlebar > button.is-selected {
+  background: var(--content-card-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.app-mockup .research-inline-spinner {
+  display: inline-grid;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  place-items: center;
+  color: var(--accent-color);
+  animation: mock-research-spin 0.9s linear infinite;
+  transform-origin: center;
 }
 
 .app-mockup .pane-list {
@@ -659,23 +995,15 @@ export const MOCKUP_CSS = `
 
 /* --- terminal --- */
 .app-mockup .mock-terminal {
-  /* With the sidebar gone the terminal owns the window's top-left corner, where
-     the traffic lights and the sidebar's restore control sit. Reserve a strip so
-     output starts below them instead of running under them. The padding is on
-     the pane, not the screen: overflow clips at the padding box, so a screen
-     with top padding would still paint its scrollback into the strip. */
+  grid-row: 2;
   --mock-chrome-strip: 0px;
   position: relative;
   display: flex;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   padding-top: var(--mock-chrome-strip);
   background: var(--terminal-pane-bg);
-}
-
-.app-mockup .app-shell.is-sidebar-collapsed .mock-terminal {
-  /* Clears the restore control, which ends at 36px. */
-  --mock-chrome-strip: 40px;
 }
 
 /* The pane is pinned to the terminal's tail, so the topmost row is cut mid-glyph
@@ -775,6 +1103,7 @@ export const MOCKUP_CSS = `
 
 /* --- turn-pane.css --- */
 .app-mockup .turn-pane {
+  grid-row: 2;
   position: relative;
   display: flex;
   min-width: 0;
@@ -795,46 +1124,29 @@ export const MOCKUP_CSS = `
   background: var(--right-pane-bg);
 }
 
-.app-mockup .turn-pane-header {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 3;
-  display: flex;
+.app-mockup .app-titlebar-right-controls,
+.app-mockup .turn-pane-header-controls {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--surface-divider);
-  background: var(--chrome-header-bg);
+  gap: 1px;
+  flex: none;
 }
 
 .app-mockup .turn-pane-session-control {
   position: relative;
-  display: flex;
-  align-items: center;
-  align-self: stretch;
-  flex: 1;
-  min-width: 0;
+  display: inline-flex;
 }
 
-.app-mockup .turn-pane-session {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: 12.5px;
+.app-mockup .app-titlebar [data-mock-titlebar-for][hidden] {
+  display: none;
 }
 
-.app-mockup .turn-pane-header-controls {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
+.app-mockup .app-titlebar .lucide:not(.app-titlebar-search-icon) {
+  translate: 0 -1px;
+}
+
+.app-mockup .app-titlebar .sidebar-mode-toggle.is-titlebar > :is(span, button) > svg {
+  translate: 0 0;
 }
 
 .app-mockup .turn-pane-header-button {
@@ -859,12 +1171,34 @@ export const MOCKUP_CSS = `
   box-shadow: var(--shadow-inset);
 }
 
-.app-mockup .mock-terminal-pip-toggle {
-  display: none;
+.app-mockup .app-titlebar .turn-pane-header-button {
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
 }
 
-.app-mockup .app-shell.is-transcript-expanded .mock-terminal-pip-toggle {
-  display: inline-flex;
+.app-mockup .app-titlebar .turn-pane-header-button.is-active {
+  background: var(--sidebar-switcher-active-bg);
+  color: var(--text-heading);
+}
+
+.app-mockup.is-interactive .app-titlebar .turn-pane-header-button:hover {
+  background: var(--sidebar-switcher-hover-bg);
+  color: var(--text-interactive);
+}
+.app-mockup.is-interactive .app-titlebar .turn-pane-header-button.is-active:hover {
+  background: var(--sidebar-switcher-active-bg);
+  color: var(--text-heading);
+}
+
+.app-mockup .app-titlebar .artifact-tray-badge {
+  top: -2px;
+  right: -2px;
 }
 
 .app-mockup .artifact-tray-badge {
@@ -893,7 +1227,7 @@ export const MOCKUP_CSS = `
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 50px 11px 132px 10px;
+  padding: 10px 11px 132px 10px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: auto;
@@ -1061,6 +1395,14 @@ export const MOCKUP_CSS = `
   text-align: left;
   text-transform: none;
   white-space: nowrap;
+}
+
+.app-mockup .menu-item.is-selected {
+  background: var(--popover-item-hover-bg);
+}
+
+.app-mockup [data-mock-menu-action="pin-user-message"] {
+  gap: 8px;
 }
 
 .app-mockup .turn-message-menu-label {
@@ -1398,6 +1740,14 @@ export const MOCKUP_CSS = `
   width: 220px;
 }
 
+.app-mockup .composer-menu-popover .menu-item {
+  gap: 10px;
+}
+
+.app-mockup .composer-menu-popover .menu-item > svg {
+  flex-shrink: 0;
+}
+
 .app-mockup .queue-button-group {
   display: inline-flex;
   align-items: center;
@@ -1457,42 +1807,50 @@ export const MOCKUP_CSS = `
   overflow: hidden;
 }
 
-/* Each pane's restore sits where that pane was, floating over the window: the
-   sidebar's past the traffic lights at top-left, the transcript's at top-right
-   where its header button was. Both are hidden until their pane is. */
-.app-mockup .mock-restore-left,
-.app-mockup .mock-restore-right {
+.app-mockup .terminal-pane-toolbar {
   position: absolute;
-  top: 6px;
-  z-index: 11;
+  top: 8px;
+  right: 12px;
+  z-index: 2;
+  display: flex;
+}
+
+.app-mockup .terminal-pane-toolbar > :not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.app-mockup .terminal-pane-toolbar > :not(:first-child) {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.app-mockup .app-shell:not(.is-right-collapsed) [data-mock-action="show-right"],
+.app-mockup .app-shell.is-right-collapsed [data-mock-action="hide-right"],
+.app-mockup .app-shell:not(.is-terminal-expanded) [data-mock-action="expand-terminal"] .mock-icon-collapse,
+.app-mockup .app-shell.is-terminal-expanded [data-mock-action="expand-terminal"] .mock-icon-expand {
   display: none;
-  width: 28px;
-  height: 28px;
-  backdrop-filter: blur(6px);
 }
-
-.app-mockup .mock-restore-left {
-  /* Clear of the traffic lights, which end at 57px. */
-  left: 74px;
+.app-mockup .app-shell.is-terminal-expanded .mock-terminal {
+  position: absolute;
+  top: var(--app-titlebar-height);
+  left: var(--sidebar-width);
+  right: 0;
+  bottom: 0;
+  z-index: 8;
 }
-
-.app-mockup .mock-restore-right {
-  right: 10px;
+.app-mockup .turn-timeline[data-mock-pinned-user="true"] > .role-user {
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
-
-.app-mockup:has(.app-shell.is-sidebar-collapsed) .mock-restore-left,
-.app-mockup:has(.app-shell.is-right-collapsed) .mock-restore-right {
-  display: inline-flex;
-}
-
 
 /* ------------------------------------------------------------------ */
 /* The expanded transcript. It leaves the grid and covers everything right of
-   the sidebar, exactly as the app does, and the timeline collapses to a
-   centred reading column rather than running the full width. */
+   the sidebar beneath the unified titlebar, exactly as the app does, and the
+   timeline collapses to a centred reading column rather than running full width. */
 .app-mockup .app-shell.is-transcript-expanded .turn-pane {
   position: absolute;
-  top: 0;
+  top: var(--app-titlebar-height);
   right: 0;
   bottom: 0;
   left: var(--sidebar-width);
@@ -1534,16 +1892,6 @@ export const MOCKUP_CSS = `
   margin: 0 auto;
 }
 
-/* The expanded transcript already owns the full window when the sidebar is
-   collapsed, so keep its header clear of the traffic lights. */
-.app-mockup
-  .app-shell.is-sidebar-collapsed.is-transcript-expanded
-  .turn-pane-session-control,
-.app-mockup:has(.app-shell.is-sidebar-collapsed.is-transcript-expanded)
-  .mock-restore-left {
-  display: none;
-}
-
 /* Same icon convention as the sidebar groups: -expand shows the action, and
    -collapse shows the way back. */
 .app-mockup .app-shell:not(.is-transcript-expanded) [data-mock-action="expand-transcript"] .mock-icon-collapse,
@@ -1577,7 +1925,7 @@ export const MOCKUP_CSS = `
 .app-mockup .prompt-library-menu,
 .app-mockup .notification-journal-menu {
   position: absolute;
-  top: 46px;
+  top: 6px;
   right: 10px;
   z-index: 13;
   display: flex;
@@ -1922,7 +2270,7 @@ export const MOCKUP_CSS = `
 /* Artifact tray (artifact-tray.css): a small card under the header's paperclip. */
 .app-mockup .artifact-tray {
   position: absolute;
-  top: 48px;
+  top: 8px;
   right: 8px;
   z-index: 12;
   display: flex;
@@ -2042,13 +2390,13 @@ export const MOCKUP_CSS = `
   font-size: 10px;
 }
 
-/* Browser overlay (browser.css): floats over the terminal, inset from the
-   window and clear of the turn pane. */
+/* Browser overlay (browser.css): floats over the terminal beneath the 40px
+   titlebar, inset from the window and clear of the turn pane. */
 .app-mockup .browser-overlay {
   position: absolute;
-  top: 20px;
+  top: calc(var(--app-titlebar-height) + 12px);
   right: calc(var(--turn-pane-width) + 20px);
-  height: calc(100% - 70px);
+  height: calc(100% - var(--app-titlebar-height) - 32px);
   left: calc(var(--sidebar-width) + 24px);
   z-index: 8;
   display: flex;
@@ -2578,13 +2926,13 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   place-items: center;
   justify-self: end;
   padding: 0 4px;
-  border: 1px solid rgba(170, 180, 174, 0.4);
+  border: 1px solid var(--surface-border-default);
   border-radius: var(--radius-sm);
-  color: #aeb7b2;
+  color: var(--text-muted);
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--surface-fill-faint);
   box-shadow: inset 0 -1px 0 var(--surface-border-faint);
 }
 
@@ -2624,267 +2972,66 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 /* ------------------------------------------------------------------ */
-/* Research mode (research.css + journal.css). The sidebar's second list and
-   the stage it opens ship inside the same window as the terminal ones, so the
-   mode toggle is a class on the shell plus a hidden flip: no layout is rebuilt
-   and nothing is fetched. Without the script the replica is simply whichever
-   mode the server rendered. */
-.app-mockup .mock-sidebar-list {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.app-mockup .mock-sidebar-list[hidden] {
-  display: none;
-}
-
-.app-mockup .sidebar.is-research-mode {
-  gap: 0;
-}
-
-/* Keep the fixed controls where they were while the space around the research
-   list moves inside its own scroll area. The 14px stack gap collapses with the
-   folder switcher's 6px top margin. */
-.app-mockup .sidebar.is-research-mode .sidebar-mode-toggle {
-  margin-bottom: 14px;
-}
-
-.app-mockup .research-folder-switcher {
-  display: none;
-  position: relative;
-  margin: 6px 4px 0;
-}
-
-.app-mockup .sidebar.is-research-mode .research-folder-switcher {
-  display: block;
-}
-
-.app-mockup .research-folder-trigger {
-  display: flex;
+/* Research mode (research.css + journal.css). Research mode is a full-canvas
+   sidebar-free editorial stream of questions with a responsive Right Pinned
+   Rail (collapsing to a horizontal top dock on compact widths) plus the full
+   document and Recent Activity views behind it. Both Terminal and Research
+   stages ship inside the same window behind the unified top titlebar. */
+.app-mockup .research-folder-switcher.is-titlebar {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 28px;
-  padding: 6px 8px 7px;
-  border: 1px solid var(--surface-border-subtle);
-  border-radius: 7px;
-  color: var(--control-fg-muted);
-  font-size: calc(13px + var(--font-ui-size-offset));
-  text-align: left;
-  background: var(--surface-fill-faint);
-}
-
-.app-mockup .research-folder-trigger-copy {
-  display: flex;
-  flex: 1;
+  position: relative;
+  margin: 0;
   min-width: 0;
-  flex-direction: column;
-  gap: 1px;
+  max-width: 100%;
 }
 
-.app-mockup .research-folder-trigger-name {
+.app-mockup .research-folder-switcher.is-titlebar[hidden] {
+  display: none;
+}
+
+.app-mockup .research-folder-switcher.is-titlebar .research-folder-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  max-width: min(190px, 100%);
+  min-height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+.app-mockup .research-folder-switcher.is-titlebar .research-folder-trigger-name {
   min-width: 0;
   overflow: hidden;
   color: var(--text-interactive);
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.app-mockup .research-folder-path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--placeholder-color);
-  font-size: calc(12px + var(--font-ui-size-offset));
-  font-weight: 400;
-  line-height: 1;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.app-mockup .research-folder-trigger > svg:last-child {
+.app-mockup .research-folder-switcher.is-titlebar .research-folder-trigger > svg {
   flex: none;
   color: var(--text-subtle);
 }
 
-.app-mockup .sidebar.is-research-mode .pane-list {
-  padding-block: 14px;
-}
-
-/* Each mode keeps its own launchers; the shell's class picks one. */
-.app-mockup [data-mock-actions-for="research"] {
-  display: none;
-}
-
-.app-mockup .app-shell.is-research-mode [data-mock-actions-for="terminal"] {
-  display: none;
-}
-
-.app-mockup .app-shell.is-research-mode [data-mock-actions-for="research"] {
-  display: grid;
-}
-
-/* The research stage takes everything right of the sidebar: this mode has no
-   terminal and no turn pane. */
+/* Research mode takes the full row-2 canvas: no sidebar, terminal, or turn pane. */
 .app-mockup .app-shell.is-research-mode {
-  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--research-workspace-bg);
 }
 
+.app-mockup .app-shell.is-research-mode > .sidebar,
 .app-mockup .app-shell.is-research-mode > .mock-terminal,
 .app-mockup .app-shell.is-research-mode > .turn-pane,
 .app-mockup .app-shell.is-research-mode > .browser-overlay {
   display: none;
-}
-
-/* The tab is an ordinary research row (same nesting, same metrics); it only
-   needs the gap that separates it from the Research heading below. */
-/* The tab is an ordinary research row (same nesting, same metrics); it only
-   needs the gap that separates it from the Research heading below. */
-.app-mockup .journal-sidebar-row {
-  width: calc(100% - 14px);
-  margin-inline: 7px;
-  margin-bottom: 8px;
-}
-
-.app-mockup .research-sidebar-section {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 7px 7px 5px;
-  /* Reserve the scrollbar whether or not it is needed, so opening a folder
-     never shifts the list's icons sideways. */
-  scrollbar-gutter: stable;
-}
-
-.app-mockup .research-sidebar-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 24px;
-  padding: 0 6px;
-  color: var(--text-subtle);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.app-mockup .research-sidebar-heading .control-button {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  min-height: 0;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  color: inherit;
-  background: transparent;
-}
-
-/* Starred research sits above the rest of the list; the space below it is the
-   only divider. */
-.app-mockup .research-sidebar-starred {
-  margin-bottom: 16px;
-}
-
-.app-mockup .research-sidebar-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  padding-right: 3px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--control-fg-muted);
-  font-size: 13px;
-  text-align: left;
-  background: transparent;
-}
-
-/* Selected mirrors the terminal sidebar's pane tabs, so the two modes read as
-   one control set. */
-.app-mockup .research-sidebar-row.is-selected {
-  color: #ffffff;
-  background: var(--control-bg-hover);
-}
-
-.app-mockup .research-sidebar-row.is-archived {
-  color: #89918d;
-}
-
-.app-mockup .research-sidebar-select {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 6px;
-  align-items: start;
-  justify-content: start;
-  min-width: 0;
-  min-height: 0;
-  flex: 1;
-  padding: 4px 4px 4px 8px;
-  border: 0;
-  border-radius: var(--radius-md);
-  color: inherit;
-  font-size: inherit;
-  text-align: left;
-  background: transparent;
-}
-
-.app-mockup .research-sidebar-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 3px;
-}
-
-/* Titles are raw prompts and often long; two clamped lines keep the list
-   scannable without capping what a row can hold. */
-.app-mockup .research-sidebar-title {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-}
-
-.app-mockup .research-sidebar-title-text {
-  display: -webkit-box;
-  min-width: 0;
-  overflow: hidden;
-  flex: 1;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.app-mockup .research-sidebar-doc-icon,
-.app-mockup .research-sidebar-folder-icon {
-  flex: none;
-  margin-top: 2px;
-  margin-right: 5px;
-  color: #8f9893;
-  transform: translateY(1px);
-}
-
-/* A live run reads as activity rather than a count. */
-.app-mockup .research-sidebar-spinner {
-  display: inline-grid;
-  width: 14px;
-  height: 14px;
-  align-self: center;
-  flex: none;
-  place-items: center;
-  color: var(--accent-color);
-  animation: mock-research-spin 0.9s linear infinite;
-  transform-origin: center;
 }
 
 @keyframes mock-research-spin {
@@ -2893,119 +3040,611 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   }
 }
 
-/* Overlaid on the row's corner rather than held in the grid, so the tag never
-   steals width from the title. */
-.app-mockup .research-sidebar-unseen {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  padding: 1px 5px;
-  border-radius: 999px;
-  color: #b8cfea;
-  font-size: 9px;
-  font-weight: 700;
-  text-align: center;
-  text-transform: uppercase;
-  background: rgba(90, 130, 178, 0.16);
-}
-
-/* Overlays the row's trailing edge so the trigger never steals title width. It
-   appears on hover, which only the enhanced replica can be. */
-.app-mockup .research-sidebar-menu-trigger {
-  position: absolute;
-  top: 0;
-  right: 4px;
-  bottom: 0;
-  z-index: 2;
-  display: none;
-  width: 22px;
-  height: 22px;
-  min-height: 0;
-  margin-block: auto;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  color: var(--text-subtle);
-  background: var(--research-sidebar-hover-bg);
-}
-
-.app-mockup .research-sidebar-row.is-selected .research-sidebar-menu-trigger {
-  background: var(--control-bg-hover);
-}
-
-.app-mockup .research-sidebar-folder-row {
-  color: var(--control-fg-muted);
-}
-
-.app-mockup .research-sidebar-folder-collapse {
-  display: grid;
-  width: 20px;
-  height: 22px;
-  min-height: 0;
-  flex: none;
-  place-items: center;
-  margin-left: 2px;
-  padding: 0;
-  border: 0;
-  color: var(--text-subtle);
-  background: transparent;
-}
-
-.app-mockup .research-sidebar-folder-collapse .lucide {
-  transform: rotate(90deg);
-  transform-origin: center;
-  transform-box: fill-box;
-  transition: transform var(--transition-fast);
-}
-
-.app-mockup .research-sidebar-folder.is-collapsed .research-sidebar-folder-collapse .lucide {
-  transform: rotate(0deg);
-}
-
-/* Shares the row's grid; only the tone differs. */
-.app-mockup .research-sidebar-folder-heading {
-  padding-left: 2px;
-  font-weight: 500;
-}
-
-.app-mockup .research-sidebar-folder-count {
-  flex: none;
-  margin-left: 0.5em;
-  color: #747d79;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-/* Members indent past the folder header's own icon. Every folder ships its
-   members whatever its state; collapsing only stops showing them, so the
-   script can open one without fetching anything. */
-.app-mockup .research-sidebar-row.is-folder-member {
-  width: calc(100% - 22px);
-  margin-left: 22px;
-}
-
-.app-mockup .research-sidebar-folder.is-collapsed .research-sidebar-row.is-folder-member {
-  display: none;
-}
-
-/* --- research document --- */
+/* --- research workspace & editorial stream feed --- */
 .app-mockup .research-workspace {
+  grid-row: 2;
+  grid-column: 1 / -1;
   display: none;
   width: 100%;
   height: 100%;
+  min-width: 0;
   min-height: 0;
-  color: #dfe3df;
+  color: var(--text-body-soft);
   background: var(--research-workspace-bg);
-  /* One size for the answer meta line, the follow-up cards, and the composer,
-     so the document's secondary text stays uniform. */
   --research-meta-font-size: calc(13px + var(--font-ui-size-offset));
 }
 
 .app-mockup .app-shell.is-research-mode > .research-workspace {
-  display: block;
+  display: flex;
+  flex-direction: column;
 }
 
+.app-mockup .research-feed-scroll {
+  container-type: inline-size;
+  container-name: research-feed;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.app-mockup .research-feed-scroll[hidden] {
+  display: none;
+}
+
+.app-mockup .research-feed-column {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "composer"
+    "pinned"
+    "stream";
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: 24px 28px 64px;
+}
+
+.app-mockup .research-feed-composer-wrap {
+  grid-area: composer;
+  min-width: 0;
+  margin-bottom: 22px;
+}
+
+.app-mockup .command-launcher.new-research-launcher {
+  position: relative;
+  width: 100%;
+  border: 1px solid var(--control-border);
+  border-radius: 14px;
+  background: var(--panel-bg);
+  box-shadow: inset 0 1px 0 var(--surface-highlight);
+  overflow: hidden;
+}
+
+.app-mockup .new-research-composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-mockup .command-launcher-input,
+.app-mockup textarea.command-launcher-input {
+  display: block;
+  width: 100%;
+  min-height: 98px;
+  max-height: 170px;
+  margin: 0;
+  padding: 14px 16px 46px 16px;
+  border: 0;
+  background: transparent;
+  color: var(--placeholder-color);
+  font-family: var(--font-ui);
+  font-size: var(--fs-input);
+  line-height: 1.5;
+  resize: none;
+}
+
+.app-mockup textarea.command-launcher-input {
+  color: var(--text-strong);
+  outline: none;
+  cursor: text;
+}
+
+.app-mockup textarea.command-launcher-input::placeholder {
+  color: var(--placeholder-color);
+  opacity: 1;
+}
+
+.app-mockup .command-launcher-overlay {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.app-mockup .command-launcher-overlay-group,
+.app-mockup .command-launcher-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  pointer-events: auto;
+}
+
+.app-mockup .launcher-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: var(--radius-lg);
+  color: var(--text-secondary);
+  font-size: calc(12.5px + var(--font-ui-size-offset));
+}
+
+.app-mockup .launcher-select-trigger svg {
+  color: var(--text-subtle);
+}
+
+.app-mockup .command-launcher-send.new-research-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: var(--control-h-md);
+  padding: 0 13px;
+  border: 1px solid var(--control-border);
+  border-radius: 999px;
+  background: var(--control-bg);
+  color: var(--accent-color);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Pinned questions dock: top grid on compact widths, sticky right rail on wide layouts. */
+.app-mockup .research-pinned-dock {
+  grid-area: pinned;
+  min-width: 0;
+  margin-bottom: 22px;
+}
+
+.app-mockup .research-pinned-dock[hidden] {
+  display: none;
+}
+
+.app-mockup .research-pinned-dock-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 9px;
+  color: var(--text-subtle);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.app-mockup .research-pinned-dock-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+  gap: 10px;
+}
+
+.app-mockup .research-pinned-card {
+  position: relative;
+  display: flex;
+  border: 1px solid var(--surface-border-subtle);
+  border-radius: 10px;
+  background: var(--content-card-bg);
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.app-mockup .research-pinned-card-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 11px 34px 11px 13px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.app-mockup .research-pinned-card-question {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-heading);
+  font-size: calc(13.5px + var(--font-ui-size-offset));
+  font-weight: 540;
+  font-variant-ligatures: no-common-ligatures;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.app-mockup .research-pinned-card .research-pinned-card-preview {
+  display: none;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.44;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@container research-feed (min-width: 960px) {
+  .app-mockup .research-feed-column.has-pinned-rail {
+    width: min(100%, 1044px);
+    grid-template-columns: minmax(0, 680px) 272px;
+    grid-template-rows: auto 1fr;
+    grid-template-areas:
+      "composer pinned"
+      "stream pinned";
+    justify-content: center;
+    column-gap: 32px;
+    align-items: start;
+  }
+
+  .app-mockup .research-feed-column.has-pinned-rail .research-pinned-dock {
+    position: sticky;
+    top: 24px;
+    margin-bottom: 0;
+    max-height: calc(100% - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .app-mockup .research-feed-column.has-pinned-rail .research-pinned-dock-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 9px;
+  }
+
+  .app-mockup .research-feed-column.has-pinned-rail .research-pinned-card .research-pinned-card-preview {
+    display: -webkit-box;
+  }
+}
+
+.app-mockup .research-pinned-card-unpin {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  color: var(--accent-color);
+  background: transparent;
+  opacity: 0.78;
+}
+
+.app-mockup .research-pinned-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-subtle);
+  font-size: var(--fs-xs);
+}
+
+.app-mockup .research-pinned-card-workspace {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-mockup .research-pinned-card-time {
+  flex: none;
+  white-space: nowrap;
+}
+
+.app-mockup .research-feed-stream {
+  grid-area: stream;
+  min-width: 0;
+}
+
+.app-mockup .research-feed-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.app-mockup .research-feed-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.app-mockup .research-feed-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: transparent;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  transition:
+    background-color var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.app-mockup .research-feed-filter-pill.is-active {
+  color: var(--text-strong);
+  background: var(--surface-fill-medium);
+  border-color: var(--surface-border-subtle);
+}
+
+.app-mockup .research-feed-filter-count {
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-mockup .research-feed-filter-pill.is-active .research-feed-filter-count {
+  color: var(--text-secondary);
+}
+
+.app-mockup .research-feed-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.app-mockup .research-feed-day-group[hidden] {
+  display: none;
+}
+
+.app-mockup .research-feed-day-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  color: var(--text-subtle);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.app-mockup .research-feed-day-label::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--surface-border-faint);
+}
+
+.app-mockup .research-feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app-mockup .research-feed-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -14px;
+  padding: 13px 14px 12px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.app-mockup .research-feed-item[hidden] {
+  display: none;
+}
+
+.app-mockup .research-feed-item + .research-feed-item::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 14px;
+  left: 14px;
+  height: 1px;
+  background: var(--surface-border-faint);
+  transition: opacity var(--transition-fast);
+}
+
+.app-mockup .research-feed-item.is-archived {
+  opacity: 0.78;
+}
+
+.app-mockup .research-feed-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.app-mockup .research-feed-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+  color: var(--text-subtle);
+  font-size: var(--fs-xs);
+}
+
+.app-mockup .research-feed-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.app-mockup .research-feed-status-dot.is-unseen {
+  background: var(--status-info-fg);
+}
+
+.app-mockup .research-feed-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.app-mockup .research-feed-kind-icon {
+  color: var(--text-activity);
+  flex: none;
+}
+
+.app-mockup .research-feed-workspace-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--surface-fill-subtle);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+
+.app-mockup .research-feed-kind-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--surface-border-subtle);
+  border-radius: 999px;
+  color: var(--text-subtle);
+  font-size: calc(10.5px + var(--font-ui-size-offset));
+}
+
+.app-mockup .research-feed-time {
+  white-space: nowrap;
+}
+
+.app-mockup .research-feed-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.app-mockup .research-feed-action-btn {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-subtle);
+  background: transparent;
+  opacity: 0;
+  transition:
+    opacity var(--transition-fast),
+    color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.app-mockup .research-feed-action-btn.is-pinned {
+  opacity: 1;
+  color: var(--accent-color);
+}
+
+.app-mockup .research-feed-question-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.app-mockup .research-feed-question-icon {
+  flex: none;
+  margin-top: 4px;
+  color: var(--text-activity);
+}
+
+.app-mockup .research-feed-question {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-heading);
+  font-size: calc(15.5px + var(--font-ui-size-offset));
+  font-weight: 540;
+  font-variant-ligatures: no-common-ligatures;
+  line-height: 1.38;
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+
+.app-mockup .research-feed-item .research-feed-preview {
+  display: -webkit-box;
+  margin: 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--surface-border-subtle);
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: calc(13.5px + var(--font-ui-size-offset));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  transition: border-color var(--transition-fast);
+}
+
+.app-mockup .research-feed-item-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.app-mockup .research-feed-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-subtle);
+  font-size: var(--fs-sm);
+}
+
+.app-mockup .research-feed-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.app-mockup .research-feed-read-cue {
+  color: var(--accent-color);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition:
+    opacity var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.app-mockup .research-feed-empty {
+  padding: 44px 24px;
+  border: 1px dashed var(--surface-border-default);
+  border-radius: 12px;
+  color: var(--text-subtle);
+  font-size: var(--fs-base);
+  text-align: center;
+}
+
+.app-mockup .research-feed-empty[hidden] {
+  display: none;
+}
+
+/* --- research document --- */
 .app-mockup .research-document {
   position: relative;
   display: grid;
@@ -3017,12 +3656,16 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   min-height: 0;
 }
 
+.app-mockup .research-document[hidden] {
+  display: none;
+}
+
 .app-mockup .research-document-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 48px;
-  padding: 8px 18px;
+  min-height: 44px;
+  padding: 7px 18px;
   border-bottom: 1px solid var(--surface-border-subtle);
   background: var(--chrome-header-bg);
 }
@@ -3037,16 +3680,21 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 .app-mockup .research-history-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 0;
   min-height: 24px;
   padding: 0 3px;
   border: 0;
-  color: #aeb6b1;
+  color: var(--text-tertiary);
   background: transparent;
 }
 
-.app-mockup .research-history-button.is-disabled {
-  color: #4b524e;
+.app-mockup .research-history-button.is-disabled,
+.app-mockup .research-history-button:disabled {
+  color: var(--text-dim);
+  cursor: default;
 }
 
 .app-mockup .research-breadcrumb {
@@ -3071,18 +3719,44 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   padding: 0 3px;
   overflow: hidden;
   border: 0;
-  color: #aeb6b1;
+  color: var(--text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
   background: transparent;
 }
 
+.app-mockup .research-breadcrumb-separator {
+  margin: 0 5px;
+  color: var(--text-dim);
+}
+
 .app-mockup .research-document-followup-count {
   flex: 0 0 auto;
-  color: #78817c;
+  color: var(--text-subtle);
   font-size: var(--fs-base);
   line-height: 1.3;
   white-space: nowrap;
+}
+
+.app-mockup .research-document-pin-btn {
+  display: inline-flex;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.app-mockup .research-document-pin-btn[hidden] {
+  display: none;
+}
+
+.app-mockup .research-document-pin-btn.is-pinned {
+  color: var(--accent-color);
 }
 
 .app-mockup .research-document-scroll {
@@ -4017,50 +4691,111 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   color: var(--hover-fg);
 }
 
-/* Research rows and journal entries only reveal their menu triggers on hover,
-   which is a state the static replica can never reach. The shortcut hint gives
-   up the same corner as the pointer arrives, rather than stacking two boxes
-   on it. */
-.app-mockup.is-interactive .research-sidebar-row,
-.app-mockup.is-interactive .research-sidebar-folder-row {
-  cursor: pointer;
-}
-
-.app-mockup.is-interactive .research-sidebar-row:hover {
+/* Interactive titlebar, Editorial Stream feed, and Research document affordances. */
+.app-mockup.is-interactive button.app-titlebar-icon-link:hover,
+.app-mockup.is-interactive button.research-document-pin-btn:hover {
   color: var(--text-interactive);
-  background: var(--research-sidebar-hover-bg);
-}
-
-.app-mockup.is-interactive .research-sidebar-row:hover > .research-sidebar-menu-trigger,
-.app-mockup.is-interactive .research-sidebar-row:focus-within > .research-sidebar-menu-trigger,
-.app-mockup.is-interactive .research-sidebar-row.has-open-menu > .research-sidebar-menu-trigger {
-  display: grid;
-}
-
-.app-mockup.is-interactive .research-sidebar-menu-trigger:hover,
-.app-mockup.is-interactive .research-sidebar-menu-trigger:focus-visible {
-  color: var(--text-interactive);
-  background: #303639;
-}
-
-.app-mockup.is-interactive .sidebar-mode-toggle > button:hover:not(.is-selected) {
-  color: #d6dbd6;
   background: var(--sidebar-switcher-hover-bg);
 }
 
-.app-mockup.is-interactive .research-history-button:not(.is-disabled):hover,
-.app-mockup.is-interactive .research-breadcrumb .control-button:hover {
-  color: #f0f2ef;
+.app-mockup.is-interactive .app-titlebar-search-clear:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-hover);
+}
+
+.app-mockup.is-interactive .command-launcher.new-research-launcher:focus-within {
+  border-color: var(--control-border-hover);
+}
+
+.app-mockup.is-interactive button.command-launcher-send.new-research-send:hover {
+  background: var(--control-bg-hover);
+  border-color: var(--control-border-hover-accent);
+}
+
+.app-mockup.is-interactive .research-pinned-card:hover {
+  border-color: var(--surface-border-overlay-strong);
+  transform: translateY(-1px);
+}
+
+.app-mockup.is-interactive .research-pinned-card-main {
+  cursor: pointer;
+}
+
+.app-mockup.is-interactive .research-pinned-card-unpin:hover {
+  opacity: 1;
+  background: var(--surface-fill-hover);
+}
+
+.app-mockup.is-interactive .research-feed-filter-pill:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-subtle);
+}
+
+.app-mockup.is-interactive .research-feed-item {
+  cursor: pointer;
+}
+
+.app-mockup.is-interactive .research-feed-item:hover {
+  background: var(--surface-fill-faint);
+  border-color: var(--surface-border-faint);
+}
+
+.app-mockup.is-interactive .research-feed-item:hover::before,
+.app-mockup.is-interactive .research-feed-item:hover + .research-feed-item::before,
+.app-mockup.is-interactive .research-feed-item:focus-visible::before,
+.app-mockup.is-interactive .research-feed-item:focus-visible + .research-feed-item::before {
+  opacity: 0;
+}
+
+.app-mockup.is-interactive .research-feed-item:focus-visible {
+  outline: none;
+  border-color: var(--focus-ring);
+  background: var(--surface-fill-subtle);
+}
+
+.app-mockup.is-interactive .research-feed-item:hover .research-feed-action-btn,
+.app-mockup.is-interactive .research-feed-item:focus-within .research-feed-action-btn,
+.app-mockup.is-interactive .research-feed-item.has-open-menu .research-feed-action-btn {
+  opacity: 1;
+}
+
+.app-mockup.is-interactive .research-feed-action-btn:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-hover);
+}
+
+.app-mockup.is-interactive .research-feed-action-btn.is-pinned:hover {
+  color: var(--accent-color);
+}
+
+.app-mockup.is-interactive .research-feed-item:hover .research-feed-preview {
+  border-left-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
+}
+
+.app-mockup.is-interactive .research-feed-item:hover .research-feed-read-cue,
+.app-mockup.is-interactive .research-feed-item:focus-visible .research-feed-read-cue {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.app-mockup.is-interactive .sidebar-mode-toggle > button:hover:not(.is-selected) {
+  color: var(--text-body-soft);
+  background: var(--sidebar-switcher-hover-bg);
+}
+
+.app-mockup.is-interactive .research-history-button:not(.is-disabled):not(:disabled):hover,
+.app-mockup.is-interactive .research-breadcrumb button.control-button:hover {
+  color: var(--text-interactive);
 }
 
 .app-mockup.is-interactive .research-followup-card:hover > strong {
-  color: #f2f4f1;
+  color: var(--text-heading);
 }
 
 .app-mockup.is-interactive .research-followup-card.is-anchored:hover,
 .app-mockup.is-interactive .research-followup-card.is-anchored:focus-visible {
   z-index: 4;
-  border-color: rgba(255, 255, 255, 0.1);
+  border-color: var(--surface-border-overlay-strong);
 }
 
 .app-mockup.is-interactive .journal-entry:hover .journal-entry-menu-trigger,
@@ -4087,8 +4822,8 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup.is-interactive .group-context-actions button:hover:not(:disabled),
 .app-mockup.is-interactive .group-context-actions button:focus-visible:not(:disabled) {
   border-color: transparent;
-  background: rgba(255, 255, 255, 0.09);
-  color: #ffffff;
+  background: var(--surface-fill-hover);
+  color: var(--text-max);
   outline: none;
   box-shadow: none;
 }
@@ -4120,11 +4855,6 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   .context-menu-danger:focus-visible:not(:disabled)
   svg {
   color: var(--danger-fg-strong);
-}
-
-.app-mockup.is-interactive .sidebar-header-button:hover {
-  background: var(--hover-bg);
-  color: var(--hover-chrome-fg);
 }
 
 .app-mockup.is-interactive .turn-pane-header-button:hover {
@@ -4246,8 +4976,11 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 /* Below this the terminal would be thinner than a usable pane, so it drops
    rather than becoming a sliver of clipped text. */
 @container mockup (max-width: 50rem) {
-  .app-mockup .app-shell {
+  .app-mockup .app-shell:not(.is-research-mode) {
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  }
+
+  .app-mockup .app-shell {
     height: 520px;
   }
 
@@ -4262,7 +4995,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
     display: none;
   }
 
-  .app-mockup .app-shell.is-right-collapsed {
+  .app-mockup .app-shell.is-right-collapsed:not(.is-research-mode) {
     grid-template-columns: minmax(0, 1fr) 0px;
   }
 
@@ -4282,6 +5015,10 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   .app-mockup .turn-pane-header-controls > .notification-journal {
     display: none;
   }
+
+  .app-mockup .app-titlebar-search {
+    display: none;
+  }
 }
 
 @container mockup (max-width: 30rem) {
@@ -4295,10 +5032,14 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
     display: none;
   }
 
-  /* Only the sidebar's toggle loses its labels; the follow-up composer's
-     borrows the same class but keeps the room for them. */
-  .app-mockup .sidebar .sidebar-mode-toggle > span > span,
-  .app-mockup .sidebar .sidebar-mode-toggle > button > span {
+  .app-mockup .sidebar-mode-toggle.is-titlebar > span,
+  .app-mockup .sidebar-mode-toggle.is-titlebar > button {
+    min-width: 0;
+    padding: 0 8px;
+  }
+
+  .app-mockup .sidebar-mode-toggle.is-titlebar > span > span:not(.research-inline-spinner),
+  .app-mockup .sidebar-mode-toggle.is-titlebar > button > span:not(.research-inline-spinner) {
     display: none;
   }
 }
@@ -4307,7 +5048,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   .app-mockup .pane-tab-dot,
   .app-mockup .turn-thinking-dot,
   .app-mockup .mock-terminal-cursor,
-  .app-mockup .research-sidebar-spinner,
+  .app-mockup .research-inline-spinner,
   .app-mockup .research-followup-status-spinner {
     animation: none;
   }
@@ -4751,23 +5492,11 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   font-size: 11.5px;
 }
 
-.mini-mockup .turn-jump-to-latest,
-.mini-mockup .turn-message-navigation {
+.mini-mockup .turn-jump-to-latest {
   position: absolute;
   bottom: 14px;
-  z-index: 3;
-  opacity: 0;
-  visibility: hidden;
-}
-
-.mini-mockup .turn-jump-to-latest.is-visible,
-.mini-mockup .turn-message-navigation.is-visible {
-  opacity: 1;
-  visibility: visible;
-}
-
-.mini-mockup .turn-jump-to-latest {
   left: 50%;
+  z-index: 3;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -4780,28 +5509,13 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   font-size: var(--fs-xs);
   line-height: 1;
   transform: translateX(-50%);
+  opacity: 0;
+  visibility: hidden;
 }
 
-.mini-mockup .turn-message-navigation {
-  right: 11px;
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid var(--surface-border-strong);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--popover-bg) 90%, transparent);
-}
-
-.mini-mockup .turn-message-navigation > span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 24px;
-  color: var(--text-body-soft);
-}
-
-.mini-mockup .turn-message-navigation > span + span {
-  border-left: 1px solid var(--surface-border-strong);
+.mini-mockup .turn-jump-to-latest.is-visible {
+  opacity: 1;
+  visibility: visible;
 }
 
 /* The scrollbar thumb rides high: thousands of messages sit below the fold. */

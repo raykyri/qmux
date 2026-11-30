@@ -23,7 +23,6 @@ import {
   BookOpenIcon,
   CheckIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   Columns2Icon,
@@ -31,21 +30,22 @@ import {
   EllipsisIcon,
   EllipsisVerticalIcon,
   ExpandIcon,
+  Maximize2Icon,
+  HistoryIcon,
   ExternalLinkIcon,
   FileCode2Icon,
   FileTextIcon,
   FolderGit2Icon,
   FolderIcon,
-  FolderMinusIcon,
-  FolderPlusIcon,
   GitBranchIcon,
   GlobeIcon,
-  HistoryIcon,
+  HighlighterIcon,
   LoaderCircleIcon,
   MessageSquareTextIcon,
   MinusIcon,
   Minimize2Icon,
-  NotebookIcon,
+  MoonIcon,
+  BellIcon,
   PanelBottomCloseIcon,
   PanelBottomOpenIcon,
   PanelLeftCloseIcon,
@@ -59,11 +59,10 @@ import {
   PlusIcon,
   RefreshCwIcon,
   RotateCwIcon,
+  SearchIcon,
   SettingsIcon,
   SquareCenterlineDashedVerticalIcon,
   SquareTerminalIcon,
-  StarIcon,
-  StarOffIcon,
   SunIcon,
   TerminalIcon,
   Trash2Icon,
@@ -78,8 +77,8 @@ import {
   ARTIFACT_COUNT,
   BROWSER_URL,
   COMPOSER_PLACEHOLDER,
-  DEFAULT_RESEARCH_DOC_ID,
   DEFAULT_SESSION_ID,
+  FEED_VIEW_ID,
   JOURNAL_COMPOSER_PLACEHOLDER,
   JOURNAL_VIEW_ID,
   MOCK_GROUPS,
@@ -87,8 +86,8 @@ import {
   MOCK_NOTIFICATIONS,
   MOCK_RESEARCH_ARCHIVED,
   MOCK_RESEARCH_DOCS,
+  MOCK_RESEARCH_FEED_ORDER,
   MOCK_RESEARCH_STARRED,
-  MOCK_RESEARCH_UNITS,
   MOCK_SESSIONS,
   MOCK_TAB_DETAILS,
   RESEARCH_COMPOSER_PLACEHOLDER,
@@ -107,14 +106,14 @@ import {
 import { transcriptDisclosureLabel } from "../../src/lib/transcriptDisclosures";
 
 const MOCKUP_LABEL =
-  "The qmux desktop window: a sidebar of open-source projects and their agents on the left, " +
-  "a live Codex terminal in the middle, and the agent's rendered transcript with a turn " +
-  "queue on the right.";
+  "The qmux desktop window: a unified top bar with the Terminal and Agents switcher, " +
+  "a sidebar of open-source projects and their agents on the left, a live Codex terminal in " +
+  "the middle, and the agent's rendered transcript with a turn queue on the right.";
 
 const RESEARCH_MOCKUP_LABEL =
-  "The qmux desktop window in research mode: a sidebar of starred research, folders, and " +
-  "Recent Activity on the left, and an open research document — its question, answer, and an " +
-  "anchored follow-up card — filling the rest of the window.";
+  "The qmux desktop window in agents mode: a unified top bar with the Terminal and Agents " +
+  "pill and folder switcher, a sidebar-free editorial stream of research questions with concise " +
+  "response previews, and pinned research cards in a sticky right rail.";
 
 // The blocking replay bootstrap activates these hints before the mockup's body
 // is parsed. Without that bootstrap they are inert data attributes, so a failed
@@ -231,169 +230,297 @@ function PaneGroup({ group }: { group: MockGroup }) {
 
 // ------------------------------------------------------------------ research
 //
-// Research mode is the sidebar's other list and the stage it opens. Both halves
-// ship inside the same window as the terminal ones, so switching modes is a
-// class on the shell and a `hidden` flip — nothing is fetched or rebuilt, and
-// with no script the replica is simply whichever mode the server rendered.
+// Agents mode is a sidebar-free full-canvas editorial stream of questions
+// with a responsive Right Pinned Rail (collapsing to a horizontal top dock on
+// narrow widths). Both Terminal and Agents stages ship inside the same
+// window behind the unified top titlebar so switching modes is instant.
 export type SidebarMode = "terminal" | "research";
 
-// Documents and exported conversations are marked apart from research runs in
-// the shared list, exactly as the app's tree kinds are.
-function ResearchRowIcon({ kind }: { kind: MockResearchDoc["kind"] }) {
-  if (kind === "document") {
-    return <FileTextIcon className="lucide research-sidebar-doc-icon" size={12} />;
+function researchFeedQuestion(doc: MockResearchDoc): string {
+  if (doc.kind === "document" || doc.kind === "conversation") {
+    return doc.title;
   }
-  if (kind === "conversation") {
-    return <TerminalIcon className="lucide research-sidebar-doc-icon" size={12} />;
-  }
-  return null;
+  return doc.question ?? doc.title;
 }
 
-// The app's ⌘-number jump hints appear only while ⌘ is held, so the replica
-// shows none: a still frame of a held modifier reads as permanent chrome.
+function ResearchFeedView({ visible }: { visible: boolean }) {
+  const pinnedSet = new Set(MOCK_RESEARCH_STARRED);
+  const activeIds = MOCK_RESEARCH_FEED_ORDER;
+  const pinnedIds = MOCK_RESEARCH_STARRED.filter((id) => activeIds.includes(id));
+  const unreadCount = activeIds.filter((id) => MOCK_RESEARCH_DOCS[id]?.unseen).length;
+  const documentCount = activeIds.filter((id) => MOCK_RESEARCH_DOCS[id]?.kind === "document").length;
+  const archivedCount = MOCK_RESEARCH_ARCHIVED.length;
 
-function ResearchRow({
-  id,
-  selected,
-  archived = false,
-  member = false,
-}: {
-  id: string;
-  selected: boolean;
-  archived?: boolean;
-  member?: boolean;
-}) {
-  const doc = MOCK_RESEARCH_DOCS[id];
+  const dayMap = new Map<string, string[]>();
+  for (const id of [...activeIds, ...MOCK_RESEARCH_ARCHIVED]) {
+    const doc = MOCK_RESEARCH_DOCS[id];
+    if (!doc) continue;
+    const list = dayMap.get(doc.day) ?? [];
+    list.push(id);
+    dayMap.set(doc.day, list);
+  }
+  const dayGroups = Array.from(dayMap.entries());
+
   return (
     <div
-      className={`research-sidebar-row${archived ? " is-archived" : ""}${
-        member ? " is-folder-member" : ""
-      }${selected ? " is-selected" : ""}`}
-      data-mock-research-row={id}
-      data-mock-research-title={doc.title}
-      data-mock-research-thread={doc.thread ?? ""}
-      data-mock-research-archived={archived ? "true" : undefined}
+      className="research-feed-scroll"
+      data-mock-research-feed
+      hidden={!visible}
     >
-      <span
-        className="control-button research-sidebar-select"
-        aria-current={selected ? "page" : undefined}
-      >
-        <span className="research-sidebar-copy">
-          <span className="research-sidebar-title">
-            <ResearchRowIcon kind={doc.kind} />
-            <span className="research-sidebar-title-text">{doc.title}</span>
-          </span>
-        </span>
-        {!archived && doc.running ? (
-          <span className="research-sidebar-spinner">
-            <LoaderCircleIcon size={14} />
-          </span>
-        ) : !archived && doc.unseen ? (
-          <span className="research-sidebar-unseen">New</span>
-        ) : null}
-      </span>
-      <span className="control-button research-sidebar-menu-trigger" data-mock-research-menu-trigger>
-        <EllipsisIcon size={14} />
-      </span>
-    </div>
-  );
-}
-
-// A folder always ships its members; collapsing only hides them, so the script
-// can open one without fetching anything — the same contract the terminal
-// sidebar's groups keep.
-function ResearchFolder({
-  name,
-  collapsed,
-  ids,
-  selectedId,
-}: {
-  name: string;
-  collapsed: boolean;
-  ids: string[];
-  selectedId: string;
-}) {
-  return (
-    <div
-      className={`research-sidebar-folder${collapsed ? " is-collapsed" : ""}`}
-      role="group"
-      aria-label={`${name} (${ids.length})`}
-      data-mock-research-folder={name}
-    >
-      <div className="research-sidebar-row research-sidebar-folder-row">
-        <span className="control-button research-sidebar-folder-collapse">
-          <ChevronRightIcon size={12} />
-        </span>
-        <span className="research-sidebar-select research-sidebar-folder-heading">
-          <span className="research-sidebar-copy">
-            <span className="research-sidebar-title">
-              <FolderIcon className="lucide research-sidebar-folder-icon" size={12} />
-              <span className="research-sidebar-title-text">{name}</span>
-              <span className="research-sidebar-folder-count">{ids.length}</span>
-            </span>
-          </span>
-        </span>
-        <span
-          className="control-button research-sidebar-menu-trigger"
-          title="Folder actions"
-          aria-label={`Actions for ${name}`}
-        >
-          <EllipsisIcon size={14} />
-        </span>
-      </div>
-      {ids.map((id) => (
-        <ResearchRow key={id} id={id} selected={id === selectedId} member />
-      ))}
-    </div>
-  );
-}
-
-function ResearchSidebarList({ selectedId = DEFAULT_RESEARCH_DOC_ID }: { selectedId?: string }) {
-  return (
-    <>
-      {/* The tab uses the row/select/copy nesting every research row uses, so
-          it inherits the list's metrics rather than restating them. */}
       <div
-        className="research-sidebar-row journal-sidebar-row"
-        data-mock-research-row={JOURNAL_VIEW_ID}
-        data-mock-research-title="Recent Activity"
-        data-mock-research-thread=""
+        className={`research-feed-column${pinnedIds.length > 0 ? " has-pinned-rail" : ""}`}
+        data-mock-research-feed-column
       >
-        <span className="control-button research-sidebar-select">
-          <span className="research-sidebar-copy">
-            <span className="research-sidebar-title">
-              <span className="research-sidebar-title-text">Recent Activity</span>
+        <div className="research-feed-composer-wrap">
+          <div className="command-launcher new-research-launcher" data-mock-feed-composer>
+            <div className="new-research-composer">
+              <div className="command-launcher-input mock-feed-composer-input" data-mock-feed-composer-input>
+                What would you like to investigate?
+              </div>
+              <div className="command-launcher-overlay">
+                <div className="command-launcher-overlay-group">
+                  <span className="launcher-select-trigger">
+                    <span>Opus</span>
+                    <ChevronDownIcon size={12} />
+                  </span>
+                </div>
+                <div className="command-launcher-controls">
+                  <span className="launcher-select-trigger">
+                    <span>Claude</span>
+                    <ChevronDownIcon size={12} />
+                  </span>
+                  <span
+                    className="control-button command-launcher-send new-research-send"
+                    data-mock-feed-composer-submit
+                  >
+                    <span>Start</span>
+                    <span className="shortcut-hint">⌘↵</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <section
+          className="research-pinned-dock"
+          aria-label="Pinned questions"
+          data-mock-research-pinned-dock
+          hidden={pinnedIds.length === 0}
+        >
+          <div className="research-pinned-dock-heading">
+            <PinIcon size={12} />
+            <span>Pinned</span>
+          </div>
+          <div className="research-pinned-dock-grid" data-mock-research-pinned-grid>
+            {pinnedIds.map((id) => {
+              const doc = MOCK_RESEARCH_DOCS[id];
+              return (
+                <article
+                  key={id}
+                  className="research-pinned-card"
+                  data-mock-pinned-card={id}
+                >
+                  <span
+                    className="research-pinned-card-main"
+                    data-mock-research-open={id}
+                    data-mock-research-title={doc.title}
+                    data-mock-research-thread={doc.thread ?? ""}
+                  >
+                    <span className="research-pinned-card-question">
+                      {researchFeedQuestion(doc)}
+                    </span>
+                    <span className="research-pinned-card-preview">{doc.preview}</span>
+                    <span className="research-pinned-card-meta">
+                      {doc.kind === "document" ? (
+                        <FileTextIcon className="lucide research-feed-kind-icon" size={11} />
+                      ) : null}
+                      <span className="research-pinned-card-workspace">{doc.workspace}</span>
+                      <span className="research-pinned-card-time">{doc.time}</span>
+                    </span>
+                  </span>
+                  <span
+                    className="icon-button research-pinned-card-unpin"
+                    data-mock-research-pin={id}
+                    title="Unpin"
+                    aria-label="Unpin"
+                  >
+                    <PinIcon size={12} />
+                  </span>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="research-feed-stream">
+          <div className="research-feed-toolbar">
+            <div className="research-feed-filters" role="tablist" aria-label="Filter agents" data-mock-research-filters>
+              {(
+                [
+                  ["all", "All", activeIds.length],
+                  ["pinned", "Pinned", pinnedIds.length],
+                  ["unread", "Unread", unreadCount],
+                  ["documents", "Documents", documentCount],
+                  ["archived", "Archived", archivedCount],
+                ] as const
+              ).map(([filterId, label, count]) => (
+                <span
+                  key={filterId}
+                  className={`research-feed-filter-pill${filterId === "all" ? " is-active" : ""}`}
+                  data-mock-research-filter={filterId}
+                >
+                  <span>{label}</span>
+                  <span className="research-feed-filter-count" data-mock-filter-count={filterId}>
+                    {count}
+                  </span>
+                </span>
+              ))}
+            </div>
+            <span
+              className="research-feed-filter-pill"
+              data-mock-research-open={JOURNAL_VIEW_ID}
+              data-mock-research-title="Recent Activity"
+              data-mock-research-thread=""
+            >
+              <span>Activity</span>
             </span>
-          </span>
-        </span>
+          </div>
+
+          <div className="research-feed-groups" data-mock-research-groups>
+            {dayGroups.map(([day, ids]) => {
+              const allArchived = ids.every((id) => MOCK_RESEARCH_ARCHIVED.includes(id));
+              return (
+                <section
+                  key={day}
+                  className="research-feed-day-group"
+                  data-mock-day-group={day}
+                  hidden={allArchived}
+                >
+                  <div className="research-feed-day-label">{day}</div>
+                  <div className="research-feed-list">
+                    {ids.map((id) => {
+                      const doc = MOCK_RESEARCH_DOCS[id];
+                      const isPinned = pinnedSet.has(id);
+                      const isArchived = MOCK_RESEARCH_ARCHIVED.includes(id);
+                      const followupCount = doc.followups?.length ?? 0;
+                      const highlightCount = doc.highlights ?? 0;
+                      const question = researchFeedQuestion(doc);
+                      return (
+                        <article
+                          key={id}
+                          className={`research-feed-item${isArchived ? " is-archived" : ""}`}
+                          data-mock-research-item={id}
+                          data-mock-research-open={id}
+                          data-mock-research-title={doc.title}
+                          data-mock-research-thread={doc.thread ?? ""}
+                          data-mock-research-kind={doc.kind}
+                          data-mock-research-pinned={isPinned ? "true" : "false"}
+                          data-mock-research-unread={doc.unseen ? "true" : "false"}
+                          data-mock-research-archived={isArchived ? "true" : "false"}
+                          data-mock-research-search-text={`${question} ${doc.title} ${doc.preview} ${doc.model} ${doc.workspace}`.toLowerCase()}
+                          hidden={isArchived}
+                        >
+                          <div className="research-feed-item-top">
+                            <div className="research-feed-item-meta">
+                              {!isArchived && doc.running ? (
+                                <span
+                                  className="research-inline-spinner"
+                                  role="status"
+                                  aria-label="Running"
+                                >
+                                  <LoaderCircleIcon size={12} />
+                                </span>
+                              ) : null}
+                              {!isArchived && doc.unseen ? (
+                                <span
+                                  className="research-feed-status-dot is-unseen"
+                                  role="img"
+                                  title="Unread"
+                                  aria-label="Unread"
+                                />
+                              ) : null}
+                              <span className="research-feed-model">
+                                {doc.kind === "document" ? (
+                                  <FileTextIcon className="lucide research-feed-kind-icon" size={12} />
+                                ) : null}
+                                <span>{doc.model}</span>
+                              </span>
+                              <span className="research-feed-workspace-tag">{doc.workspace}</span>
+                              {doc.kind === "conversation" ? (
+                                <span className="research-feed-kind-pill">From terminal</span>
+                              ) : null}
+                              <span className="research-feed-time">{doc.time}</span>
+                            </div>
+
+                            <div className="research-feed-item-actions">
+                              {!isArchived ? (
+                                <span
+                                  className={`icon-button research-feed-action-btn${isPinned ? " is-pinned" : ""}`}
+                                  data-mock-research-pin={id}
+                                  title={isPinned ? "Unpin question" : "Pin question"}
+                                  aria-label={isPinned ? "Unpin question" : "Pin question"}
+                                >
+                                  <PinIcon size={13} />
+                                </span>
+                              ) : null}
+                              <span
+                                className="icon-button research-feed-action-btn"
+                                data-mock-research-menu-trigger={id}
+                                title="More options"
+                                aria-label="More options"
+                              >
+                                <EllipsisIcon size={13} />
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="research-feed-question-row">
+                            {doc.kind === "document" ? (
+                              <FileTextIcon className="lucide research-feed-question-icon" size={14} />
+                            ) : doc.kind === "conversation" ? (
+                              <TerminalIcon className="lucide research-feed-question-icon" size={14} />
+                            ) : null}
+                            <h2 className="research-feed-question">{question}</h2>
+                          </div>
+
+                          <p className="research-feed-preview">{doc.preview}</p>
+
+                          <div className="research-feed-item-footer">
+                            <div className="research-feed-stats">
+                              {followupCount > 0 ? (
+                                <span className="research-feed-stat">
+                                  <GitBranchIcon size={12} />
+                                  <span>
+                                    {followupCount} follow-up{followupCount === 1 ? "" : "s"}
+                                  </span>
+                                </span>
+                              ) : null}
+                              {highlightCount > 0 ? (
+                                <span className="research-feed-stat">
+                                  <HighlighterIcon size={12} />
+                                  <span>
+                                    {highlightCount} highlight{highlightCount === 1 ? "" : "s"}
+                                  </span>
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="research-feed-read-cue">Read answer →</span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+          <div className="research-feed-empty" data-mock-research-empty hidden>
+            No matching questions
+          </div>
+        </div>
       </div>
-      <section className="research-sidebar-section" aria-label="Research">
-        <div className="research-sidebar-heading">
-          <span>Research</span>
-          <span className="control-button">
-            <FolderPlusIcon size={13} />
-          </span>
-        </div>
-        <div className="research-sidebar-starred" role="group" aria-label="Starred research">
-          {MOCK_RESEARCH_STARRED.map((id) => (
-            <ResearchRow key={id} id={id} selected={id === selectedId} />
-          ))}
-        </div>
-        {MOCK_RESEARCH_UNITS.map((unit) =>
-          unit.kind === "doc" ? (
-            <ResearchRow key={unit.id} id={unit.id} selected={unit.id === selectedId} />
-          ) : (
-            <ResearchFolder
-              key={unit.name}
-              name={unit.name}
-              collapsed={unit.collapsed}
-              ids={unit.ids}
-              selectedId={selectedId}
-            />
-          ),
-        )}
-      </section>
-    </>
+    </div>
   );
 }
 
@@ -482,7 +609,7 @@ function ResearchDocumentView({ id, selected }: { id: string; selected: boolean 
             </div>
           ) : null}
           <div className="research-response-grid">
-            <section className="research-response" aria-label="Research response">
+            <section className="research-response" aria-label="Agents response">
               <ResearchAnswer blocks={doc.answer} />
               <footer className="research-answer-meta">
                 {doc.words ? <span>{doc.words}</span> : null}
@@ -611,7 +738,6 @@ function JournalEntryBody({ entry }: { entry: MockJournalEntry }) {
             {tweet.verified ? <VerifiedBadgeIcon /> : null}
             <span className="journal-tweet-handle">@{tweet.handle}</span>
           </span>
-          <span className="journal-tweet-dot">·</span>
           <span className="journal-tweet-age">{tweet.age}</span>
         </div>
         <TweetText runs={tweet.runs} className="journal-tweet-text" />
@@ -701,8 +827,9 @@ function JournalView({ selected }: { selected: boolean }) {
                 </span>
                 <span
                   className="recent-query-action"
-                  title="Open research"
-                  aria-label="Open research"
+                  data-mock-research-open="scrollback-reflow"
+                  title="Open agents"
+                  aria-label="Open agents"
                 >
                   <ExternalLinkIcon size={12} />
                 </span>
@@ -740,25 +867,46 @@ function JournalView({ selected }: { selected: boolean }) {
   );
 }
 
-// One header for every view rather than one per document: the chrome is
-// identical across them in the app, and the script rewrites the breadcrumb and
-// the thread count from the selected row, the way it rewrites the session
-// label when a terminal tab changes.
-function ResearchStage({ selectedId }: { selectedId: string }) {
-  const selectedDoc = MOCK_RESEARCH_DOCS[selectedId];
+function ResearchStage({
+  initialView = FEED_VIEW_ID,
+}: {
+  initialView?: string;
+}) {
+  const isFeed = initialView === FEED_VIEW_ID;
+  const selectedDoc = !isFeed ? MOCK_RESEARCH_DOCS[initialView] : undefined;
+  const selectedPinned = !isFeed && MOCK_RESEARCH_STARRED.includes(initialView);
   return (
     <div className="research-workspace">
-      <main className="research-document">
+      <ResearchFeedView visible={isFeed} />
+      <main className="research-document" data-mock-research-reader hidden={isFeed}>
         <header className="research-document-header">
-          <div className="research-history-nav" aria-label="Research history">
-            <span className="control-button research-history-button is-disabled">
+          <div className="research-history-nav" aria-label="Agents history">
+            <span
+              className="control-button research-history-button is-disabled"
+              data-mock-research-back
+              title="Back (⌘[)"
+              aria-label="Back"
+            >
               <ArrowLeftIcon size={16} />
             </span>
-            <span className="control-button research-history-button is-disabled">
+            <span
+              className="control-button research-history-button is-disabled"
+              data-mock-research-forward
+              title="Forward (⌘])"
+              aria-label="Forward"
+            >
               <ArrowRightIcon size={16} />
             </span>
           </div>
-          <div className="research-breadcrumb" aria-label="Research path">
+          <div className="research-breadcrumb" aria-label="Agents path">
+            <span>
+              <span className="control-button" data-mock-research-back-feed>
+                Agents
+              </span>
+              <span className="research-breadcrumb-separator" aria-hidden="true">
+                /
+              </span>
+            </span>
             <span>
               <span className="control-button" data-mock-research-crumb>
                 {selectedDoc ? selectedDoc.title : "Recent Activity"}
@@ -768,26 +916,31 @@ function ResearchStage({ selectedId }: { selectedId: string }) {
           <span className="research-document-followup-count" data-mock-research-thread-count>
             {selectedDoc?.thread ?? ""}
           </span>
+          <span
+            className={`icon-button research-document-pin-btn${selectedPinned ? " is-pinned" : ""}`}
+            data-mock-research-doc-pin
+            title={selectedPinned ? "Unpin" : "Pin"}
+            aria-label={selectedPinned ? "Unpin" : "Pin"}
+            hidden={initialView === JOURNAL_VIEW_ID}
+          >
+            <PinIcon size={14} />
+          </span>
         </header>
         {Object.keys(MOCK_RESEARCH_DOCS).map((id) => (
-          <ResearchDocumentView key={id} id={id} selected={id === selectedId} />
+          <ResearchDocumentView key={id} id={id} selected={!isFeed && id === initialView} />
         ))}
-        <JournalView selected={selectedId === JOURNAL_VIEW_ID} />
+        <JournalView selected={initialView === JOURNAL_VIEW_ID} />
       </main>
     </div>
   );
 }
 
-// The research sidebar's right-click menus, one per row, shipped closed at the
-// window's root so the script positions them against the replica. Only the
-// keycaps are load-bearing: every item dismisses, like the sidebar's own.
+// Feed item menus, shipped closed at the window's root so the script positions
+// them against the replica.
 function ResearchRowMenu({ id }: { id: string }) {
   const doc = MOCK_RESEARCH_DOCS[id];
   const archived = MOCK_RESEARCH_ARCHIVED.includes(id);
-  const starred = MOCK_RESEARCH_STARRED.includes(id);
-  const inFolder = MOCK_RESEARCH_UNITS.some(
-    (unit) => unit.kind === "folder" && unit.ids.includes(id),
-  );
+  const pinned = MOCK_RESEARCH_STARRED.includes(id);
   return (
     <div
       className="popover-surface popover-surface--context pane-context-menu research-sidebar-menu"
@@ -800,13 +953,19 @@ function ResearchRowMenu({ id }: { id: string }) {
         {archived ? (
           <button type="button" role="menuitem" className="control-button" data-mock-context-item>
             <ArchiveIcon size={13} />
-            <span>Unarchive research</span>
+            <span>Restore</span>
           </button>
         ) : (
           <>
-            <button type="button" role="menuitem" className="control-button" data-mock-context-item>
-              {starred ? <StarOffIcon size={13} /> : <StarIcon size={13} />}
-              <span>{starred ? "Unstar" : "Star"}</span>
+            <button
+              type="button"
+              role="menuitem"
+              className="control-button"
+              data-mock-research-pin={id}
+              data-mock-context-item
+            >
+              <PinIcon size={13} />
+              <span>{pinned ? "Unpin" : "Pin to top"}</span>
             </button>
             <button type="button" role="menuitem" className="control-button" data-mock-context-item>
               <PencilIcon size={13} />
@@ -823,21 +982,6 @@ function ResearchRowMenu({ id }: { id: string }) {
                 <span>Regenerate title</span>
               </button>
             ) : null}
-            {inFolder ? (
-              <button
-                type="button"
-                role="menuitem"
-                className="control-button"
-                data-mock-context-item
-              >
-                <FolderMinusIcon size={13} />
-                <span>Remove from folder</span>
-              </button>
-            ) : null}
-            <button type="button" role="menuitem" className="control-button" data-mock-context-item>
-              <FolderPlusIcon size={13} />
-              <span>New folder with item</span>
-            </button>
             <div className="context-menu-divider" role="separator" />
             <button
               type="button"
@@ -930,79 +1074,132 @@ function JournalEntryMenu({ entry }: { entry: MockJournalEntry }) {
   );
 }
 
-function Sidebar({ research, mode }: { research: boolean; mode: SidebarMode }) {
+function AppTitlebar({
+  mode,
+  research,
+  sidebarCollapsed,
+  transcriptExpanded,
+}: {
+  mode: SidebarMode;
+  research: boolean;
+  sidebarCollapsed: boolean;
+  transcriptExpanded: boolean;
+}) {
   const researchMode = mode === "research";
+  const hasRunningResearch = Object.values(MOCK_RESEARCH_DOCS).some((doc) => doc.running);
   return (
-    <aside className={`sidebar is-code-mode${researchMode ? " is-research-mode" : ""}`}>
-      <span className="sidebar-header-controls is-grouped">
-        <span
-          className="sidebar-header-button"
-          title="Conversation history (⇧⌘H)"
-          aria-label="Conversation history"
-        >
-          <HistoryIcon size={14} />
-        </span>
-        <span
-          className="sidebar-header-button"
-          title="Light mode"
-          aria-label="Switch to light mode"
-        >
-          <SunIcon size={14} />
-        </span>
-        <span
-          className="sidebar-header-button"
-          data-mock-action="hide-sidebar"
-          title="Collapse left sidebar (⇧⌘G)"
-          aria-label="Collapse left sidebar"
-        >
-          <PanelLeftCloseIcon size={14} />
-        </span>
-      </span>
-      <div className="sidebar-mode-toggle" data-mock-mode-toggle>
-        <span className={researchMode ? undefined : "is-selected"} data-mock-mode="terminal">
-          <SquareTerminalIcon size={14} />
-          <span>Terminal</span>
-        </span>
-        <span className={researchMode ? "is-selected" : undefined} data-mock-mode="research">
-          <BookOpenIcon size={14} />
-          <span>Research</span>
-        </span>
-      </div>
-      {research ? (
-        <div className="research-folder-switcher">
-          <span className="research-folder-trigger" title="~/code/qmux">
-            <FolderIcon size={13} />
-            <span className="research-folder-trigger-copy">
-              <span className="research-folder-trigger-name">qmux</span>
-              <span className="research-folder-path">~/code/qmux</span>
-            </span>
-            <ChevronDownIcon size={13} />
+    <header className="app-titlebar is-mac">
+      <div className="app-titlebar-left">
+        <div className="app-titlebar-actions">
+          <span className="icon-button app-titlebar-icon-link" title="New" aria-label="New">
+            <PlusIcon size={14} />
+          </span>
+          <span className="icon-button app-titlebar-icon-link" title="Conversation history (⇧⌘H)" aria-label="Conversation history">
+            <HistoryIcon size={14} />
+          </span>
+          <span
+            className="icon-button app-titlebar-icon-link"
+            data-mock-action="toggle-appearance"
+            title="Light mode"
+            aria-label="Switch to light mode"
+          >
+            <SunIcon className="lucide mock-icon-light" size={14} />
+            <MoonIcon className="lucide mock-icon-dark" size={14} />
+          </span>
+          <span
+            className="icon-button app-titlebar-icon-link"
+            title="Settings (⌘,)"
+            aria-label="Settings"
+          >
+            <SettingsIcon size={14} />
+          </span>
+          <span
+            className={`icon-button app-titlebar-icon-link${sidebarCollapsed ? " is-active" : ""}`}
+            data-mock-action="toggle-sidebar"
+            data-mock-titlebar-for="terminal"
+            title={
+              sidebarCollapsed
+                ? "Show left sidebar (⇧⌘G)"
+                : "Collapse left sidebar (⇧⌘G)"
+            }
+            aria-label={sidebarCollapsed ? "Show left sidebar" : "Collapse left sidebar"}
+            hidden={researchMode}
+          >
+            <PanelLeftCloseIcon className="lucide mock-icon-hide-sidebar" size={14} />
+            <PanelLeftOpenIcon className="lucide mock-icon-show-sidebar" size={14} />
           </span>
         </div>
-      ) : null}
-      <nav className="pane-list">
         {research ? (
-          <>
-            <div className="mock-sidebar-list" data-mock-sidebar-list="terminal" hidden={researchMode}>
-              {MOCK_GROUPS.map((group, index) => (
-                <PaneGroup key={index} group={group} />
-              ))}
-            </div>
-            <div
-              className="mock-sidebar-list"
-              data-mock-sidebar-list="research"
-              hidden={!researchMode}
-            >
-              <ResearchSidebarList />
-            </div>
-          </>
-        ) : (
-          MOCK_GROUPS.map((group, index) => <PaneGroup key={index} group={group} />)
-        )}
+          <div
+            className="research-folder-switcher is-titlebar"
+            data-mock-titlebar-for="research"
+            hidden={!researchMode}
+          >
+            <span className="research-folder-trigger" title="~/code/qmux">
+              <FolderIcon size={13} />
+              <span className="research-folder-trigger-name">qmux</span>
+              <ChevronDownIcon size={12} />
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="app-titlebar-center">
+        <div className="sidebar-mode-toggle is-titlebar" data-mock-mode-toggle>
+          <span className={researchMode ? undefined : "is-selected"} data-mock-mode="terminal">
+            <SquareTerminalIcon size={14} />
+            <span>Terminal</span>
+          </span>
+          <span className={researchMode ? "is-selected" : undefined} data-mock-mode="research">
+            <BookOpenIcon size={14} />
+            <span>Agents</span>
+            {hasRunningResearch ? (
+              <span
+                className="research-inline-spinner"
+                role="status"
+                aria-label="1 agent run in progress"
+              >
+                <LoaderCircleIcon size={12} />
+              </span>
+            ) : null}
+          </span>
+        </div>
+      </div>
+
+      <div className="app-titlebar-right">
+        <div data-mock-titlebar-for="terminal" hidden={researchMode}>
+          <TurnPaneHeader transcriptExpanded={transcriptExpanded} />
+        </div>
+        {research ? (
+          <div
+            className="app-titlebar-search"
+            data-mock-research-search-wrap
+            data-mock-titlebar-for="research"
+            hidden={!researchMode}
+          >
+            <SearchIcon className="lucide app-titlebar-search-icon" size={13} />
+            <span className="app-titlebar-search-placeholder" data-mock-research-search-slot>
+              Filter questions…
+            </span>
+            <span className="app-titlebar-search-kbd" aria-hidden="true">
+              /
+            </span>
+          </div>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
+function Sidebar() {
+  return (
+    <aside className="sidebar is-code-mode">
+      <nav className="pane-list">
+        {MOCK_GROUPS.map((group, index) => (
+          <PaneGroup key={index} group={group} />
+        ))}
       </nav>
-      {/* The two modes keep different launchers, so each set ships and the
-          mode class picks one — the same swap the app performs on state. */}
-      <div className="sidebar-actions" data-mock-actions-for="terminal">
+      <div className="sidebar-actions">
         <div className="sidebar-action-with-hint">
           <span className="control-button">
             <SquareTerminalIcon size={14} />
@@ -1021,27 +1218,6 @@ function Sidebar({ research, mode }: { research: boolean; mode: SidebarMode }) {
           </span>
         </div>
       </div>
-      {research ? (
-        <div className="sidebar-actions" data-mock-actions-for="research">
-          <div className="sidebar-action-with-hint">
-            <span className="control-button">
-              <PlusIcon size={14} />
-              <span>New query</span>
-            </span>
-          </div>
-          <div className="sidebar-action-with-hint">
-            <span className="control-button">
-              <FileTextIcon size={14} />
-              <span>New doc</span>
-            </span>
-          </div>
-          <div className="sidebar-action-with-hint">
-            <span className="control-button sidebar-settings-button">
-              <SettingsIcon size={14} />
-            </span>
-          </div>
-        </div>
-      ) : null}
     </aside>
   );
 }
@@ -1110,6 +1286,18 @@ function TerminalPane({
 }) {
   return (
     <div className="mock-terminal">
+      <div className="terminal-pane-toolbar turn-pane-sidebar-controls is-grouped">
+        <span className="icon-button turn-pane-header-button" data-mock-action="hide-right" title="Collapse right sidebar (⇧⌘L)" aria-label="Collapse right sidebar">
+          <PanelRightCloseIcon size={14} />
+        </span>
+        <span className="icon-button turn-pane-header-button" data-mock-action="show-right" title="Show right sidebar (⇧⌘L)" aria-label="Show right sidebar">
+          <PanelRightOpenIcon size={14} />
+        </span>
+        <span className="icon-button turn-pane-header-button" data-mock-action="expand-terminal" title="Expand terminal (⌘⇧Enter)" aria-label="Expand terminal">
+          <Maximize2Icon className="lucide mock-icon-expand" size={14} />
+          <Minimize2Icon className="lucide mock-icon-collapse" size={14} />
+        </span>
+      </div>
       {mockSessions(sessionIds).map(([sessionId, session]) => (
         <TerminalSession
           key={sessionId}
@@ -1119,35 +1307,6 @@ function TerminalPane({
         />
       ))}
     </div>
-  );
-}
-
-// The collapsed sidebar reopens from a control just past the traffic lights,
-// the same place the app puts it. The transcript's restore stays at the
-// top-right, where its header button was.
-//
-// They hang off the window rather than a pane so they survive the terminal
-// dropping out at narrow widths.
-function FloatingRestoreControls() {
-  return (
-    <>
-      <span
-        className="icon-button turn-pane-header-button turn-pane-floating-restore-button mock-restore-left"
-        data-mock-action="show-sidebar"
-        title="Show left sidebar (⇧⌘G)"
-        aria-label="Show left sidebar"
-      >
-        <PanelLeftOpenIcon size={14} />
-      </span>
-      <span
-        className="icon-button turn-pane-header-button turn-pane-floating-restore-button mock-restore-right"
-        data-mock-action="show-right"
-        title="Show right bar (⇧⌘L)"
-        aria-label="Show right bar"
-      >
-        <PanelRightOpenIcon size={14} />
-      </span>
-    </>
   );
 }
 
@@ -1186,9 +1345,15 @@ function MockImageLightbox() {
 
 function TurnPaneHeader({ transcriptExpanded = false }: { transcriptExpanded?: boolean }) {
   return (
-    <div className="turn-pane-header">
+    <div className="app-titlebar-right-controls">
       <div className="turn-pane-session-control">
-        <span className="turn-pane-session">{SESSION_LABEL}</span>
+        <span className="control-button turn-pane-header-button" data-mock-menu-trigger title="Session actions" aria-label="Session actions">
+          <ChevronDownIcon size={14} />
+          <span className="turn-pane-session" hidden>{SESSION_LABEL}</span>
+        </span>
+        <MockMenu name="session" label="Session actions" className="turn-message-menu" items={[
+          { label: "Copy Session ID" }, { label: "Refresh sessions" },
+        ]} />
       </div>
       <div className="turn-pane-header-controls">
         <span
@@ -1206,25 +1371,10 @@ function TurnPaneHeader({ transcriptExpanded = false }: { transcriptExpanded?: b
             title="Journal"
             aria-label="Journal"
           >
-            <NotebookIcon size={14} />
+            <BellIcon size={14} />
             <span className="notification-journal-unread-dot" data-mock-log-unread />
           </span>
         </div>
-        <span
-          className="control-button turn-pane-header-button is-active"
-          title="Unpin user message from top of transcripts"
-          aria-label="Unpin user message from top of transcripts"
-        >
-          <PinIcon size={14} />
-        </span>
-        <span
-          className="control-button turn-pane-header-button"
-          data-mock-action="queue-split"
-          title="Split transcript and queue"
-          aria-label="Split transcript and queue"
-        >
-          <SquareCenterlineDashedVerticalIcon size={14} />
-        </span>
         <span
           className="control-button turn-pane-header-button"
           data-mock-action="browser"
@@ -1243,13 +1393,6 @@ function TurnPaneHeader({ transcriptExpanded = false }: { transcriptExpanded?: b
           <span className="artifact-tray-badge">{ARTIFACT_COUNT}</span>
         </span>
         <span
-          className="control-button turn-pane-header-button mock-terminal-pip-toggle"
-          title="Show terminal preview"
-          aria-label="Show terminal picture in picture"
-        >
-          <PictureInPicture2Icon size={14} />
-        </span>
-        <span
           className="control-button turn-pane-header-button"
           data-mock-action="expand-transcript"
           title={
@@ -1259,19 +1402,10 @@ function TurnPaneHeader({ transcriptExpanded = false }: { transcriptExpanded?: b
           }
           aria-label={transcriptExpanded ? "Restore transcript" : "Expand transcript"}
         >
-          <ExpandIcon className="lucide mock-icon-expand" size={14} />
+          <Maximize2Icon className="lucide mock-icon-expand" size={14} />
           <Minimize2Icon className="lucide mock-icon-collapse" size={14} />
         </span>
-        <div className="turn-pane-sidebar-controls">
-          <span
-            className="icon-button turn-pane-header-button"
-            data-mock-action="hide-right"
-            title="Collapse right bar (⇧⌘L)"
-            aria-label="Collapse right bar"
-          >
-            <PanelRightCloseIcon size={14} />
-          </span>
-        </div>
+
       </div>
     </div>
   );
@@ -1281,6 +1415,8 @@ interface MockMenuItem {
   label: string;
   badge?: string;
   disabled?: boolean;
+  action?: "pin-user-message" | "queue-split";
+  separator?: boolean;
 }
 
 function MockMenu({
@@ -1302,14 +1438,20 @@ function MockMenu({
       aria-label={label}
       hidden
     >
-      {items.map((item) => (
+      {items.map((item) => item.separator ? (
+        <div key={item.label} className="menu-divider" role="separator" />
+      ) : (
         <span
           className={`menu-item turn-message-menu-item${item.disabled ? " is-disabled" : ""}`}
           data-mock-menu-item
-          role="menuitem"
+          data-mock-menu-action={item.action}
+          role={item.action ? "menuitemcheckbox" : "menuitem"}
+          aria-checked={item.action ? item.action === "pin-user-message" : undefined}
           aria-disabled={item.disabled || undefined}
           key={item.label}
         >
+          {item.action === "pin-user-message" ? <PinIcon size={14} /> : null}
+          {item.action === "queue-split" ? <SquareCenterlineDashedVerticalIcon size={14} /> : null}
           <span className="turn-message-menu-label">{item.label}</span>
           {item.badge ? <span className="turn-message-menu-badge">{item.badge}</span> : null}
         </span>
@@ -1653,9 +1795,9 @@ function BrowserOverlay() {
         >
           <p className="mock-preview-eyebrow">qmux &middot; interactive visualization</p>
           <h4>Recent activity design</h4>
-          <p className="mock-preview-figure">Research / Recent activity</p>
+          <p className="mock-preview-figure">Agents / Recent activity</p>
           <div className="mock-preview-row">
-            <span className="mock-preview-name">Recent Activity and research feed</span>
+            <span className="mock-preview-name">Recent Activity and agents feed</span>
             <span className="mock-preview-pass">preview</span>
           </div>
           <div className="mock-preview-row">
@@ -1770,7 +1912,7 @@ function PaneTabMenu({ pane }: { pane: MockPane }) {
         </button>
         <button type="button" role="menuitem" className="control-button" data-mock-context-item>
           <MessageSquareTextIcon size={13} />
-          <span>Export to Research…</span>
+          <span>Export to Agents…</span>
         </button>
         <div className="context-menu-divider" role="separator" />
         <button
@@ -1908,6 +2050,7 @@ function TranscriptSession({
   return (
     <div
       className="turn-timeline"
+      data-mock-pinned-user="true"
       data-mock-session-view={sessionId}
       hidden={sessionId !== DEFAULT_SESSION_ID}
     >
@@ -2058,6 +2201,9 @@ function Transcript({
 
 function Composer() {
   const composerMenuItems: MockMenuItem[] = [
+    { label: "Pin user message at top", action: "pin-user-message" },
+    { label: "Split transcript and queue", action: "queue-split" },
+    { label: "Layout options", separator: true },
     { label: "Save current draft as prompt", disabled: true },
     { label: "Copy handoff" },
     { label: "Copy queued messages", disabled: true },
@@ -2115,7 +2261,7 @@ export const MOCKUP_FEATURES = [
   "disclosures",
 ] as const;
 
-// The research replica's own set. Research mode has its own list, stage, and
+// The research replica's own set. Agents mode has its own list, stage, and
 // composer, so it enhances none of the terminal surfaces — and the terminal
 // half it keeps behind the mode toggle stays the inert finished state.
 export const RESEARCH_MOCKUP_FEATURES = ["research", "journal", "research-menus", "disclosures"] as const;
@@ -2137,7 +2283,7 @@ export default function AppMockup({
   sessionIds?: readonly string[];
 }) {
   const stageReplay = features.includes("replay");
-  // Research mode's markup follows either the feature or the rendered mode: a
+  // Agents mode's markup follows either the feature or the rendered mode: a
   // replica that opens in it is complete whether or not the script ever runs.
   // The gates further down work the other way round — a surface that only ever
   // exists to be opened (a menu, a modal, the lightbox) ships only where
@@ -2168,14 +2314,18 @@ export default function AppMockup({
         data-mock-features={features.join(" ")}
       >
         <TrafficLights />
-        <FloatingRestoreControls />
         <div className={shellClassName}>
-          <Sidebar research={research} mode={initialSidebarMode} />
+          <AppTitlebar
+            mode={initialSidebarMode}
+            research={research}
+            sidebarCollapsed={initialSidebarCollapsed}
+            transcriptExpanded={initialTranscriptExpanded}
+          />
+          <Sidebar />
           <TerminalPane stageReplay={stageReplay} sessionIds={sessionIds} />
           {features.includes("panels") ? <BrowserOverlay /> : null}
           <div className="turn-pane">
-            <div className="turn-sidebar has-header">
-              <TurnPaneHeader transcriptExpanded={initialTranscriptExpanded} />
+            <div className="turn-sidebar">
               {features.includes("panels") ? <PromptLibrary /> : null}
               {features.includes("panels") ? <NotificationJournal /> : null}
               <ArtifactTray />
@@ -2183,7 +2333,7 @@ export default function AppMockup({
               <Composer />
             </div>
           </div>
-          {research ? <ResearchStage selectedId={DEFAULT_RESEARCH_DOC_ID} /> : null}
+          {research ? <ResearchStage initialView={FEED_VIEW_ID} /> : null}
         </div>
         {features.includes("images") ? <MockImageLightbox /> : null}
         {features.includes("sidebar-menus")

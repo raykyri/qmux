@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
 import type { NotificationLogEntry } from "../lib/notificationLog";
 import { notificationLogHasUnread } from "../lib/notificationLog";
+import { Button } from "./ui";
 import { useConfirm } from "../hooks/useConfirm";
 import { formatShortRelativeTime } from "./UserNotificationStack";
 
@@ -15,6 +16,7 @@ interface NotificationJournalMenuProps {
   onShowNotificationsChange: (show: boolean) => void;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
+  onClearAll: () => void;
   onClear: (id: string) => void;
   onOpenPane: (paneId: string) => void;
 }
@@ -25,6 +27,7 @@ export default function NotificationJournalMenu({
   onShowNotificationsChange,
   onMarkRead,
   onMarkAllRead,
+  onClearAll,
   onClear,
   onOpenPane,
 }: NotificationJournalMenuProps) {
@@ -121,6 +124,17 @@ export default function NotificationJournalMenu({
     }
   };
 
+  const clearAll = async () => {
+    if (entries.length === 0) return;
+    if (await confirm({
+      message: "Clear all notifications? This cannot be undone.",
+      confirmLabel: "Clear all",
+    })) {
+      onClearAll();
+      triggerRef.current?.focus();
+    }
+  };
+
   return (
     <div className="notification-journal">
       <button
@@ -170,14 +184,22 @@ export default function NotificationJournalMenu({
                   </span>
                   Show notifications
                 </button>
-                <button
-                  type="button"
-                  className="control-button notification-journal-mark-all"
-                  disabled={!hasUnread}
-                  onClick={onMarkAllRead}
-                >
-                  Mark all read
-                </button>
+                <div className="notification-journal-toolbar-actions">
+                  <Button
+                    className="notification-journal-mark-all"
+                    disabled={!hasUnread}
+                    onClick={onMarkAllRead}
+                  >
+                    Mark all read
+                  </Button>
+                  <Button
+                    className="notification-journal-mark-all"
+                    disabled={entries.length === 0}
+                    onClick={() => void clearAll()}
+                  >
+                    Clear all
+                  </Button>
+                </div>
               </div>
               <div className="notification-journal-feed" role="feed" aria-label="Notifications">
                 {newestFirst.length === 0 ? (

@@ -551,10 +551,27 @@ pub struct ResearchTreeSummary {
     pub id: String,
     pub title: String,
     pub root_node_id: String,
-    /// The root node's kind — what this sidebar item fundamentally is —
+    /// The root node's kind — what this sidebar/feed item fundamentally is —
     /// surfaced here so list consumers never need the node collection.
     pub kind: ResearchNodeKind,
     pub workspace_id: String,
+    /// Raw root question prompt (falls back to `title` for untitled documents).
+    pub root_prompt: String,
+    /// Short 1–2 line preview of the root answer/document for feed cards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_preview: Option<String>,
+    /// Adapter id that ran the root node (empty for pure documents).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter: Option<String>,
+    /// Model id for the root node, when recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub created_at: u128,
+    pub followup_count: usize,
+    pub highlight_count: usize,
+    /// Live research terminal pane id attached to this tree, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_pane_id: Option<String>,
     pub running_count: usize,
     pub failed_count: usize,
     pub completed_count: usize,

@@ -550,6 +550,10 @@ export function markAllNotificationsRead() {
   return invoke<unknown>("notification_log_mark_all_read");
 }
 
+export function clearAllNotifications() {
+  return invoke<unknown>("notification_log_clear_all");
+}
+
 export function clearNotificationLogEntry(id: string) {
   return invoke<unknown>("notification_log_clear", { id });
 }

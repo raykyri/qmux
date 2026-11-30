@@ -4364,6 +4364,7 @@ fn main() {
             user_notifications::notification_log_get,
             user_notifications::notification_log_mark_read,
             user_notifications::notification_log_mark_all_read,
+            user_notifications::notification_log_clear_all,
             user_notifications::notification_log_clear,
             agent_submit_turn,
             agent_queue_wait_turn,

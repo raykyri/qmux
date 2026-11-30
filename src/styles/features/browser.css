@@ -1,13 +1,13 @@
 .browser-overlay {
   position: absolute;
-  /* Float inset from the app edges: 20px from the top, 50px from the bottom, and
-     20px in from the right edge of the terminal (left of the turn sidebar). */
-  top: 20px;
+  /* Float inset below the unified app titlebar: 12px below the titlebar, 20px
+     from the bottom, and 20px in from the right edge of the terminal. */
+  top: calc(var(--app-titlebar-height, 40px) + 12px);
   right: calc(var(--turn-pane-width, 0px) + 20px);
   width: calc(100% - var(--browser-overlay-left, 64px) - var(--turn-pane-width, 0px) - 20px);
-  height: calc(100% - 70px);
+  height: calc(100% - var(--app-titlebar-height, 40px) - 32px);
   max-width: calc(100% - var(--browser-overlay-left, 64px) - var(--turn-pane-width, 0px) - 20px);
-  max-height: calc(100% - 70px);
+  max-height: calc(100% - var(--app-titlebar-height, 40px) - 32px);
   z-index: 8;
   display: flex;
   flex-direction: column;

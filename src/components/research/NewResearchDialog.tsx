@@ -214,12 +214,12 @@ export default function NewResearchDialog({
   }, [open, prompt, visible]);
 
   useEffect(() => {
-    if (!open || !visible) {
+    if (!open || !visible || inline) {
       return;
     }
     const frame = window.requestAnimationFrame(() => promptRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
-  }, [open, visible]);
+  }, [inline, open, visible]);
 
   if (!open) {
     return null;
@@ -323,19 +323,25 @@ export default function NewResearchDialog({
       aria-modal={inline ? undefined : true}
       aria-label="New research"
       onKeyDown={(event) => {
-        const tabAction = launcherTabAction(event, true);
-        if (tabAction) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (tabAction === "cycle-provider") {
-            cycleAdapter();
-          } else if (tabAction === "cycle-model") {
-            cycleModel();
+        if (!inline) {
+          const tabAction = launcherTabAction(event, true);
+          if (tabAction) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (tabAction === "cycle-provider") {
+              cycleAdapter();
+            } else if (tabAction === "cycle-model") {
+              cycleModel();
+            }
+            return;
           }
-          return;
-        }
-        if (!inline && event.key === "Escape" && !submitting) {
-          close();
+          if (event.key === "Escape" && !submitting) {
+            close();
+          }
+        } else if (event.key === "Escape" && !event.defaultPrevented) {
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
         }
       }}
       onSubmit={(event) => {
@@ -346,7 +352,7 @@ export default function NewResearchDialog({
       <div className="new-research-composer">
         <textarea
           ref={promptRef}
-          autoFocus
+          autoFocus={!inline}
           className="command-launcher-input"
           rows={2}
           value={prompt}

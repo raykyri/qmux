@@ -2,10 +2,10 @@
 // hand-maintained HTML, so the page and the app replica it embeds share one
 // component tree and one build.
 import { renderToStaticMarkup } from "react-dom/server";
-import AppMockup, { MOCKUP_FEATURES, RESEARCH_MOCKUP_FEATURES } from "./AppMockup";
+import AppMockup, { RESEARCH_MOCKUP_FEATURES } from "./AppMockup";
 import FeatureMiniMockups from "./MiniMockups";
 import { HeroAgents } from "./agentIcons";
-import { FEATURES, GITHUB_URL, RELEASES_URL, SITE_DESCRIPTION, SITE_TITLE } from "./content";
+import { GITHUB_URL, RELEASES_URL, SITE_DESCRIPTION, SITE_TITLE } from "./content";
 import { DEFAULT_SESSION_ID } from "./mockupData";
 import { LANDING_CSS } from "./landingCss";
 import { MOCKUP_CSS } from "./mockupCss";
@@ -20,8 +20,6 @@ const HERO_TITLE_PHRASES = [
   "multiplexing work",
 ];
 
-const SECONDARY_MOCKUP_FEATURES = MOCKUP_FEATURES.filter((feature) => feature !== "replay");
-
 function SiteHeader() {
   return (
     <header className="site-header">
@@ -29,7 +27,6 @@ function SiteHeader() {
         <img src="/logo.png" alt="" width={36} height={36} decoding="async" />
       </a>
       <nav className="site-nav" aria-label="Main navigation">
-        <a href="#features">Features</a>
         <a className="nav-external" href={GITHUB_URL}>
           GitHub
         </a>
@@ -75,27 +72,14 @@ function Hero() {
           covered.
         </p>
         <FeatureMiniMockups />
-        <div className="secondary-product-intro">
-          <p className="secondary-product-heading">Choose your own adventure.</p>
-          <p className="product-thesis-description">
-            Use your terminal agents like a desktop app, or switch modes when you need it.
-          </p>
-        </div>
-        <div className="secondary-product-shot">
-          <AppMockup
-            features={SECONDARY_MOCKUP_FEATURES}
-            initialSidebarCollapsed
-            initialTranscriptExpanded
-          />
-        </div>
         <div className="research-product-intro">
-          <p className="research-product-heading">Research in the same window.</p>
+          <p className="research-product-heading">Agents in the same window.</p>
           <p className="product-thesis-description">
-            Flip the sidebar to Research to ask a question, branch the answer where it gets
-            interesting, and keep the notes, links, and Recent Activity that led there.
+            Switch to Agents in the top bar to ask a question, scan your editorial stream of
+            answers, pin key threads, and keep Recent Activity alongside them.
           </p>
         </div>
-        {/* The third replica opens in research mode. It lists every terminal tab
+        {/* The second replica opens in research mode. It lists every terminal tab
             but ships only the default session's scrollback: the mode toggle here
             demonstrates the swap, not session switching. */}
         <div className="research-product-shot">
@@ -105,28 +89,7 @@ function Hero() {
             sessionIds={[DEFAULT_SESSION_ID]}
           />
         </div>
-        <div className="feature-product-intro">
-          <p className="feature-product-heading">Dozens of hand-picked features.</p>
-          <p className="product-thesis-description">
-            Some useful every day, others matter only when you really need them.
-          </p>
-        </div>
       </figure>
-    </section>
-  );
-}
-
-function Features() {
-  return (
-    <section className="grid-section" id="features" aria-label="Features">
-      <ul className="feature-list">
-        {FEATURES.map((feature) => (
-          <li key={feature.name}>
-            <strong>{feature.name}</strong>
-            <span className="feature-copy">{feature.copy}</span>
-          </li>
-        ))}
-      </ul>
     </section>
   );
 }
@@ -153,7 +116,6 @@ export function LandingPage() {
       <SiteHeader />
       <main className="main-grid" id="main">
         <Hero />
-        <Features />
       </main>
       <SiteFooter />
     </div>

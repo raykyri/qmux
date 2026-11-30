@@ -31,7 +31,7 @@
 //   sidebar-menus — the sidebar's right-click menus: a tab's details menu and
 //             the group menu behind the … button. Only the collapse item does
 //             work; the rest dismiss, like every other menu here.
-//   research — the sidebar's Terminal/Research toggle and the half of the window
+//   research — the sidebar's Terminal/Agents toggle and the half of the window
 //             behind it: switching modes swaps the sidebar's list and the stage,
 //             selecting a research row opens that document, and a folder expands
 //             and collapses in place.
@@ -602,12 +602,20 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       title: "Show left sidebar (⇧⌘G)",
     },
     "hide-right": {
-      aria: "Collapse right bar",
-      title: "Collapse right bar (⇧⌘L)",
+      aria: "Collapse right sidebar",
+      title: "Collapse right sidebar (⇧⌘L)",
     },
     "show-right": {
-      aria: "Show right bar",
-      title: "Show right bar (⇧⌘L)",
+      aria: "Show right sidebar",
+      title: "Show right sidebar (⇧⌘L)",
+    },
+    "expand-terminal": {
+      aria: "Expand terminal",
+      title: "Expand terminal (⌘⇧Enter)",
+    },
+    "restore-terminal": {
+      aria: "Restore terminal",
+      title: "Restore terminal (⌘⇧Enter)",
     },
     "expand-transcript": {
       aria: "Expand transcript",
@@ -639,12 +647,13 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     const shell = /** @type {Element} */ (foundShell);
     const sidebar = /** @type {Element} */ (foundSidebar);
     const turnPane = /** @type {Element} */ (foundTurnPane);
+    const initiallyCollapsed = shell.classList.contains("is-sidebar-collapsed");
     const initiallyExpanded = shell.classList.contains("is-transcript-expanded");
 
     // Initial layout classes can ship from the server for replicas that open
     // on a different product state. Match their accessibility state before
     // promoting any controls inside those panes.
-    sidebar.toggleAttribute("inert", shell.classList.contains("is-sidebar-collapsed"));
+    sidebar.toggleAttribute("inert", initiallyCollapsed);
     turnPane.toggleAttribute("inert", shell.classList.contains("is-right-collapsed"));
 
     /**
@@ -667,6 +676,11 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       // A collapsed pane is clipped, not removed, so `inert` is what actually
       // takes its controls out of the tab order and off the screen reader.
       sidebar.toggleAttribute("inert", !open);
+      for (const button of mockup.querySelectorAll('[data-mock-action="toggle-sidebar"]')) {
+        button.classList.toggle("is-active", !open);
+        button.setAttribute("aria-pressed", String(!open));
+        applyPaneLabel(button, open ? "hide-sidebar" : "show-sidebar");
+      }
       if (open) {
         focusRestoreControl("hide-sidebar");
       } else {
@@ -677,6 +691,11 @@ function enhanceQmuxMockup(mockup, replayBoot) {
 
     /** @param {boolean} expanded */
     function setExpanded(expanded) {
+      if (expanded) {
+        shell.classList.remove("is-right-collapsed");
+        setTerminalExpanded(false);
+        turnPane.removeAttribute("inert");
+      }
       shell.classList.toggle("is-transcript-expanded", expanded);
       for (const button of mockup.querySelectorAll('[data-mock-action="expand-transcript"]')) {
         button.classList.toggle("is-active", expanded);
@@ -686,8 +705,20 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       announce(expanded ? "Transcript expanded." : "Transcript restored.");
     }
 
+    /** @param {boolean} expanded */
+    function setTerminalExpanded(expanded) {
+      shell.classList.toggle("is-terminal-expanded", expanded);
+      if (expanded) setExpanded(false);
+      turnPane.toggleAttribute("inert", expanded || shell.classList.contains("is-right-collapsed"));
+      for (const button of mockup.querySelectorAll('[data-mock-action="expand-terminal"]')) {
+        button.setAttribute("aria-pressed", String(expanded));
+        applyPaneLabel(button, expanded ? "restore-terminal" : "expand-terminal");
+      }
+    }
+
     /** @param {boolean} open */
     function setRightPane(open) {
+      if (open) setTerminalExpanded(false);
       if (!open) {
         // Hiding a pane that is currently covering the window would leave the
         // expanded state set with nothing to show it on.
@@ -705,8 +736,10 @@ function enhanceQmuxMockup(mockup, replayBoot) {
 
     /** @type {Record<string, () => void>} */
     const handlers = {
+      "toggle-sidebar": () => setSidebar(shell.classList.contains("is-sidebar-collapsed")),
       "hide-sidebar": () => setSidebar(false),
       "show-sidebar": () => setSidebar(true),
+      "expand-terminal": () => setTerminalExpanded(!shell.classList.contains("is-terminal-expanded")),
       "hide-right": () => setRightPane(false),
       "show-right": () => setRightPane(true),
       "expand-transcript": () =>
@@ -724,8 +757,18 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         continue;
       }
       const labelKey =
-        action === "expand-transcript" && initiallyExpanded ? "restore-transcript" : action;
+        action === "toggle-sidebar"
+          ? initiallyCollapsed
+            ? "show-sidebar"
+            : "hide-sidebar"
+          : action === "expand-transcript" && initiallyExpanded
+            ? "restore-transcript"
+            : action;
       applyPaneLabel(button, /** @type {keyof typeof PANE_LABELS} */ (labelKey));
+      if (action === "toggle-sidebar") {
+        button.classList.toggle("is-active", initiallyCollapsed);
+        button.setAttribute("aria-pressed", String(initiallyCollapsed));
+      }
       if (action === "expand-transcript") {
         // A toggle reports its state from the start, not only once pressed.
         button.classList.toggle("is-active", initiallyExpanded);
@@ -796,6 +839,10 @@ function enhanceQmuxMockup(mockup, replayBoot) {
      * @param {boolean} rememberBrowser
      */
     function setPanel(name, open, rememberBrowser = true) {
+      if (open && name !== "browser") {
+        mockup.querySelector(".app-shell")?.classList.remove("is-right-collapsed");
+        mockup.querySelector(".turn-pane")?.removeAttribute("inert");
+      }
       if (name === "browser") {
         const sessionId = selectedBrowserSession();
         if (rememberBrowser && sessionId) {
@@ -1227,7 +1274,7 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       }
     });
 
-    return { syncQueueEmptyState };
+    return { syncQueueEmptyState, togglePanel, isOpen };
   }
 
   // --------------------------------------------------------------- images
@@ -1417,6 +1464,7 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       const sessionLabel = mockup.querySelector(".turn-pane-session");
       if (sessionLabel && row instanceof HTMLElement && row.dataset.mockSessionLabel) {
         sessionLabel.textContent = row.dataset.mockSessionLabel;
+        sessionLabel.closest("[data-mock-menu-trigger]")?.setAttribute("title", `Session actions — ${row.dataset.mockSessionLabel}`);
       }
       const activeGroup = row.closest(".pane-group");
       for (const group of mockup.querySelectorAll(".pane-group")) {
@@ -1531,9 +1579,18 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       trigger.classList.toggle("is-active", open);
       trigger.setAttribute("aria-expanded", String(open));
       if (open) {
+        const pin = menu.querySelector('[data-mock-menu-action="pin-user-message"]');
+        const timeline = mockup.querySelector('.turn-timeline[data-mock-session-view]:not([hidden])');
+        if (pin && timeline) {
+          const pinned = timeline.getAttribute("data-mock-pinned-user") === "true";
+          pin.setAttribute("aria-checked", String(pinned));
+          pin.classList.toggle("is-selected", pinned);
+        }
         placeMenu(menu, trigger);
         activeMenu = menu;
         activeTrigger = trigger;
+        const first = menu.querySelector('button:not(:disabled)');
+        if (first instanceof HTMLElement) first.focus();
       } else if (activeMenu === menu) {
         activeMenu = null;
         activeTrigger = null;
@@ -1552,7 +1609,7 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         continue;
       }
       triggerCount += 1;
-      const label = menu.dataset.mockMenu === "composer" ? "More actions" : "Message options";
+      const label = menu.dataset.mockMenu === "composer" ? "More actions" : menu.dataset.mockMenu === "session" ? "Session actions" : "Message options";
       trigger.setAttribute("aria-label", label);
       trigger.setAttribute("title", label);
       trigger.setAttribute("aria-haspopup", "menu");
@@ -1578,6 +1635,22 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         // A selection dismisses the simulated menu but deliberately performs no
         // clipboard, publishing, title, prompt, or session operation.
         item.addEventListener("click", () => {
+          if (item.dataset.mockMenuAction === "queue-split" && panels) {
+            panels.togglePanel("queue-split");
+            const split = panels.isOpen("queue-split");
+            item.setAttribute("aria-checked", String(split));
+            item.classList.toggle("is-selected", split);
+          }
+          if (item.dataset.mockMenuAction === "pin-user-message") {
+            const timeline = mockup.querySelector('.turn-timeline[data-mock-session-view]:not([hidden])');
+            if (timeline) {
+              const pinned = timeline.getAttribute("data-mock-pinned-user") !== "true";
+              timeline.setAttribute("data-mock-pinned-user", String(pinned));
+              item.setAttribute("aria-checked", String(pinned));
+              item.classList.toggle("is-selected", pinned);
+              announce(pinned ? "User message pinned in this panel." : "User message unpinned in this panel.");
+            }
+          }
           setOpen(menu, trigger, false);
           trigger.focus();
         });
@@ -1589,10 +1662,21 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     }
 
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && activeMenu && activeTrigger) {
+      if (!activeMenu || !activeTrigger) return;
+      if (event.key === "Escape" || event.key === "Tab") {
+        if (event.key === "Escape") event.preventDefault();
         const trigger = activeTrigger;
         setOpen(activeMenu, trigger, false);
         trigger.focus();
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        const items = [...activeMenu.querySelectorAll('button:not(:disabled)')];
+        const index = document.activeElement ? items.indexOf(document.activeElement) : -1;
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        if (items[next] instanceof HTMLElement) {
+          event.preventDefault();
+          items[next].focus();
+        }
       }
     });
     document.addEventListener("pointerdown", (event) => {
@@ -1829,68 +1913,216 @@ function enhanceQmuxMockup(mockup, replayBoot) {
 
   // --------------------------------------------------------------- research
 
+  const PIN_ICON_12 =
+    '<svg class="lucide" xmlns="http://www.w3.org/2000/svg" width="12" height="12" ' +
+    'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+    '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
+
+  const PIN_ICON_13 = PIN_ICON_12.replace(/width="12" height="12"/, 'width="13" height="13"');
+
   /**
-   * Research mode. Both sidebar lists and both stages ship inside the same
-   * window, so switching is a class on the shell plus a hidden flip: nothing is
-   * fetched, and a replica whose script never loads is simply whichever mode
-   * the server rendered.
+   * Agents mode. Both Terminal and Agents stages ship inside the same
+   * window behind the unified top titlebar. Agents opens on the sidebar-free
+   * Editorial Stream Feed with a responsive Right Pinned Rail, live filtering
+   * & search, live pin/unpin, inline question composer, and clickable cards
+   * opening the full document or Recent Activity view with Back/Forward history.
    */
   function createResearch() {
     const shellNode = mockup.querySelector(".app-shell");
-    const toggleNode = mockup.querySelector(".sidebar [data-mock-mode-toggle]");
-    const lists = /** @type {HTMLElement[]} */ (
-      [...mockup.querySelectorAll("[data-mock-sidebar-list]")]
-    );
+    const toggleNode = mockup.querySelector(".app-titlebar [data-mock-mode-toggle]");
+    const feedNode = mockup.querySelector("[data-mock-research-feed]");
+    const readerNode = mockup.querySelector("[data-mock-research-reader]");
     const views = /** @type {HTMLElement[]} */ (
       [...mockup.querySelectorAll("[data-mock-research-doc]")]
     );
-    const rowNodes = [...mockup.querySelectorAll("[data-mock-research-row]")];
     if (
       !(shellNode instanceof HTMLElement) ||
       !(toggleNode instanceof HTMLElement) ||
-      lists.length === 0 ||
-      views.length === 0 ||
-      rowNodes.length === 0
+      !(feedNode instanceof HTMLElement) ||
+      !(readerNode instanceof HTMLElement) ||
+      views.length === 0
     ) {
       return null;
     }
     const shell = shellNode;
+    const feed = feedNode;
+    const reader = readerNode;
+    const feedColumn = mockup.querySelector("[data-mock-research-feed-column]");
+    const pinnedDock = mockup.querySelector("[data-mock-research-pinned-dock]");
+    const pinnedGrid = mockup.querySelector("[data-mock-research-pinned-grid]");
+    const searchWrap = mockup.querySelector("[data-mock-research-search-wrap]");
+    const emptyState = mockup.querySelector("[data-mock-research-empty]");
+    const crumb = mockup.querySelector("[data-mock-research-crumb]");
+    const threadCount = mockup.querySelector("[data-mock-research-thread-count]");
 
-    // A real tablist now that the toggle switches something. Each panel names
-    // itself rather than pointing at its tab: ids would collide between the
-    // replicas that share a page.
     toggleNode.setAttribute("role", "tablist");
-    toggleNode.setAttribute("aria-label", "Sidebar mode");
-    for (const list of lists) {
-      list.setAttribute("role", "tabpanel");
-      list.setAttribute(
-        "aria-label",
-        list.dataset.mockSidebarList === "research" ? "Research" : "Terminal tabs",
-      );
-    }
+    toggleNode.setAttribute("aria-label", "Workspace mode");
 
     /** @type {HTMLElement[]} */
     const tabs = [];
+    /** @type {string[]} */
+    const history = ["feed"];
+    let historyIndex = 0;
+    let activeView = "feed";
+    let activeFilter = "all";
+    let searchQuery = "";
+    let createdCount = 0;
+
+    /** @returns {HTMLElement[]} */
+    function allFeedItems() {
+      return /** @type {HTMLElement[]} */ (
+        [...feed.querySelectorAll("[data-mock-research-item]")].filter(
+          (node) => node instanceof HTMLElement,
+        )
+      );
+    }
+
+    /** @param {string} id */
+    function findFeedItem(id) {
+      return allFeedItems().find((item) => item.dataset.mockResearchItem === id) ?? null;
+    }
+
+    function syncTitlebarSlots() {
+      const isResearch = shell.classList.contains("is-research-mode");
+      for (const slot of mockup.querySelectorAll("[data-mock-titlebar-for]")) {
+        if (!(slot instanceof HTMLElement)) {
+          continue;
+        }
+        const owner = slot.dataset.mockTitlebarFor;
+        if (slot === searchWrap) {
+          slot.hidden = !isResearch || activeView !== "feed";
+        } else {
+          slot.hidden = owner !== (isResearch ? "research" : "terminal");
+        }
+      }
+    }
+
+    const backButton = promote(mockup.querySelector("[data-mock-research-back]"), "button");
+    const forwardButton = promote(mockup.querySelector("[data-mock-research-forward]"), "button");
+    const backToFeedButton = promote(
+      mockup.querySelector("[data-mock-research-back-feed]"),
+      "button",
+    );
+    const docPinButton = promote(mockup.querySelector("[data-mock-research-doc-pin]"), "button");
+
+    function syncHistoryButtons() {
+      if (backButton instanceof HTMLButtonElement) {
+        const disabled = historyIndex <= 0;
+        backButton.disabled = disabled;
+        backButton.classList.toggle("is-disabled", disabled);
+      }
+      if (forwardButton instanceof HTMLButtonElement) {
+        const disabled = historyIndex >= history.length - 1;
+        forwardButton.disabled = disabled;
+        forwardButton.classList.toggle("is-disabled", disabled);
+      }
+    }
+
+    function syncDocPinButton() {
+      if (!(docPinButton instanceof HTMLElement)) {
+        return;
+      }
+      if (activeView === "feed" || activeView === "journal") {
+        docPinButton.hidden = true;
+        return;
+      }
+      const item = findFeedItem(activeView);
+      const archived = item?.dataset.mockResearchArchived === "true";
+      const pinned = item?.dataset.mockResearchPinned === "true";
+      docPinButton.hidden = archived;
+      docPinButton.classList.toggle("is-pinned", pinned);
+      docPinButton.setAttribute("aria-pressed", String(pinned));
+      docPinButton.setAttribute("aria-label", pinned ? "Unpin" : "Pin");
+      docPinButton.setAttribute("title", pinned ? "Unpin" : "Pin");
+    }
+
+    /**
+     * @param {string} viewId
+     * @param {{ push?: boolean }} [options]
+     */
+    function navigateTo(viewId, options = {}) {
+      const push = options.push !== false;
+      if (push && viewId !== history[historyIndex]) {
+        history.splice(historyIndex + 1);
+        history.push(viewId);
+        historyIndex = history.length - 1;
+      }
+      activeView = viewId;
+      const isFeed = viewId === "feed";
+      feed.hidden = !isFeed;
+      reader.hidden = isFeed;
+      if (!isFeed) {
+        for (const view of views) {
+          view.hidden = view.dataset.mockResearchDoc !== viewId;
+          if (!view.hidden) {
+            view.scrollTop = 0;
+          }
+        }
+        const item = findFeedItem(viewId);
+        if (item && item.dataset.mockResearchUnread === "true") {
+          item.dataset.mockResearchUnread = "false";
+          item.querySelector(".research-feed-status-dot.is-unseen")?.remove();
+          syncCountsAndVisibility();
+        }
+        const title =
+          viewId === "journal"
+            ? "Recent Activity"
+            : item?.dataset.mockResearchTitle || viewId;
+        if (crumb) {
+          crumb.textContent = title;
+        }
+        if (threadCount) {
+          threadCount.textContent = item?.dataset.mockResearchThread || "";
+        }
+        announce(`Opened ${title}.`);
+      } else {
+        announce("Returned to Agents feed.");
+      }
+      syncHistoryButtons();
+      syncDocPinButton();
+      syncTitlebarSlots();
+    }
+
+    backButton?.addEventListener("click", () => {
+      if (historyIndex > 0) {
+        historyIndex -= 1;
+        navigateTo(history[historyIndex], { push: false });
+      }
+    });
+
+    forwardButton?.addEventListener("click", () => {
+      if (historyIndex < history.length - 1) {
+        historyIndex += 1;
+        navigateTo(history[historyIndex], { push: false });
+      }
+    });
+
+    backToFeedButton?.addEventListener("click", () => navigateTo("feed"));
+    docPinButton?.addEventListener("click", () => {
+      if (activeView !== "feed" && activeView !== "journal") {
+        togglePin(activeView);
+      }
+    });
 
     /** @param {string} mode */
     function setMode(mode) {
+      const alreadyResearch = shell.classList.contains("is-research-mode");
+      if (mode === "research" && alreadyResearch && activeView !== "feed") {
+        navigateTo("feed");
+        return;
+      }
       shell.classList.toggle("is-research-mode", mode === "research");
-      const sidebar = shell.querySelector(".sidebar");
-      if (sidebar) {
-        sidebar.classList.toggle("is-research-mode", mode === "research");
-      }
-      for (const list of lists) {
-        list.hidden = list.dataset.mockSidebarList !== mode;
-      }
       for (const tab of tabs) {
         const selected = tab.dataset.mockMode === mode;
         tab.classList.toggle("is-selected", selected);
         tab.setAttribute("aria-selected", String(selected));
       }
+      syncTitlebarSlots();
       announce(
         mode === "research"
-          ? "Research mode: the sidebar lists research and Recent Activity."
-          : "Terminal mode: the sidebar lists terminals.",
+          ? "Agents mode: editorial stream of agent questions."
+          : "Terminal mode: projects, terminals, and live transcript.",
       );
     }
 
@@ -1906,88 +2138,490 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       tabs.push(tab);
     }
 
-    /** @type {{ row: HTMLElement, button: HTMLElement }[]} */
-    const rows = [];
+    /** @param {HTMLElement} card */
+    function wirePinnedCard(card) {
+      const id = card.dataset.mockPinnedCard ?? "";
+      const main = promote(card.querySelector(".research-pinned-card-main"), "button");
+      if (main && id) {
+        const title = main.dataset.mockResearchTitle || id;
+        main.setAttribute("aria-label", `Open ${title}`);
+        main.addEventListener("click", () => navigateTo(id));
+      }
+      const unpin = promote(card.querySelector("[data-mock-research-pin]"), "button");
+      if (unpin && id) {
+        unpin.setAttribute("aria-label", "Unpin");
+        unpin.setAttribute("title", "Unpin");
+        unpin.addEventListener("click", (event) => {
+          event.stopPropagation();
+          togglePin(id);
+        });
+      }
+    }
 
-    /** @param {HTMLElement} row */
-    function openRow(row) {
-      const id = row.dataset.mockResearchRow ?? "";
+    /** @param {HTMLElement} item */
+    function buildPinnedCardFor(item) {
+      const id = item.dataset.mockResearchItem ?? "";
+      const title = item.dataset.mockResearchTitle || id;
+      const thread = item.dataset.mockResearchThread || "";
+      const question = item.querySelector(".research-feed-question")?.textContent?.trim() || title;
+      const preview = item.querySelector(".research-feed-preview")?.textContent?.trim() || "";
+      const workspace =
+        item.querySelector(".research-feed-workspace-tag")?.textContent?.trim() || "qmux";
+      const time = item.querySelector(".research-feed-time")?.textContent?.trim() || "just now";
+
+      const article = document.createElement("article");
+      article.className = "research-pinned-card";
+      article.dataset.mockPinnedCard = id;
+
+      const main = document.createElement("span");
+      main.className = "research-pinned-card-main";
+      main.dataset.mockResearchOpen = id;
+      main.dataset.mockResearchTitle = title;
+      main.dataset.mockResearchThread = thread;
+
+      const qSpan = document.createElement("span");
+      qSpan.className = "research-pinned-card-question";
+      qSpan.textContent = question;
+
+      const pSpan = document.createElement("span");
+      pSpan.className = "research-pinned-card-preview";
+      pSpan.textContent = preview;
+
+      const meta = document.createElement("span");
+      meta.className = "research-pinned-card-meta";
+      const ws = document.createElement("span");
+      ws.className = "research-pinned-card-workspace";
+      ws.textContent = workspace;
+      const tm = document.createElement("span");
+      tm.className = "research-pinned-card-time";
+      tm.textContent = time;
+      meta.append(ws, tm);
+
+      main.append(qSpan, pSpan, meta);
+
+      const unpin = document.createElement("span");
+      unpin.className = "icon-button research-pinned-card-unpin";
+      unpin.dataset.mockResearchPin = id;
+      unpin.innerHTML = PIN_ICON_12;
+
+      article.append(main, unpin);
+      wirePinnedCard(article);
+      return article;
+    }
+
+    function syncCountsAndVisibility() {
+      const items = allFeedItems();
+      const activeItems = items.filter((item) => item.dataset.mockResearchArchived !== "true");
+      const pinnedItems = activeItems.filter((item) => item.dataset.mockResearchPinned === "true");
+      const unreadItems = activeItems.filter((item) => item.dataset.mockResearchUnread === "true");
+      const docItems = activeItems.filter((item) => item.dataset.mockResearchKind === "document");
+      const archivedItems = items.filter((item) => item.dataset.mockResearchArchived === "true");
+
+      /** @type {Record<string, number>} */
+      const counts = {
+        all: activeItems.length,
+        pinned: pinnedItems.length,
+        unread: unreadItems.length,
+        documents: docItems.length,
+        archived: archivedItems.length,
+      };
+      for (const [key, value] of Object.entries(counts)) {
+        const badge = feed.querySelector(`[data-mock-filter-count="${key}"]`);
+        if (badge) {
+          badge.textContent = String(value);
+        }
+      }
+
+      const needle = searchQuery.trim().toLowerCase();
+      const showPinnedDock =
+        pinnedItems.length > 0 &&
+        activeFilter !== "pinned" &&
+        activeFilter !== "archived" &&
+        needle === "";
+
+      if (pinnedDock instanceof HTMLElement) {
+        pinnedDock.hidden = !showPinnedDock;
+      }
+      if (feedColumn instanceof HTMLElement) {
+        feedColumn.classList.toggle("has-pinned-rail", showPinnedDock);
+      }
+
+      let visibleCount = 0;
+      for (const item of items) {
+        const isArchived = item.dataset.mockResearchArchived === "true";
+        const isPinned = item.dataset.mockResearchPinned === "true";
+        const isUnread = item.dataset.mockResearchUnread === "true";
+        const isDoc = item.dataset.mockResearchKind === "document";
+
+        let matchesFilter = false;
+        if (activeFilter === "archived") {
+          matchesFilter = isArchived;
+        } else if (activeFilter === "pinned") {
+          matchesFilter = !isArchived && isPinned;
+        } else if (activeFilter === "unread") {
+          matchesFilter = !isArchived && isUnread;
+        } else if (activeFilter === "documents") {
+          matchesFilter = !isArchived && isDoc;
+        } else {
+          matchesFilter = !isArchived;
+        }
+
+        const haystack = item.dataset.mockResearchSearchText ?? "";
+        const matchesSearch = needle === "" || haystack.includes(needle);
+        const visible = matchesFilter && matchesSearch;
+        item.hidden = !visible;
+        if (visible) {
+          visibleCount += 1;
+        }
+      }
+
+      for (const group of feed.querySelectorAll("[data-mock-day-group]")) {
+        if (!(group instanceof HTMLElement)) {
+          continue;
+        }
+        const hasVisible = [...group.querySelectorAll("[data-mock-research-item]")].some(
+          (item) => item instanceof HTMLElement && !item.hidden,
+        );
+        group.hidden = !hasVisible;
+      }
+
+      if (emptyState instanceof HTMLElement) {
+        emptyState.hidden = visibleCount > 0;
+      }
+    }
+
+    /** @param {string} id */
+    function togglePin(id) {
+      const item = findFeedItem(id);
+      if (!item || item.dataset.mockResearchArchived === "true") {
+        return;
+      }
+      const nextPinned = item.dataset.mockResearchPinned !== "true";
+      item.dataset.mockResearchPinned = String(nextPinned);
+
+      const itemPinBtn = [...item.querySelectorAll("[data-mock-research-pin]")].find(
+        (node) => node instanceof HTMLElement && node.dataset.mockResearchPin === id,
+      );
+      if (itemPinBtn instanceof HTMLElement) {
+        itemPinBtn.classList.toggle("is-pinned", nextPinned);
+        itemPinBtn.setAttribute("aria-pressed", String(nextPinned));
+        itemPinBtn.setAttribute("aria-label", nextPinned ? "Unpin question" : "Pin question");
+        itemPinBtn.setAttribute("title", nextPinned ? "Unpin question" : "Pin question");
+      }
+
+      const menuNode = [...mockup.querySelectorAll("[data-mock-research-menu]")].find(
+        (node) => node instanceof HTMLElement && node.dataset.mockResearchMenu === id,
+      );
+      const menuPinBtn = menuNode?.querySelector("[data-mock-research-pin]");
+      const menuLabel = menuPinBtn?.querySelector("span");
+      if (menuLabel) {
+        menuLabel.textContent = nextPinned ? "Unpin" : "Pin to top";
+      }
+
+      if (pinnedGrid instanceof HTMLElement) {
+        const existingCard = [...pinnedGrid.querySelectorAll("[data-mock-pinned-card]")].find(
+          (node) => node instanceof HTMLElement && node.dataset.mockPinnedCard === id,
+        );
+        if (nextPinned && !existingCard) {
+          pinnedGrid.prepend(buildPinnedCardFor(item));
+        } else if (!nextPinned && existingCard) {
+          existingCard.remove();
+        }
+      }
+
+      syncDocPinButton();
+      syncCountsAndVisibility();
+      const title = item.dataset.mockResearchTitle || id;
+      announce(nextPinned ? `Pinned ${title}.` : `Unpinned ${title}.`);
+    }
+
+    // Wire initial pinned rail cards.
+    if (pinnedGrid instanceof HTMLElement) {
+      for (const card of [...pinnedGrid.querySelectorAll("[data-mock-pinned-card]")]) {
+        if (card instanceof HTMLElement) {
+          wirePinnedCard(card);
+        }
+      }
+    }
+
+    // Wire feed items & their inline pin buttons.
+    /** @param {HTMLElement} item */
+    function wireFeedItem(item) {
+      const id = item.dataset.mockResearchItem ?? "";
       if (!id) {
         return;
       }
-      for (const entry of rows) {
-        const selected = entry.row === row;
-        entry.row.classList.toggle("is-selected", selected);
-        if (selected) {
-          entry.button.setAttribute("aria-current", "page");
-        } else {
-          entry.button.removeAttribute("aria-current");
-        }
+      item.tabIndex = 0;
+      const pinNode = item.querySelector("[data-mock-research-pin]");
+      const pinBtn = promote(pinNode, "button");
+      if (pinBtn) {
+        const pinned = item.dataset.mockResearchPinned === "true";
+        pinBtn.setAttribute("aria-pressed", String(pinned));
+        pinBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          togglePin(id);
+        });
       }
-      for (const view of views) {
-        view.hidden = view.dataset.mockResearchDoc !== id;
-        if (!view.hidden) {
-          // A document the reader comes back to opens at its top; the app
-          // restores a remembered scroll, which a fresh selection has none of.
-          view.scrollTop = 0;
-        }
-      }
-      const title = row.dataset.mockResearchTitle || id;
-      const crumb = mockup.querySelector("[data-mock-research-crumb]");
-      if (crumb) {
-        crumb.textContent = title;
-      }
-      const threadCount = mockup.querySelector("[data-mock-research-thread-count]");
-      if (threadCount) {
-        threadCount.textContent = row.dataset.mockResearchThread || "";
-      }
-      announce(`Opened ${title}.`);
-    }
-
-    for (const node of rowNodes) {
-      if (!(node instanceof HTMLElement)) {
-        continue;
-      }
-      // An ordinary row carries its control inside; the Journal tab is one.
-      const select = node.querySelector(".research-sidebar-select");
-      const button = promote(select ?? node, "button");
-      if (!button) {
-        continue;
-      }
-      const row = select ? node : button;
-      const title = row.dataset.mockResearchTitle || row.dataset.mockResearchRow || "research";
-      button.setAttribute("aria-label", `Open ${title}`);
-      button.addEventListener("click", () => openRow(row));
-      rows.push({ row, button });
-    }
-
-    // Every folder ships its members whatever its state, so opening one is a
-    // class — the same contract the terminal sidebar's groups keep. The header
-    // is the target, and the chevron's own click bubbles into it.
-    for (const folder of [...mockup.querySelectorAll("[data-mock-research-folder]")]) {
-      const name = folder instanceof HTMLElement ? folder.dataset.mockResearchFolder ?? "" : "";
-      const collapse = promote(
-        folder.querySelector(".research-sidebar-folder-collapse"),
-        "button",
-      );
-      const header = folder.querySelector(".research-sidebar-folder-row");
-      if (!collapse || !header) {
-        continue;
-      }
-      collapse.setAttribute("aria-label", `${name} research`);
-      collapse.setAttribute("aria-expanded", String(!folder.classList.contains("is-collapsed")));
-      header.addEventListener("click", (event) => {
+      item.addEventListener("click", (event) => {
         const target = event.target;
-        if (target instanceof Element && target.closest(".research-sidebar-menu-trigger")) {
+        if (
+          target instanceof Element &&
+          target.closest("[data-mock-research-pin], [data-mock-research-menu-trigger]")
+        ) {
           return;
         }
-        const collapsed = folder.classList.toggle("is-collapsed");
-        collapse.setAttribute("aria-expanded", String(!collapsed));
-        announce(`${name} research ${collapsed ? "collapsed" : "expanded"}.`);
+        navigateTo(id);
+      });
+      item.addEventListener("keydown", (event) => {
+        if (event.target !== item) {
+          return;
+        }
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          navigateTo(id);
+        }
       });
     }
 
-    return {};
+    for (const item of allFeedItems()) {
+      wireFeedItem(item);
+    }
+
+    /** @param {string} filterId */
+    function setFilter(filterId) {
+      activeFilter = filterId;
+      for (const candidate of filterButtons) {
+        const active = candidate.dataset.mockResearchFilter === filterId;
+        candidate.classList.toggle("is-active", active);
+        candidate.setAttribute("aria-selected", String(active));
+      }
+      syncCountsAndVisibility();
+    }
+
+    // Wire filter pills + Activity sibling button.
+    /** @type {HTMLElement[]} */
+    const filterButtons = [];
+    for (const node of [...feed.querySelectorAll("[data-mock-research-filter]")]) {
+      const filterId = node instanceof HTMLElement ? node.dataset.mockResearchFilter ?? "" : "";
+      const btn = promote(node, "button");
+      if (!btn || !filterId) {
+        continue;
+      }
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(filterId === activeFilter));
+      btn.addEventListener("click", () => {
+        setFilter(filterId);
+        announce(`Showing ${filterId} research items.`);
+      });
+      filterButtons.push(btn);
+    }
+
+    const activityTrigger = promote(
+      feed.querySelector('[data-mock-research-open="journal"]'),
+      "button",
+    );
+    activityTrigger?.addEventListener("click", () => navigateTo("journal"));
+
+    // Wire any "Open agents" quick links inside Recent Activity (JournalView).
+    for (const node of [...reader.querySelectorAll("[data-mock-research-open]")]) {
+      const targetId = node instanceof HTMLElement ? node.dataset.mockResearchOpen ?? "" : "";
+      const btn = promote(node, "button");
+      if (btn && targetId) {
+        btn.addEventListener("click", () => navigateTo(targetId));
+      }
+    }
+
+    // Wire titlebar filter search input.
+    const searchSlot = mockup.querySelector("[data-mock-research-search-slot]");
+    const searchKbd = searchWrap?.querySelector(".app-titlebar-search-kbd");
+    /** @type {HTMLInputElement | null} */
+    let searchInput = null;
+    if (searchSlot instanceof HTMLElement && searchWrap instanceof HTMLElement) {
+      const input = document.createElement("input");
+      input.type = "search";
+      input.className = "app-titlebar-search-input";
+      input.placeholder = searchSlot.textContent?.trim() || "Filter questions…";
+      input.setAttribute("aria-label", "Filter agents questions");
+      searchSlot.replaceWith(input);
+      searchInput = input;
+
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "app-titlebar-search-clear";
+      clearBtn.setAttribute("aria-label", "Clear filter");
+      clearBtn.innerHTML = X_ICON;
+      clearBtn.hidden = true;
+      searchWrap.append(clearBtn);
+
+      function syncSearchChrome() {
+        const hasQuery = input.value.length > 0;
+        clearBtn.hidden = !hasQuery;
+        if (searchKbd instanceof HTMLElement) {
+          searchKbd.hidden = hasQuery;
+        }
+      }
+
+      input.addEventListener("input", () => {
+        searchQuery = input.value;
+        syncSearchChrome();
+        syncCountsAndVisibility();
+      });
+
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          if (input.value) {
+            input.value = "";
+            searchQuery = "";
+            syncSearchChrome();
+            syncCountsAndVisibility();
+          } else {
+            input.blur();
+          }
+        }
+      });
+
+      clearBtn.addEventListener("click", () => {
+        input.value = "";
+        searchQuery = "";
+        syncSearchChrome();
+        syncCountsAndVisibility();
+        input.focus();
+      });
+    }
+
+    // Pressing "/" while focused inside the Agents feed focuses the search box.
+    mockup.addEventListener("keydown", (event) => {
+      if (
+        event.key !== "/" ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        !shell.classList.contains("is-research-mode") ||
+        activeView !== "feed" ||
+        !(searchInput instanceof HTMLInputElement)
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchInput.focus();
+    });
+
+    // Wire inline feed composer so visitors can submit a question live.
+    const composerField = feed.querySelector("[data-mock-feed-composer-input]");
+    const composerSubmit = promote(feed.querySelector("[data-mock-feed-composer-submit]"), "button");
+    if (composerField instanceof HTMLElement) {
+      const textarea = document.createElement("textarea");
+      textarea.className = composerField.className;
+      textarea.rows = 2;
+      textarea.placeholder =
+        composerField.textContent?.trim() || "What would you like to investigate?";
+      textarea.setAttribute("aria-label", "Ask a research question (demo)");
+      composerField.replaceWith(textarea);
+
+      function submitQuestion() {
+        const text = textarea.value.trim();
+        if (!text) {
+          textarea.focus();
+          return;
+        }
+        if (activeFilter !== "all") {
+          setFilter("all");
+        }
+        createdCount += 1;
+        const id = `mock-question-${createdCount}`;
+        const preview =
+          "Synthesizing sources across the workspace — click to inspect the live answer thread.";
+        const article = document.createElement("article");
+        article.className = "research-feed-item";
+        article.dataset.mockResearchItem = id;
+        article.dataset.mockResearchOpen = id;
+        article.dataset.mockResearchTitle = text;
+        article.dataset.mockResearchThread = "";
+        article.dataset.mockResearchKind = "run";
+        article.dataset.mockResearchPinned = "false";
+        article.dataset.mockResearchUnread = "false";
+        article.dataset.mockResearchArchived = "false";
+        article.dataset.mockResearchSearchText = `${text} ${preview} claude opus qmux`.toLowerCase();
+
+        article.innerHTML =
+          '<div class="research-feed-item-top">' +
+          '<div class="research-feed-item-meta">' +
+          '<span class="research-feed-model"><span>Claude Opus</span></span>' +
+          '<span class="research-feed-workspace-tag">qmux</span>' +
+          '<span class="research-feed-time">just now</span>' +
+          "</div>" +
+          '<div class="research-feed-item-actions">' +
+          `<span class="icon-button research-feed-action-btn" data-mock-research-pin="${id}" title="Pin question" aria-label="Pin question">${PIN_ICON_13}</span>` +
+          "</div>" +
+          "</div>" +
+          '<div class="research-feed-question-row"><h2 class="research-feed-question"></h2></div>' +
+          `<p class="research-feed-preview">${preview}</p>` +
+          '<div class="research-feed-item-footer"><div class="research-feed-stats"></div><span class="research-feed-read-cue">Read answer →</span></div>';
+
+        const heading = article.querySelector(".research-feed-question");
+        if (heading) {
+          heading.textContent = text;
+        }
+
+        // Add matching mock document view so opening the newly created question works too!
+        const docView = document.createElement("article");
+        docView.className = "research-document-scroll";
+        docView.dataset.mockResearchDoc = id;
+        docView.hidden = true;
+        docView.innerHTML =
+          '<div class="research-document-content">' +
+          '<div class="research-thread-segment is-selected">' +
+          '<div class="research-prompt"><div class="turn-markdown"><p></p></div></div>' +
+          '<div class="research-response-grid">' +
+          '<section class="research-response" aria-label="Agents response">' +
+          '<div class="research-response-content-root"><div class="research-response-item role-assistant"><div class="research-response-message"><div class="turn-markdown">' +
+          `<p>${preview}</p>` +
+          "</div></div></div></div>" +
+          '<footer class="research-answer-meta"><span>Claude Opus</span><span>just now</span></footer>' +
+          "</section>" +
+          '<aside class="research-followups" aria-label="Follow-ups"></aside>' +
+          "</div></div></div>";
+        const promptP = docView.querySelector(".research-prompt p");
+        if (promptP) {
+          promptP.textContent = text;
+        }
+        reader.append(docView);
+        views.push(docView);
+
+        const todayList = feed.querySelector('[data-mock-day-group="Today"] .research-feed-list');
+        if (todayList) {
+          todayList.prepend(article);
+        }
+        wireFeedItem(article);
+        textarea.value = "";
+        syncCountsAndVisibility();
+        announce(`Started research question: ${text}`);
+      }
+
+      composerSubmit?.addEventListener("click", submitQuestion);
+      textarea.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          event.preventDefault();
+          submitQuestion();
+        }
+      });
+    }
+
+    syncHistoryButtons();
+    syncDocPinButton();
+    syncTitlebarSlots();
+    syncCountsAndVisibility();
+
+    return { togglePin };
   }
 
   // ---------------------------------------------------------------- journal
@@ -2337,17 +2971,18 @@ function enhanceQmuxMockup(mockup, replayBoot) {
   // --------------------------------------------------------- research-menus
 
   /**
-   * The research sidebar's right-click menus, one per row. They carry the A and
-   * D keycaps the app shows, and — like every other menu here — their items
-   * dismiss rather than archiving or deleting anything.
+   * The Agents Feed item menus (`…` trigger + right-click on feed cards).
+   * Pin/Unpin updates the live pinned rail; A and D keycaps and remaining items
+   * dismiss cleanly.
+   * @param {{ togglePin: (id: string) => void } | null} researchApi
    */
-  function createResearchMenus() {
-    const listNode = mockup.querySelector('[data-mock-sidebar-list="research"]');
+  function createResearchMenus(researchApi) {
+    const feedNode = mockup.querySelector("[data-mock-research-feed]");
     const menus = [...mockup.querySelectorAll("[data-mock-research-menu]")];
-    if (!(listNode instanceof HTMLElement) || menus.length === 0) {
+    if (!(feedNode instanceof HTMLElement) || menus.length === 0) {
       return null;
     }
-    const list = listNode;
+    const feed = feedNode;
 
     /** @type {HTMLElement | null} */
     let openMenu = null;
@@ -2375,8 +3010,13 @@ function enhanceQmuxMockup(mockup, replayBoot) {
 
     /** @param {Element} row */
     function menuFor(row) {
-      const id = row instanceof HTMLElement ? row.dataset.mockResearchRow ?? "" : "";
-      const menu = id ? mockup.querySelector(`[data-mock-research-menu="${id}"]`) : null;
+      const id = row instanceof HTMLElement ? row.dataset.mockResearchItem ?? "" : "";
+      if (!id) {
+        return null;
+      }
+      const menu = menus.find(
+        (candidate) => candidate instanceof HTMLElement && candidate.dataset.mockResearchMenu === id,
+      );
       return menu instanceof HTMLElement ? menu : null;
     }
 
@@ -2400,14 +3040,12 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       openRow = row;
     }
 
-    // The Journal tab has no menu, so its right-click falls through rather than
-    // opening an empty one.
-    list.addEventListener("contextmenu", (event) => {
+    feed.addEventListener("contextmenu", (event) => {
       const target = event.target;
       if (!(target instanceof Element) || !(event instanceof MouseEvent)) {
         return;
       }
-      const row = target.closest("[data-mock-research-row]");
+      const row = target.closest("[data-mock-research-item]");
       if (!row || !menuFor(row)) {
         return;
       }
@@ -2416,19 +3054,17 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       open(row, at.x, at.y, null);
     });
 
-    for (const node of [...list.querySelectorAll(".research-sidebar-menu-trigger")]) {
-      const row = node.closest("[data-mock-research-row]");
+    for (const node of [...feed.querySelectorAll("[data-mock-research-menu-trigger]")]) {
+      const row = node.closest("[data-mock-research-item]");
       const trigger = promote(node, "button");
       if (!trigger || !row || !menuFor(row)) {
         continue;
       }
       trigger.setAttribute("aria-haspopup", "menu");
       trigger.setAttribute("aria-expanded", "false");
-      trigger.setAttribute("aria-label", "Research actions");
-      trigger.setAttribute("title", "Research actions");
+      trigger.setAttribute("aria-label", "More options");
+      trigger.setAttribute("title", "More options");
       trigger.addEventListener("click", (event) => {
-        // The row's own click opens the document; the app's trigger stops
-        // propagation for the same reason.
         event.stopPropagation();
         if (openRow === row) {
           close(true);
@@ -2448,8 +3084,17 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     for (const menu of menus) {
       menu.addEventListener("click", (event) => {
         const target = event.target;
-        if (target instanceof Element && target.closest("[data-mock-context-item]")) {
-          close(true);
+        if (!(target instanceof Element)) {
+          return;
+        }
+        const item = target.closest("[data-mock-context-item]");
+        if (!(item instanceof HTMLElement)) {
+          return;
+        }
+        const pinId = item.dataset.mockResearchPin;
+        close(true);
+        if (pinId && researchApi) {
+          researchApi.togglePin(pinId);
         }
       });
       menu.addEventListener("contextmenu", (event) => event.preventDefault());
@@ -2463,8 +3108,6 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         close(openTrigger !== null);
         return;
       }
-      // The A/D keycaps are live while the menu is open; like the items they
-      // sit on, they dismiss rather than archiving or deleting anything.
       if (!event.metaKey && !event.ctrlKey && !event.altKey && keycapItem(openMenu, event.key)) {
         event.preventDefault();
         close(openTrigger !== null);
@@ -2482,9 +3125,34 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       }
     });
 
-    // A scrolling list leaves the menu pointing at nothing.
-    list.addEventListener("scroll", () => close(false), { passive: true, capture: true });
+    feed.addEventListener("scroll", () => close(false), { passive: true });
 
+    return {};
+  }
+
+  function createAppearance() {
+    const node = mockup.querySelector('[data-mock-action="toggle-appearance"]');
+    const button = promote(node, "button");
+    if (!button) {
+      return null;
+    }
+    function sync() {
+      const light = mockup.dataset.appearance === "light";
+      button?.setAttribute("aria-pressed", String(light));
+      button?.setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode");
+      button?.setAttribute("title", light ? "Dark mode" : "Light mode");
+    }
+    sync();
+    button.addEventListener("click", () => {
+      const nextLight = mockup.dataset.appearance !== "light";
+      if (nextLight) {
+        mockup.dataset.appearance = "light";
+      } else {
+        delete mockup.dataset.appearance;
+      }
+      sync();
+      announce(nextLight ? "Switched to light appearance." : "Switched to dark appearance.");
+    });
     return {};
   }
 
@@ -2536,7 +3204,8 @@ function enhanceQmuxMockup(mockup, replayBoot) {
   const sidebarMenus = features.has("sidebar-menus") ? createSidebarMenus() : null;
   const research = features.has("research") ? createResearch() : null;
   const journal = features.has("journal") ? createJournal() : null;
-  const researchMenus = features.has("research-menus") ? createResearchMenus() : null;
+  const researchMenus = features.has("research-menus") ? createResearchMenus(research) : null;
+  const appearance = createAppearance();
   if (replayBoot) {
     replay?.prepare();
   }
@@ -2553,7 +3222,8 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     !sidebarMenus &&
     !research &&
     !journal &&
-    !researchMenus
+    !researchMenus &&
+    !appearance
   ) {
     return;
   }
@@ -2573,7 +3243,7 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     // aria-hidden from each swap.
     ".sidebar-actions",
     ".mock-terminal-screen",
-    ".turn-pane-session-control",
+    ...(menus ? [] : [".turn-pane-session-control"]),
   ]);
 
   if (replay?.isWorking()) {

@@ -38,39 +38,111 @@ impl AppState {
                     failed_count,
                     completed_count,
                     cancelled_count,
+                    followup_count,
+                    highlight_count,
                     latest_settlement,
                     latest_failure,
-                ) = nodes.fold((0, 0, 0, 0, None::<u128>, None::<u128>), |counts, node| {
-                    let failed = node.status == ResearchNodeStatus::Failed;
+                    fallback_pane_candidate,
+                ) = nodes.fold(
                     (
-                        counts.0 + usize::from(node.status.is_active()),
-                        counts.1 + usize::from(failed),
-                        counts.2 + usize::from(node.status == ResearchNodeStatus::Complete),
-                        counts.3 + usize::from(node.status == ResearchNodeStatus::Cancelled),
-                        merge(counts.4, node.completed_at),
-                        if failed {
-                            merge(counts.5, node.completed_at)
-                        } else {
-                            counts.5
-                        },
-                    )
-                });
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        None::<u128>,
+                        None::<u128>,
+                        None::<(bool, u128, &str, &str)>,
+                    ),
+                    |counts, node| {
+                        let failed = node.status == ResearchNodeStatus::Failed;
+                        let candidate = node
+                            .pane_id
+                            .as_deref()
+                            .filter(|pane_id| model.panes.contains_key(*pane_id))
+                            .map(|pane_id| {
+                                (
+                                    node.status.is_active(),
+                                    node.created_at,
+                                    node.id.as_str(),
+                                    pane_id,
+                                )
+                            });
+                        let best_candidate = match (counts.8, candidate) {
+                            (Some(current), Some(next)) => {
+                                if (next.0, next.1, next.2) > (current.0, current.1, current.2) {
+                                    Some(next)
+                                } else {
+                                    Some(current)
+                                }
+                            }
+                            (None, next) => next,
+                            (current, None) => current,
+                        };
+                        (
+                            counts.0 + usize::from(node.status.is_active()),
+                            counts.1 + usize::from(failed),
+                            counts.2 + usize::from(node.status == ResearchNodeStatus::Complete),
+                            counts.3 + usize::from(node.status == ResearchNodeStatus::Cancelled),
+                            counts.4 + usize::from(node.id != tree.root_node_id),
+                            counts.5 + node.highlights.len(),
+                            merge(counts.6, node.completed_at),
+                            if failed {
+                                merge(counts.7, node.completed_at)
+                            } else {
+                                counts.7
+                            },
+                            best_candidate,
+                        )
+                    },
+                );
+                let fallback_pane_id =
+                    fallback_pane_candidate.map(|(_, _, _, pane_id)| pane_id.to_string());
                 let unseen = |settled_at: Option<u128>| {
                     settled_at.is_some_and(|settled_at| {
                         tree.last_viewed_at
                             .is_none_or(|last_viewed_at| settled_at > last_viewed_at)
                     })
                 };
+                let root = model.research_nodes.get(&tree.root_node_id);
+                let root_prompt = root
+                    .map(|node| node.prompt.trim())
+                    .filter(|prompt| !prompt.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| tree.title.clone());
+                let response_preview = root
+                    .and_then(|node| node.response_preview.as_deref())
+                    .map(str::trim)
+                    .filter(|preview| !preview.is_empty())
+                    .map(str::to_string);
+                let adapter = root
+                    .map(|node| node.adapter.trim())
+                    .filter(|adapter| !adapter.is_empty())
+                    .map(str::to_string);
+                let model_name = root
+                    .and_then(|node| node.model.as_deref())
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string);
+                let root_live_pane = root
+                    .and_then(|node| node.pane_id.as_ref())
+                    .filter(|pane_id| model.panes.contains_key(*pane_id))
+                    .cloned();
                 ResearchTreeSummary {
                     id: tree.id.clone(),
                     title: tree.title.clone(),
                     root_node_id: tree.root_node_id.clone(),
-                    kind: model
-                        .research_nodes
-                        .get(&tree.root_node_id)
-                        .map(|root| root.kind)
-                        .unwrap_or_default(),
+                    kind: root.map(|node| node.kind).unwrap_or_default(),
                     workspace_id: tree.workspace_id.clone(),
+                    root_prompt,
+                    response_preview,
+                    adapter,
+                    model: model_name,
+                    created_at: tree.created_at,
+                    followup_count,
+                    highlight_count,
+                    linked_pane_id: root_live_pane.or(fallback_pane_id),
                     running_count,
                     failed_count,
                     completed_count,
