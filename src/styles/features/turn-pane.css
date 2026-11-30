@@ -123,6 +123,12 @@
   grid-row: 2;
 }
 
+.app-shell > .turn-pane.is-expanded {
+  /* The absolute top inset already clears the titlebar. Anchor to the full
+     shell so row 2 does not add a second titlebar-height gap above the overlay. */
+  grid-row: 1 / -1;
+}
+
 .turn-pane.is-expanded {
   position: absolute;
   top: var(--app-titlebar-height, 40px);

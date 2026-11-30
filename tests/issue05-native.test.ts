@@ -44,6 +44,8 @@ const registerFlusher = (fn: () => void) => { flushers.add(fn); return () => { f
 function Harness() {
   const [id, setId] = useState('A');
   const [, redraw] = useState(0);
+  const [pins, setPins] = useState<Record<string, boolean>>({});
+  const [splits, setSplits] = useState<Record<string, boolean>>({});
   changeAgent = setId;
   selected = id;
   return h(NativeInput, {
@@ -54,8 +56,11 @@ function Harness() {
         : null,
     } as any,
     agent: { id, adapter: 'claude', status: 'idle', sessionId: 'session-' + id } as any,
-    agentMayBeBackgrounded: false, draft: drafts[id] ?? '', queuedTurns: queues[id] ?? [], waitTargets: [], queueSplit: false,
+    agentMayBeBackgrounded: false, draft: drafts[id] ?? '', queuedTurns: queues[id] ?? [], waitTargets: [], queueSplit: splits[id] ?? false,
+    onToggleQueueSplit: () => setSplits(current => ({ ...current, [id]: !current[id] })),
     requireCmdEnterToSend: false, pasteProtection: { confirmMultiLinePaste: true, confirmPasteOverChars: 250000 },
+    stickyUserMessages: pins[id] ?? false,
+    onToggleStickyUserMessages: () => setPins(current => ({ ...current, [id]: !current[id] })),
     hasTranscript: false, transcriptCopyPlainText: () => '', transcriptCopyJsonText: () => '', transcriptCopyHandoffText: () => null,
     transcriptCopyLastMessage: () => lastMessageText,
     onPublishTranscript() { }, composerPolicy: { readyStatuses: ['idle'], queueStatuses: ['idle'], steerStatuses: [], permissionActions: [] },
@@ -431,4 +436,36 @@ test('remote composers reject file drops and clear the local drop highlight on s
     assert.equal(composerFileDrops.handle({ type: 'drop', paths: ['/tmp/local.pdf'], position }, 1, false, textarea), true);
   });
   assert.match(textarea().value, /local\.pdf/);
+});
+
+
+test('composer layout toggles are scoped to the selected panel and restore menu focus', async () => {
+  await mount({ A: '', B: '' });
+  const trigger = () => document.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!;
+  const pin = () => document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]')!;
+  const split = () => document.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')[1];
+  await act(() => trigger().click());
+  assert.equal(pin().getAttribute('aria-checked'), 'false');
+  assert.equal(split().textContent?.trim(), 'Split transcript and queue');
+  assert.equal(split().nextElementSibling?.getAttribute('role'), 'separator');
+  await act(() => pin().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  assert.equal(document.activeElement, split());
+  await act(() => split().click());
+  assert.equal(document.activeElement, trigger());
+  await act(() => trigger().click());
+  assert.equal(split().getAttribute('aria-checked'), 'true');
+  await act(() => pin().click());
+  assert.equal(document.querySelector('[role="menu"]'), null);
+  assert.equal(document.activeElement, trigger());
+  await act(() => changeAgent('B'));
+  await act(() => trigger().click());
+  assert.equal(pin().getAttribute('aria-checked'), 'false');
+  assert.equal(split().getAttribute('aria-checked'), 'false');
+  await act(() => pin().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  assert.equal(document.querySelector('[role="menu"]'), null);
+  await act(() => changeAgent('A'));
+  await act(() => trigger().click());
+  assert.equal(pin().getAttribute('aria-checked'), 'true');
+  await act(() => pin().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+  assert.equal(document.querySelector('[role="menu"]'), null);
 });

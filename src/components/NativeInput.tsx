@@ -11,6 +11,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { Button, Menu, MenuItem, useAnchoredPopover } from "./ui";
 import { createPortal } from "react-dom";
 import {
   BookMarked,
@@ -19,6 +20,8 @@ import {
   EllipsisVertical,
   FolderGit2,
   GitFork,
+  Pin,
+  SquareCenterlineDashedVertical,
   X,
 } from "lucide-react";
 import {
@@ -142,12 +145,14 @@ interface NativeInputProps {
   draft: string;
   queuedTurns: QueuedTurn[];
   waitTargets: WaitTarget[];
-  // When the queue and transcript are shown together (the top-right "show both"
-  // toggle), an empty queue gets a centered placeholder instead of collapsing to
-  // nothing above the composer.
+  // When the queue and transcript are split, an empty queue gets a centered
+  // placeholder instead of collapsing to nothing above the composer.
   queueSplit: boolean;
+  onToggleQueueSplit?: () => void;
   requireCmdEnterToSend: boolean;
   pasteProtection: PasteProtectionSettings;
+  stickyUserMessages?: boolean;
+  onToggleStickyUserMessages?: () => void;
   hasTranscript: boolean;
   transcriptCopyPlainText: () => string;
   transcriptCopyJsonText: () => string;
@@ -218,9 +223,12 @@ export default function NativeInput({
   queuedTurns,
   waitTargets,
   queueSplit,
+  onToggleQueueSplit,
   requireCmdEnterToSend,
   pasteProtection,
   hasTranscript,
+  stickyUserMessages = false,
+  onToggleStickyUserMessages,
   transcriptCopyPlainText,
   transcriptCopyJsonText,
   transcriptCopyHandoffText,
@@ -317,7 +325,6 @@ export default function NativeInput({
   const queueStackRef = useRef<HTMLDivElement | null>(null);
   const previousQueueLength = useRef(queuedTurns.length);
   const previousAgentId = useRef(agent.id);
-  const menuRef = useRef<HTMLDivElement | null>(null);
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const menuPopoverRef = useRef<HTMLDivElement | null>(null);
   const waitRef = useRef<HTMLDivElement | null>(null);
@@ -326,12 +333,17 @@ export default function NativeInput({
   // The actions popover is portaled to <body> (to escape the right pane's
   // overflow:hidden clipping) and positioned in fixed coordinates, clamped to
   // stay within the right pane. Null until measured, so it stays offscreen.
-  const [menuPos, setMenuPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  const menuPos = useAnchoredPopover({
+    open: menuOpen,
+    onClose: closeMenu,
+    triggerRef: menuTriggerRef,
+    popoverRef: menuPopoverRef,
+    preferredWidth: 220,
+    paneRect: turnPaneRectFrom,
+    align: "end",
+    prefer: "above",
+  });
   const [waitPos, setWaitPos] = useState<{
     left: number;
     top: number;
@@ -558,34 +570,6 @@ export default function NativeInput({
     return shortcutLabel ? `${label} (${shortcutLabel})` : label;
   }
 
-  // Close the actions menu on an outside click or Escape while it is open. The
-  // popover is portaled out of menuRef, so a click counts as "inside" if it lands
-  // on either the trigger wrapper or the portaled popover.
-  useEffect(() => {
-    if (!menuOpen) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      const insideTrigger = menuRef.current?.contains(target);
-      const insidePopover = menuPopoverRef.current?.contains(target);
-      if (!insideTrigger && !insidePopover) {
-        setMenuOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [menuOpen]);
-
   useEffect(() => {
     if (!waitOpen) {
       onWaitTargetHover(null);
@@ -613,26 +597,6 @@ export default function NativeInput({
   }, [onWaitTargetHover, waitOpen]);
 
   useEffect(() => () => onWaitTargetHover(null), [onWaitTargetHover]);
-
-  // Place the portaled popover above the ⋮ / queue-options trigger, right-aligned
-  // so it grows toward the pane center, clamped so it never spills past the pane.
-  const positionMenu = useCallback(() => {
-    const trigger = menuTriggerRef.current;
-    const popover = menuPopoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { width, height } = popover.getBoundingClientRect();
-    setMenuPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "end",
-        prefer: "above",
-      }),
-    );
-  }, []);
 
   const positionWait = useCallback(() => {
     const trigger = waitTriggerRef.current;
@@ -669,21 +633,6 @@ export default function NativeInput({
       }),
     );
   }, []);
-
-  useLayoutEffect(() => {
-    if (!menuOpen) {
-      setMenuPos(null);
-      return;
-    }
-    positionMenu();
-    const onReflow = () => positionMenu();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [menuOpen, positionMenu]);
 
   useLayoutEffect(() => {
     if (!waitOpen) {
@@ -1663,8 +1612,8 @@ export default function NativeInput({
           : null}
         <div className="native-input-submit-actions">
           {paused ? <span className="composer-paused-label">Queue Paused</span> : null}
-          <div className="composer-menu" ref={menuRef}>
-            <button
+          <div className="composer-menu">
+            <Button variant="link"
               ref={menuTriggerRef}
               type="button"
               className="link-button composer-menu-trigger"
@@ -1674,25 +1623,50 @@ export default function NativeInput({
               onClick={() => setMenuOpen((open) => !open)}
             >
               <EllipsisVertical size={15} aria-hidden="true" />
-            </button>
+            </Button>
             {menuOpen
               ? createPortal(
-                  <div
+                  <Menu
                     ref={menuPopoverRef}
                     className="popover-surface composer-menu-popover"
                     role="menu"
-                    // Offscreen until measured so it doesn't flash at the origin.
-                    style={
-                      menuPos
-                        ? {
-                            left: menuPos.left,
-                            top: menuPos.top,
-                            maxHeight: menuPos.maxHeight,
-                            maxWidth: menuPos.maxWidth,
-                          }
-                        : { left: -9999, top: -9999 }
-                    }
+                    style={menuPos ?? { left: -9999, top: -9999 }}
                   >
+                {onToggleStickyUserMessages ? (
+                  <MenuItem
+                    className="composer-menu-item"
+                    role="menuitemcheckbox"
+                    aria-checked={stickyUserMessages}
+                    selected={stickyUserMessages}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onToggleStickyUserMessages();
+                      menuTriggerRef.current?.focus();
+                    }}
+                  >
+                    <Pin size={14} aria-hidden="true" />
+                    Pin user message at top
+                  </MenuItem>
+                ) : null}
+                {onToggleQueueSplit ? (
+                  <MenuItem
+                    className="composer-menu-item"
+                    role="menuitemcheckbox"
+                    aria-checked={queueSplit}
+                    selected={queueSplit}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onToggleQueueSplit();
+                      menuTriggerRef.current?.focus();
+                    }}
+                  >
+                    <SquareCenterlineDashedVertical size={14} aria-hidden="true" />
+                    Split transcript and queue
+                  </MenuItem>
+                ) : null}
+                {onToggleStickyUserMessages || onToggleQueueSplit ? (
+                  <div className="menu-divider composer-menu-divider" role="separator" />
+                ) : null}
                 {queuedTurns.length > 0 ? (
                   <>
                     <button
@@ -1820,7 +1794,7 @@ export default function NativeInput({
                     ))}
                   </>
                 ) : null}
-                  </div>,
+                  </Menu>,
                   document.body,
                 )
               : null}

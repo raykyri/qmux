@@ -143,10 +143,20 @@
   align-items: center;
   gap: 12px;
   height: var(--app-titlebar-height);
-  padding: 0 12px;
+  padding: 0 11px 0 12px;
   background: var(--chrome-header-bg);
   border-bottom: 1px solid var(--surface-divider);
   user-select: none;
+}
+
+/* Align glyphs optically without moving their button hit areas. */
+.app-titlebar button svg {
+  translate: 0 -1px;
+}
+
+.app-titlebar-icon-link,
+.app-titlebar-right-controls .turn-pane-header-button {
+  translate: 0 0.5px;
 }
 
 .app-titlebar.is-mac .app-titlebar-left {
@@ -165,7 +175,7 @@
 .app-titlebar-actions {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex: none;
 }
 
@@ -213,7 +223,7 @@
 .app-titlebar-right-controls {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex: none;
 }
 
@@ -369,7 +379,7 @@
   background: var(--left-pane-bg);
   /* The unified top titlebar now clears the macOS traffic lights, so the
      terminal sidebar starts cleanly right beneath it. */
-  padding: 8px 6px 12px;
+  padding: 7px 6px 12px;
   /* System font (not monospace) so the pane list reads as a native sidebar. */
   font-family: var(--font-ui);
   user-select: none;
@@ -477,7 +487,7 @@
   border-radius: 5px;
   color: var(--text-subtle);
   font-family: var(--font-ui);
-  /* Same size as the New shell/New agent buttons at the bottom of the sidebar. */
+  /* Match the standard compact control height. */
   font-size: calc(13px + var(--turn-font-delta, 0px) + var(--font-ui-size-offset));
   font-weight: 400;
   background: transparent;
@@ -549,16 +559,17 @@
 .sidebar-mode-toggle.is-titlebar {
   margin: 0;
   padding: 2.5px;
+  border-color: transparent;
+}
+
+.app-titlebar .sidebar-mode-toggle button > svg {
+  translate: 0 0;
 }
 
 .sidebar-mode-toggle.is-titlebar button {
   min-width: 108px;
   min-height: 25px;
   padding: 0 11px;
-}
-
-.sidebar-mode-toggle.is-titlebar button.is-selected svg {
-  color: var(--accent-color);
 }
 
 :root[data-appearance="light"] .sidebar-mode-toggle.is-titlebar button.is-selected {
@@ -1623,52 +1634,6 @@
   outline-offset: 3px;
 }
 
-.sidebar-actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: stretch;
-  gap: 6px;
-  /* Offsets the reduced sidebar padding so the action row keeps its original width. */
-  margin: 0 4px;
-  --fs-base: calc(13.5px + var(--turn-font-delta, 0px));
-}
-
-.sidebar-actions.is-agent-only {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.sidebar-action-with-hint {
-  position: relative;
-  display: flex;
-  min-width: 0;
-}
-
-.sidebar-action-with-hint > button {
-  width: 100%;
-  min-width: 0;
-}
-
-.sidebar-action-shortcut-hint {
-  right: 6px;
-}
-
-/* The Settings cog is a square icon button; center its held-⌘ badge over the
-   icon instead of hugging a right edge it barely has. */
-.sidebar-settings-shortcut-hint {
-  right: 50%;
-  transform: translate(50%, -50%);
-}
-
-/* The Settings cog sits inline to the right of New shell/New agent and shows
-   only its icon, so it stays square instead of stretching to a label width. */
-.sidebar-actions button.sidebar-settings-button {
-  padding: 0 6px;
-}
-
-/* The sidebar action buttons (New shell/New agent) and the composer
-   submit buttons (Send/Steer/Queue/Approve/Deny) share one skin so both panes read
-   as the same control set — same height, padding, gap, and UI-sans font. */
-.sidebar-actions button,
 .native-input-submit-actions button {
   flex-wrap: nowrap;
   gap: 6px;
@@ -1678,15 +1643,13 @@
 }
 
 /* DM Sans and Anthropic Sans Text sit slightly high in fixed-height control
-   boxes. Nudge label glyphs down on the shared New shell/agent/query/doc and
+   boxes. Nudge label glyphs down on the query/document and
    Send/Send Now/Queue control set (and the main composer field that shares
    the same metric complaint). Other fields already look balanced. */
-html[data-body-font="dm-sans"] .sidebar-actions button > span,
 html[data-body-font="dm-sans"] .native-input-submit-actions button > span {
   transform: translateY(1px);
 }
 
-html[data-body-font="anthropic-sans-text"] .sidebar-actions button > span,
 html[data-body-font="anthropic-sans-text"] .native-input-submit-actions button > span {
   transform: translateY(0.5px);
 }
@@ -1701,32 +1664,10 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
   padding-bottom: 7.5px;
 }
 
-.sidebar-actions button:hover,
 .native-input-submit-actions button:hover:not(:disabled) {
   border-color: var(--control-border-hover-accent);
   background: var(--control-bg-hover);
   color: var(--text-heading);
-}
-
-.sidebar-actions button svg {
-  flex: none;
-  opacity: 0.8;
-}
-
-/* In a narrow sidebar there isn't room for both the icon and the label, so drop
-   the icons and let the labels have the space. The icon-only Settings cog is
-   exempt — hiding its icon would leave an empty button. */
-.sidebar.is-narrow .sidebar-actions button:not(.sidebar-settings-button) svg {
-  display: none;
-}
-
-/* Let the label ellipsize instead of wrapping under the icon when the sidebar is
-   dragged to its minimum width. */
-.sidebar-actions button span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .command-launcher {

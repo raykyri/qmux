@@ -84,7 +84,8 @@ import {
   Plus,
   RefreshCw,
   Rows2,
-  ScrollText,
+  Maximize2,
+  Minimize2,
   Search,
   Settings,
   SquareTerminal,
@@ -92,17 +93,13 @@ import {
   X,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { agentUiAdapters, findAgentUiAdapter, getAgentUiAdapter } from "./adapters";
-import { CLAUDE_ADAPTER_ID } from "./adapters/claude";
+import { getAgentUiAdapter } from "./adapters";
 import { ADAPTER_ICON_BY_ID, adapterIconClassName } from "./lib/adapterIcons";
 import { writeClipboardText } from "./lib/clipboard";
 import {
   adapterCanLaunchResearch,
-  adapterCanLaunchTerminal,
-  adapterIsReady,
   adapterReadinessLabel,
   adapterReadinessMessage,
-  preferredReadyAdapter,
   readyAdaptersFirst,
 } from "./lib/adapterReadiness";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
@@ -110,13 +107,6 @@ import AssistantReader from "./components/AssistantReader";
 import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
 import ConversationHistoryDialog from "./components/ConversationHistoryDialog";
 import NativeInput from "./components/NativeInput";
-import {
-  ComposerSubmitShortcutGlyph,
-  isComposerSubmitShortcut,
-} from "./components/ComposerSubmitShortcut";
-import { LauncherSelect } from "./components/LauncherSelect";
-import type { LauncherSelectOption } from "./components/LauncherSelect";
-import { launcherTabAction } from "./lib/launcherKeyboard";
 import BrowserOverlay from "./components/BrowserOverlay";
 import ArtifactTray, { type ArtifactTrayPosition } from "./components/ArtifactTray";
 import AgentDebugPanel, {
@@ -630,7 +620,6 @@ import {
   listAgents,
   listShellAgentJobs,
   listSshConfigAliases,
-  listClaudeSkills,
   listNativeTerminalThemes,
   listSavedPrompts,
   listAgentTranscripts,
@@ -681,7 +670,6 @@ import {
   readMarkdownDocumentFile,
   restoreLastClosedPane,
   seedNativeTerminalSettings,
-  setLauncherAdapterPreference,
   setActiveTab,
   setGroupCollapsed,
   setCompletionSound,
@@ -702,7 +690,6 @@ import {
   setResearchLaunchInstruction,
   setResearchSdkHarness,
   setWorktreeLocation,
-  spawnAgent,
   spawnShell,
   openPaneWorktree,
   openRepositoryBranch,
@@ -716,7 +703,6 @@ import type {
   AgentAdapterMetadata,
   AgentInfo,
   ArtifactInfo,
-  ClaudeSkill,
   ConversationHistoryRef,
   ConversationHistorySnapshot,
   ConversationHistoryEntry,
@@ -756,10 +742,6 @@ const LEFT_SIDEBAR_DEFAULT_WIDTH = 268;
 const ARTIFACT_UNDO_MS = 10_000;
 const LEFT_SIDEBAR_MIN_WIDTH = 160;
 const LEFT_SIDEBAR_MAX_WIDTH = 420;
-// Below this width the New shell/New agent buttons drop their icons to keep the
-// labels readable. (The icon-only Settings cog always keeps its icon.)
-const LEFT_SIDEBAR_COMPACT_WIDTH = 270;
-
 const PANE_TAB_DRAG_START_THRESHOLD = 4;
 const PANE_TAB_DRAG_CLICK_SUPPRESS_MS = 100;
 type ResearchViewedAckOptions = {
@@ -1116,9 +1098,6 @@ const PANE_CONTEXT_MENU_WIDTH = 320;
 const PANE_CONTEXT_MENU_ESTIMATED_HEIGHT = 190;
 const GROUP_CONTEXT_MENU_WIDTH = 220;
 const GROUP_CONTEXT_MENU_ESTIMATED_HEIGHT = 270;
-const SETTINGS_CONTEXT_MENU_WIDTH = 180;
-const SETTINGS_CONTEXT_MENU_TERMINAL_HEIGHT = 66;
-const SETTINGS_CONTEXT_MENU_RESEARCH_HEIGHT = 134;
 const MAX_FIRST_MESSAGE_TITLE_CHARS = 80;
 const MAX_OPENROUTER_TITLE_SOURCE_CHARS = 4000;
 const OPENROUTER_TITLE_MAX_COMPLETION_TOKENS = 1000;
@@ -1852,7 +1831,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     (capture: () => void) => activeTranscriptScrollCaptureSlotRef.current.register(capture),
     [],
   );
-  const launcherInputRef = useRef<HTMLTextAreaElement | null>(null);
   // Keep active-tab actions reachable from the global keydown listener without
   // re-registering it on every state change.
   const activePaneRef = useRef<PaneInfo | undefined>(undefined);
@@ -1932,9 +1910,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [adapterProbeLoading, setAdapterProbeLoading] = useState(false);
   const [adapterProbeError, setAdapterProbeError] = useState<string | null>(null);
-  const [adapterStatusesByTarget, setAdapterStatusesByTarget] = useState<
-    Record<string, AgentAdapterMetadata[]>
-  >({});
   const adapterProbeRequestRef = useRef(new Map<string, number>());
   const adapterProbeCompletedAtRef = useRef(new Map<string, number>());
   const refreshAdapterReadiness = useCallback(async (options?: {
@@ -1954,12 +1929,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       });
       if (adapterProbeRequestRef.current.get(key) === request) {
         adapterProbeCompletedAtRef.current.set(key, Date.now());
-        if (options?.targetId) {
-          setAdapterStatusesByTarget((current) => ({
-            ...current,
-            [options.targetId!]: adapters,
-          }));
-        } else {
+        if (!options?.targetId) {
           setConfig((current) => (current ? { ...current, adapters } : current));
         }
       }
@@ -1984,7 +1954,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [groupMenu, setGroupMenu] = useState<{ groupId: string; x: number; y: number } | null>(
     null,
   );
-  const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number } | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const newMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
@@ -2009,7 +1978,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const { pendingRemoteGroups, createPendingRemoteGroup } = useRemoteGroupCreation();
   const paneContextMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
-  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
   const [panes, setPanes] = useState<PaneInfo[]>([]);
   const applyRecoveredDismissals = useCallback((paneList: PaneInfo[]) => {
     const dismissed = dismissedRecoveredPaneIdsRef.current;
@@ -2502,10 +2470,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [newResearchOpen, setNewResearchOpen] = useState(
     () => readSessionDraftJson(SESSION_DRAFT_KEYS.newResearchModal) !== null,
   );
-  const [newAgentOpen, setNewAgentOpen] = useState(false);
-  const [newAgentError, setNewAgentError] = useState<string | null>(null);
-  const newAgentOpenRef = useRef(newAgentOpen);
-  newAgentOpenRef.current = newAgentOpen;
   const [recoveredNewDocumentContext] = useState(() =>
     readSessionDraftJson<{
       workspaceId: string | null;
@@ -3086,32 +3050,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, [effectiveTheme, effectiveThemeId]);
   const pasteProtection = useMemo(() => pasteProtectionFor(settings), [settings]);
   const shortcutHintsShown = settings.showShortcutHints && shortcutHintsVisible;
-  // The launcher prompt is deliberately NOT React state: as app-root state it
-  // re-rendered the entire component tree on every keystroke (the composer had
-  // the same problem and got a component-local draft). The textarea runs
-  // uncontrolled; this ref tracks the live text for submit.
-  const [initialHomeLauncherPrompt] = useState(
-    () => readSessionDraftJson<{ text: string }>(SESSION_DRAFT_KEYS.homeLauncher)?.text ?? "",
-  );
-  const promptRef = useRef(initialHomeLauncherPrompt);
-  const [launcherAdapterId, setLauncherAdapterId] = useState<string | null>(null);
-  const [launcherOptionsByAdapter, setLauncherOptionsByAdapter] = useState<
-    Record<string, Record<string, unknown>>
-  >({});
-  const [createInWorktree, setCreateInWorktree] = useState(false);
-  // Skills the qmux-managed Claude plugin can inject, and the single one selected
-  // for this launch (prepended to the prompt as `/<plugin>:<skill>`). Single-select
-  // because a leading slash command can only invoke one skill.
-  const [availableSkills, setAvailableSkills] = useState<ClaudeSkill[]>([]);
-  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null);
-  // Measured width of the faint skill-command prefix, used to indent the first line
-  // of the composer so typed text starts after the immutable command.
-  const [skillPrefixWidth, setSkillPrefixWidth] = useState(0);
-  const skillPrefixRef = useRef<HTMLSpanElement | null>(null);
-  // Guard for the new-agent launcher: addAgentPane awaits spawnAgent, so a held
-  // Enter or double submit would otherwise spawn several agents (and worktrees)
-  // from one intended launch.
-  const launchingAgentRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [appToast, setAppToast] = useState<{
     message: string;
@@ -3230,6 +3168,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // its own in-session dragged position as the user switches between agents.
   const [debugPanelPositionByPane, setDebugPanelPositionByPane] = useState<
     Record<string, AgentDebugPanelPosition | null>
+  >({});
+  // Pinning follows a pane through docked and expanded transcript layouts.
+  const [stickyUserMessagesByPane, setStickyUserMessagesByPane] = useState<
+    Record<string, boolean>
   >({});
   const [transcriptExpandedByPane, setTranscriptExpandedByPane] = useState<
     Record<string, boolean>
@@ -4241,7 +4183,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   function openRemoteSettings() {
-    setSettingsMenu(null);
+
     setSettingsTab("remotes");
     setSettingsOpen(true);
   }
@@ -4598,6 +4540,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       );
       return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
+    setStickyUserMessagesByPane((current) => {
+      const next = Object.fromEntries(Object.entries(current).filter(([paneId]) => ids.has(paneId)));
+      return Object.keys(next).length === Object.keys(current).length ? current : next;
+    });
     setTranscriptExpandedByPane((current) => {
       const next = Object.fromEntries(
         Object.entries(current).filter(([paneId]) => ids.has(paneId)),
@@ -4749,122 +4695,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
   }, [turns]);
 
-  const launcherGroup = groupById.get(launchGroupId() ?? "") ?? null;
-  const launcherRemote = launcherGroup?.remote ?? null;
-  const launcherRuntimeAdapters = launcherRemote
-    ? adapterStatusesByTarget[launcherGroup!.id] ??
-      (config?.adapters ?? []).map((adapter) => ({
-        ...adapter,
-        readiness: "error" as const,
-        researchReadiness: "error" as const,
-        message: `Checking ${adapter.label} on ${launcherRemote.label}…`,
-        checkedAt: null,
-        instanceId: `remote:${launcherRemote.id}:${adapter.id}`,
-        target: {
-          kind: "remote" as const,
-          id: launcherRemote.id,
-          label: launcherRemote.label,
-        },
-      }))
-    : config?.adapters ?? [];
-  const readyLauncherAdapter = config
-    ? preferredReadyAdapter(launcherRuntimeAdapters, launcherAdapterId)
-    : null;
-  const runtimeDefaultAdapterId =
-    readyLauncherAdapter?.id ??
-    launcherRuntimeAdapters.find((adapter) => adapter.default)?.id ??
-    launcherRuntimeAdapters[0]?.id ??
-    "claude";
-  const selectedLauncherAdapterId = launcherAdapterId ?? runtimeDefaultAdapterId;
-  const effectiveLauncherAdapterId =
-    readyLauncherAdapter?.id ?? selectedLauncherAdapterId;
-  const launchAdapter = useMemo(
-    () => getAgentUiAdapter(effectiveLauncherAdapterId),
-    [effectiveLauncherAdapterId],
-  );
-  const launchAdapterMetadata = launcherRuntimeAdapters.find(
-    (adapter) => adapter.id === launchAdapter.id,
-  );
-  const launchAdapterReady = !config || adapterCanLaunchTerminal(launchAdapterMetadata);
-  const launcherOptions = launcherOptionsByAdapter[launchAdapter.id] ?? {};
-  const LauncherOptions = launchAdapter.LauncherOptions;
-  // The bundled Claude plugin lives with the local app and is deliberately not
-  // assumed to exist on an SSH host. Remote Claude keeps lifecycle hooks but
-  // does not advertise slash-command skills it cannot load.
-  const skillsEnabled = !launcherRemote && launchAdapter.id === CLAUDE_ADAPTER_ID;
-  const selectedSkill =
-    skillsEnabled && selectedSkillId
-      ? availableSkills.find((skill) => skill.id === selectedSkillId) ?? null
-      : null;
-  const launcherAdapters = useMemo(() => {
-    const runtimeAdapters = config
-      ? readyAdaptersFirst(launcherRuntimeAdapters).filter((adapter) =>
-          findAgentUiAdapter(adapter.id),
-        )
-      : [];
-    return runtimeAdapters.length > 0
-      ? runtimeAdapters
-      : agentUiAdapters.map((adapter) => ({
-          id: adapter.id,
-          label: adapter.label,
-          default: false,
-          supportsFork: true,
-          supportsResearch: false,
-          supportsForkAtMessage: false,
-          supportsRemote: false,
-          configuredBinary: adapter.id,
-          resolvedBinary: adapter.id,
-          readiness: "ready" as const,
-          researchReadiness: "ready" as const,
-          message: null,
-          version: null,
-          auth: "unknown" as const,
-          checkedAt: null,
-          loginCommand: null,
-          installUrl: null,
-          updateCommand: null,
-          instanceId: `local:${adapter.id}`,
-          target: { kind: "local" as const, id: null, label: "This Mac" },
-        }));
-  }, [config, launcherRuntimeAdapters]);
-  const launcherAdapterOptions = useMemo<LauncherSelectOption[]>(
-    () =>
-      launcherAdapters.map((adapter, index) => ({
-        value: adapter.id,
-        label: adapter.label,
-        iconSrc: ADAPTER_ICON_BY_ID[adapter.id],
-        iconClassName: adapterIconClassName(adapter.id),
-        detail: adapterReadinessLabel(adapter),
-        disabled: !adapterCanLaunchTerminal(adapter),
-        dividerBefore:
-          !adapterIsReady(adapter) &&
-          index > 0 &&
-          adapterIsReady(launcherAdapters[index - 1]),
-      })),
-    [launcherAdapters],
-  );
-  function rememberLauncherAdapter(adapterId: string) {
-    setLauncherAdapterId(adapterId);
-    void setLauncherAdapterPreference(adapterId).catch(() => undefined);
-  }
-  function focusLauncherInput() {
-    requestAnimationFrame(() => launcherInputRef.current?.focus());
-  }
-  function cycleLauncherAdapter() {
-    if (launcherAdapterOptions.length === 0) {
-      return;
-    }
-
-    const enabledOptions = launcherAdapterOptions.filter((option) => !option.disabled);
-    const enabledIndex = enabledOptions.findIndex((option) => option.value === launchAdapter.id);
-    const nextIndex =
-      enabledIndex === -1 ? 0 : (enabledIndex + 1) % enabledOptions.length;
-    const nextAdapterId = enabledOptions[nextIndex]?.value;
-    if (nextAdapterId && nextAdapterId !== launchAdapter.id) {
-      rememberLauncherAdapter(nextAdapterId);
-    }
-    focusLauncherInput();
-  }
+  const shellLaunchGroup = groupById.get(launchGroupId() ?? "") ?? null;
+  const shellLaunchRemote = shellLaunchGroup?.remote ?? null;
   // Called on each keystroke in an agent's composer or terminal. Sets a backend
   // "typing" hold (so a finishing turn won't auto-drain into what the user is typing)
   // and schedules its release INPUT_DEQUEUE_HOLD_MS after the last keystroke; the
@@ -5242,14 +5074,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     });
   }
 
-  function toggleActiveQueueSplit() {
-    const agentId = activeAgent?.id;
-    if (!agentId) {
-      return;
-    }
-    setQueueSplitByAgent((current) => ({ ...current, [agentId]: !(current[agentId] ?? false) }));
-  }
-
   function toggledPaneRecord(current: Record<string, boolean>, paneId: string) {
     const next = { ...current };
     if (next[paneId]) {
@@ -5331,7 +5155,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       setNewMenuOpen(false);
       setPaneContextMenu(null);
       setGroupMenu(null);
-      setSettingsMenu(null);
+
     }
     focusTerminalPaneAfterChromeChange(
       activeSurfaceRef.current === "pane" ? activePaneIdRef.current : null,
@@ -5763,7 +5587,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setSettingsOpen(true);
   }, []);
   const floatingRestoreButtonVisible =
-    !titlebarHostsRightPaneControls && rightBarCollapsed && activePaneCanToggleTurnSidebar;
+    rightBarCollapsed && activePaneCanToggleTurnSidebar;
   const floatingStageTranscriptExpandVisible =
     !titlebarHostsRightPaneControls &&
     splitOverlayTranscriptMode &&
@@ -5914,7 +5738,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       imageLightbox !== null ||
       diagramLightbox !== null ||
       newResearchOpen ||
-      newAgentOpen ||
+
       newResearchFolderRequest !== null ||
       publicationTarget ||
       commandPaletteOpen ||
@@ -5930,8 +5754,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       linkMenu ||
       paneContextMenu ||
       groupMenu ||
-      newMenuOpen ||
-      settingsMenu,
+      newMenuOpen,
   );
   const nativeBrowserOccluded = Boolean(
     nativeModalOccluded || appToast || userNotifications.length > 0 || folderPickerStatus,
@@ -6361,7 +6184,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   function openNewRemoteGroupDialog() {
-    setSettingsMenu(null);
+
     setNewRemoteGroupDialogOpen(true);
   }
 
@@ -6399,7 +6222,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   async function createGroupFromSettingsMenu() {
-    setSettingsMenu(null);
+
     const anchorGroupId = launchGroupId();
     const fallbackGroup = groups.length > 0 ? groups[groups.length - 1] : null;
     const anchorGroup = anchorGroupId
@@ -7455,7 +7278,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       try {
         const {
           config: runtimeConfig,
-          launcherAdapterId: preferredLauncherAdapterId,
           activeTabId: preferredActiveTabId,
           groups: existingGroups,
           panes: existingPanes,
@@ -7471,12 +7293,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         setConfig(runtimeConfig);
         setGroups(existingGroups);
         setPaneSplitsState(normalizePaneSplitsForPanes(existingPaneSplits, existingPanes));
-        setLauncherAdapterId(
-          preferredLauncherAdapterId &&
-            runtimeConfig.adapters.some((adapter) => adapter.id === preferredLauncherAdapterId)
-            ? preferredLauncherAdapterId
-            : null,
-        );
         setAgents(existingAgents);
         setAgentsHydrated(true);
         if (researchNavRefreshSeqRef.current === initialResearchNavRevision) {
@@ -8879,7 +8695,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     (mode: SidebarMode) => {
       setPaneContextMenu(null);
       setGroupMenu(null);
-      setSettingsMenu(null);
+
       if (mode === "terminal") {
         const target = terminalTabForMode(
           panesRef.current,
@@ -8971,7 +8787,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // this from a terminal and cancelling would otherwise strand sidebarMode
     // "research" with activeSurface "pane" (a terminal pane on the research
     // stage), the mismatch the boot-restore path treats as unrecoverable.
-    setNewAgentOpen(false);
     setSidebarMode("research");
     setActiveSurface("research");
     if (wasOnResearchFeed) {
@@ -9017,7 +8832,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const markdownDropBlocked =
     settingsOpen ||
     newResearchOpen ||
-    newAgentOpen ||
+
     Boolean(publicationTarget) ||
     commandPaletteOpen ||
     conversationHistoryOpen ||
@@ -9030,7 +8845,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         exitPreflightRequest ||
         renamePaneId ||
         renameGroupId ||
-        settingsMenu ||
+
         newMenuOpen ||
         groupMenu ||
         paneContextMenu ||
@@ -10254,9 +10069,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     ) {
       return;
     }
-    if (!settingsRef.current.showNotifications) {
-      return;
-    }
     const normalizedTone: UserNotificationTone =
       tone === "success" || tone === "warning" || tone === "error" ? tone : "info";
     setUserNotifications((current) =>
@@ -10708,39 +10520,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     });
   }
 
-  function openNewAgentPopover() {
-    setNewResearchOpen(false);
-    setNewAgentError(null);
-    setNewAgentOpen(true);
-    if (sidebarModeRef.current !== "terminal") {
-      setSidebarMode("terminal");
-      setActiveSurface("pane");
-    }
-  }
-
-  function closeNewAgentPopover() {
-    setNewAgentError(null);
-    setNewAgentOpen(false);
-  }
-
-  useEffect(() => {
-    if (!newAgentOpen) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) {
-        return;
-      }
-      if (document.querySelector(".launcher-select-popover")) {
-        return;
-      }
-      event.preventDefault();
-      setNewAgentOpen(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [newAgentOpen]);
-
   useEffect(() => {
     if (!newResearchOpen) {
       return;
@@ -10817,8 +10596,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       const targets: Array<{ targetId: string | null; groupId: string | null }> = [
         { targetId: null, groupId: null },
       ];
-      if (launcherRemote && launcherGroup) {
-        targets.push({ targetId: launcherGroup.id, groupId: launcherGroup.id });
+      if (shellLaunchRemote && shellLaunchGroup) {
+        targets.push({ targetId: shellLaunchGroup.id, groupId: shellLaunchGroup.id });
       }
       for (const target of targets) {
         const key = target.targetId ?? "local";
@@ -10834,14 +10613,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       window.removeEventListener("focus", refreshStaleTargets);
       document.removeEventListener("visibilitychange", refreshStaleTargets);
     };
-  }, [launcherGroup?.id, launcherRemote?.id, refreshAdapterReadiness]);
+  }, [shellLaunchGroup?.id, shellLaunchRemote?.id, refreshAdapterReadiness]);
 
   function toggleConversationHistory() {
     if (conversationHistoryOpenRef.current) {
       setConversationHistoryOpen(false);
       return;
     }
-    setNewAgentOpen(false);
     setNewResearchOpen(false);
     sideBranches.minimizeActiveBranch();
     setConversationHistoryOpen(true);
@@ -10935,13 +10713,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       action: () => setRightBarCollapsedForPane(!rightBarCollapsed, activePane?.id),
     });
     commands.push({
-      id: "action:new-tab",
-      section: "Actions",
-      title: "New agent",
-      hint: !settings.codeMode && sidebarMode === "terminal" ? "⌘T" : undefined,
-      action: () => openNewAgentPopover(),
-    });
-    commands.push({
       id: "action:new-research",
       section: "Actions",
       title: "New research",
@@ -10959,7 +10730,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       id: "action:new-terminal",
       section: "Actions",
       title: "New shell",
-      hint: settings.codeMode && sidebarMode === "terminal" ? "⌘T" : undefined,
+      hint: sidebarMode === "terminal" ? "⌘T" : undefined,
       action: () => void addShellPane(),
     });
     if (
@@ -11022,7 +10793,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       title: "Open Settings",
       hint: "⌘,",
       action: () => {
-        setSettingsMenu(null);
+
         setSettingsOpen(true);
       },
     });
@@ -11731,7 +11502,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     event.preventDefault();
     event.stopPropagation();
     setGroupMenu(null);
-    setSettingsMenu(null);
+
     const { x, y } = clampContextMenuToViewport({
       x: event.clientX,
       y: event.clientY,
@@ -12418,70 +12189,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
   }
 
-  async function addAgentPane() {
-    // Re-entry guard: spawnAgent is awaited below before the launcher closes, so a
-    // held Enter or a rapid double submit would otherwise spawn several agents (and
-    // worktrees) from one launch. Reset in `finally` so a failed launch can retry.
-    if (launchingAgentRef.current) {
-      return;
-    }
-    if (!launchAdapterReady) {
-      setNewAgentError(
-        launchAdapterMetadata
-          ? adapterReadinessMessage(launchAdapterMetadata)
-          : `${launchAdapter.label} is not available.`,
-      );
-      return;
-    }
-    launchingAgentRef.current = true;
-    const trimmed = promptRef.current.trim();
-    // A selected skill is sent as a leading slash command so the launched agent
-    // invokes it before the user's prompt (e.g. `/qmux:open-in-browser <prompt>`).
-    const finalPrompt = selectedSkill ? `${selectedSkill.command} ${trimmed}`.trim() : trimmed;
-    setNewAgentError(null);
-    rememberLauncherAdapter(launchAdapter.id);
-    try {
-      const targetGroupId = launchGroupId();
-      const pane = await spawnAgent({
-        adapterId: launchAdapter.id,
-        prompt: finalPrompt,
-        groupId: targetGroupId,
-        baseRepo: null,
-        baseRef: "HEAD",
-        initialSize: estimateInitialPaneSize(true),
-        useWorktree: createInWorktree,
-        options: launcherOptions,
-      });
-      const orderedPanes = panesWithNewTabInLaunchPosition(pane, targetGroupId);
-      setPanesPreservingRecoveredDismissals(orderedPanes);
-      setActivePaneId(pane.id);
-      setLastActiveGroupId(pane.groupId);
-      expandNewAgentTranscriptByDefault(pane);
-      if (pane.agentId) {
-        setAgentQueuedTurns(pane.agentId, []);
-        pendingFirstTitleByAgentRef.current.set(
-          pane.agentId,
-          createPendingFirstMessageTitle(pane.id, selectedSkill?.command ?? null),
-        );
-        applyPendingFirstMessageTitle(pane.agentId, trimmed);
-      }
-      clearLauncherPrompt();
-      setSelectedSkillId(null);
-      closeNewAgentPopover();
-      const [latestAgents] = await Promise.all([listAgents(), refreshGroups()]);
-      setAgents(latestAgents);
-    } catch (err) {
-      setNewAgentError(err instanceof Error ? err.message : String(err));
-      void refreshAdapterReadiness({
-        targetId: launcherRemote ? launcherGroup?.id ?? null : null,
-        groupId: launcherRemote ? launcherGroup?.id ?? null : null,
-        force: true,
-      }).catch(() => undefined);
-    } finally {
-      launchingAgentRef.current = false;
-    }
-  }
-
   async function launchHistoryEntry(
     entry: ConversationHistoryEntry,
     mode: ConversationHistoryLaunchMode,
@@ -12958,7 +12665,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     conversationHistoryOpen ||
     settingsOpen ||
     newResearchOpen ||
-    newAgentOpen ||
+
     Boolean(publicationTarget) ||
     Boolean(renamePaneId || renameGroupId);
   useEffect(() => {
@@ -13078,7 +12785,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     newMenuOpen,
     paneContextMenu,
     groupMenu,
-    settingsMenu,
     remoteAddMenuOpen,
     remoteDeleteConfirm,
     remoteSettingsSaving,
@@ -13100,7 +12806,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       newMenuOpen,
       paneContextMenu,
       groupMenu,
-      settingsMenu,
       remoteAddMenuOpen,
       remoteDeleteConfirm,
       remoteSettingsSaving,
@@ -13196,7 +12901,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       const menusOpen = Boolean(
         overlays.paneContextMenu ||
           overlays.groupMenu ||
-          overlays.settingsMenu ||
+
           overlays.newMenuOpen,
       );
       const dialogsOpen = Boolean(
@@ -13210,7 +12915,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         event.preventDefault();
         setPaneContextMenu(null);
         setGroupMenu(null);
-        setSettingsMenu(null);
+
       }
       if (dialogsOpen) {
         stopPropagation = true;
@@ -13274,7 +12979,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const errorBannerRegionRef = useNativeWebOverlayRegion<HTMLDivElement>(Boolean(error));
 
   useEffect(() => {
-    if (!paneContextMenu && !groupMenu && !settingsMenu) {
+    if (!paneContextMenu && !groupMenu) {
       return;
     }
     // Sidebar menus are position:fixed and can extend over the native terminal.
@@ -13284,7 +12989,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const handleDismiss = () => {
       setPaneContextMenu(null);
       setGroupMenu(null);
-      setSettingsMenu(null);
+
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       // Escape is handled by the app-level Escape dispatcher; this listener
@@ -13329,7 +13034,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       window.removeEventListener("resize", handleDismiss);
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [paneContextMenu, groupMenu, settingsMenu, groups]);
+  }, [paneContextMenu, groupMenu, groups]);
 
   useEffect(() => {
     if (paneContextMenu && !panes.some((pane) => pane.id === paneContextMenu.paneId)) {
@@ -13372,17 +13077,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           ),
       });
     }
-    if (settingsMenu) {
-      menus.push({
-        element: settingsMenuRef.current,
-        x: settingsMenu.x,
-        y: settingsMenu.y,
-        assign: (x, y) =>
-          setSettingsMenu((current) =>
-            current && (current.x !== x || current.y !== y) ? { ...current, x, y } : current,
-          ),
-      });
-    }
     for (const menu of menus) {
       if (!menu.element) {
         continue;
@@ -13398,7 +13092,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         menu.assign(next.x, next.y);
       }
     }
-  }, [paneContextMenu, groupMenu, settingsMenu]);
+  }, [paneContextMenu, groupMenu]);
 
   // Persist application settings whenever they change, so the choice survives a
   // restart. Writing on the initial value is harmless.
@@ -13772,11 +13466,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           return;
         }
         case "homeOrCycleAdapter":
-          if (newAgentOpenRef.current) {
-            cycleLauncherAdapter();
-          } else {
-            openNewAgentPopover();
-          }
+          void addShellPane();
           return;
         case "openNewResearch":
           createResearchFromSidebar();
@@ -13822,7 +13512,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           }
           return;
         case "openSettings":
-          setSettingsMenu(null);
+
           setSettingsOpen(true);
           return;
         case "openCommandPalette":
@@ -13911,11 +13601,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           void createGroupFromSettingsMenu();
           return;
         case "newPane":
-          if (!settingsRef.current.codeMode) {
-            openNewAgentPopover();
-          } else {
-            void addShellPane();
-          }
+          void addShellPane();
       }
     };
 
@@ -14015,8 +13701,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     activePane,
     lastActiveGroupId,
     groupById,
-    launcherAdapterOptions,
-    launchAdapter.id,
     paneSplits,
     changeSidebarMode,
     researchSurfaceActive,
@@ -14037,105 +13721,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       .then((library) => setPaletteSavedPrompts(library.prompts))
       .catch(() => setPaletteSavedPrompts([]));
   }, [commandPaletteOpen, activePane, groupById]);
-
-  useEffect(() => {
-    if (!newAgentOpen) {
-      return;
-    }
-
-    // New agents default to no worktree and no skill each time the launcher opens.
-    setCreateInWorktree(false);
-    setSelectedSkillId(null);
-    setNewAgentError(null);
-    // PATH can change while qmux stays open (for example after installing a
-    // provider), so refresh binary readiness whenever the launcher is opened.
-    void refreshAdapterReadiness({
-      targetId: launcherRemote ? launcherGroup?.id ?? null : null,
-      groupId: launcherRemote ? launcherGroup?.id ?? null : null,
-    }).catch(() => undefined);
-    // Re-read the plugin's skills on open so newly added ones show up without a
-    // restart. Failures (e.g. no plugin dir) just leave the list empty.
-    void listClaudeSkills()
-      .then(setAvailableSkills)
-      .catch(() => setAvailableSkills([]));
-    requestAnimationFrame(() => {
-      launcherInputRef.current?.focus();
-      launcherInputRef.current?.select();
-    });
-  }, [launcherGroup?.id, launcherRemote?.id, newAgentOpen, refreshAdapterReadiness]);
-
-  // Selecting a non-Claude adapter clears any chosen skill; measure the faint
-  // command prefix so the composer's first line is indented past it.
-  useEffect(() => {
-    if (!skillsEnabled) {
-      setSelectedSkillId(null);
-    }
-  }, [skillsEnabled]);
-
-  useLayoutEffect(() => {
-    if (!selectedSkill) {
-      setSkillPrefixWidth(0);
-      return;
-    }
-    setSkillPrefixWidth(skillPrefixRef.current?.getBoundingClientRect().width ?? 0);
-  }, [selectedSkill, newAgentOpen]);
-
-  // Grow the launcher textarea to fit its content so a multi-line prompt expands the
-  // whole launcher (the CSS max-height caps it, after which the field scrolls). Runs
-  // from the (uncontrolled) textarea's onChange for typing; this effect covers the
-  // remaining triggers — the launcher appearing and the skill prefix changing the
-  // first line's indent.
-  const growLauncherInput = useCallback(() => {
-    const textarea = launcherInputRef.current;
-    if (!textarea) {
-      return;
-    }
-    textarea.style.height = "auto";
-    textarea.style.height = `${textarea.scrollHeight}px`;
-  }, []);
-  const clearLauncherPrompt = useCallback(() => {
-    promptRef.current = "";
-    clearSessionDraft(SESSION_DRAFT_KEYS.homeLauncher);
-    const textarea = launcherInputRef.current;
-    if (textarea) {
-      textarea.value = "";
-    }
-    growLauncherInput();
-  }, [growLauncherInput]);
-  useEffect(() => {
-    let disposed = false;
-    void loadSessionDraftJson<{ text: string }>(SESSION_DRAFT_KEYS.homeLauncher)
-      .then((restored) => {
-        if (disposed || !restored?.text || promptRef.current) {
-          return;
-        }
-        promptRef.current = restored.text;
-        if (launcherInputRef.current) {
-          launcherInputRef.current.value = restored.text;
-          growLauncherInput();
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      disposed = true;
-    };
-  }, [growLauncherInput]);
-  useLayoutEffect(() => {
-    if (!newAgentOpen) {
-      return;
-    }
-    growLauncherInput();
-  }, [growLauncherInput, newAgentOpen, skillPrefixWidth]);
-
-  useEffect(() => {
-    const runtimeAdapterIds = config?.adapters.map((adapter) => adapter.id) ?? [];
-    if (runtimeAdapterIds.length === 0) {
-      return;
-    }
-    setLauncherAdapterId((current) =>
-      current && runtimeAdapterIds.includes(current) ? current : null,
-    );
-  }, [config]);
 
   useEffect(() => {
     if (!hasVisibleRightBar && !dockedTranscriptReserved) {
@@ -14336,204 +13921,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     );
   }
 
-  // The launcher form lives in the new-agent popover and creates a new agent
-  // in the selected group.
-  const renderLauncher = () => (
-    <form
-      className="command-launcher new-agent-launcher"
-      role="dialog"
-      aria-modal="true"
-      aria-label="New agent"
-      onKeyDown={(event) => {
-        const tabAction = launcherTabAction(event, false);
-        if (tabAction) {
-          event.preventDefault();
-          event.stopPropagation();
-          if (tabAction === "cycle-provider") {
-            cycleLauncherAdapter();
-          }
-          focusLauncherInput();
-          return;
-        }
-        if (event.key === "Escape") {
-          // The adapter/model picker portals above this form. Let it dismiss
-          // itself instead of tearing down the whole launcher.
-          if (document.querySelector(".launcher-select-popover")) {
-            return;
-          }
-          event.preventDefault();
-          closeNewAgentPopover();
-          return;
-        }
-        // Swallow Undo/Redo (⌘Z / ⌘⇧Z, Ctrl on other platforms). The prompt is
-        // cleared programmatically on launch (outside the WebView's undo
-        // history), so native undo could resurrect a sent prompt — or, with no
-        // applicable history, blur the textarea and hand focus back to the
-        // terminal. Trapping the combo keeps focus (and the caret) put.
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
-          event.preventDefault();
-          return;
-        }
-        if (isComposerSubmitShortcut(event, settings.requireCmdEnterToSend)) {
-          event.preventDefault();
-          void addAgentPane();
-        }
-      }}
-      onSubmit={(event) => {
-        event.preventDefault();
-        void addAgentPane();
-      }}
-    >
-      {selectedSkill ? (
-        <span
-          ref={skillPrefixRef}
-          className="command-launcher-skill-prefix"
-          aria-hidden="true"
-        >
-          {`${selectedSkill.command} `}
-        </span>
-      ) : null}
-      <textarea
-        ref={launcherInputRef}
-        id="agent-prompt"
-        className="command-launcher-input"
-        defaultValue={promptRef.current}
-        onChange={(event) => {
-          promptRef.current = event.currentTarget.value;
-          if (promptRef.current) {
-            saveSessionDraftJson(SESSION_DRAFT_KEYS.homeLauncher, {
-              text: promptRef.current,
-            });
-          } else {
-            clearSessionDraft(SESSION_DRAFT_KEYS.homeLauncher);
-          }
-          growLauncherInput();
-        }}
-        rows={2}
-        placeholder="What should we investigate next?"
-        style={selectedSkill ? { textIndent: `${skillPrefixWidth}px` } : undefined}
-      />
-      <div className="command-launcher-overlay">
-        <div className="command-launcher-overlay-group">
-          {settings.codeMode ? (
-            <label className="command-launcher-worktree">
-              <input
-                type="checkbox"
-                checked={createInWorktree}
-                onChange={(event) => {
-                  setCreateInWorktree(event.currentTarget.checked);
-                  focusLauncherInput();
-                }}
-              />
-              <span>New worktree</span>
-            </label>
-          ) : null}
-          {skillsEnabled && availableSkills.length > 0 ? (
-            <div className="command-launcher-skills">
-              {availableSkills.map((skill) => (
-                <label
-                  key={skill.id}
-                  className="command-launcher-worktree command-launcher-skill"
-                  title={skill.command}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedSkillId === skill.id}
-                    onChange={() => {
-                      // Single-select: re-clicking the active skill clears it.
-                      setSelectedSkillId((current) =>
-                        current === skill.id ? null : skill.id,
-                      );
-                      focusLauncherInput();
-                    }}
-                  />
-                  <span>{skill.name}</span>
-                </label>
-              ))}
-            </div>
-          ) : null}
-          {LauncherOptions ? (
-            <div className="command-launcher-options">
-              <LauncherOptions
-                value={launcherOptions}
-                config={config}
-                onChange={(next) => {
-                  setLauncherOptionsByAdapter((current) => ({
-                    ...current,
-                    [launchAdapter.id]: next,
-                  }));
-                  focusLauncherInput();
-                }}
-              />
-            </div>
-          ) : null}
-        </div>
-        <div className="command-launcher-controls">
-          <div className="command-launcher-adapter-select">
-            <LauncherSelect
-              value={launchAdapter.id}
-              options={launcherAdapterOptions}
-              ariaLabel="Agent"
-              onChange={(adapterId) => {
-                setNewAgentError(null);
-                rememberLauncherAdapter(adapterId);
-                focusLauncherInput();
-              }}
-            />
-          </div>
-          <button
-            type="submit"
-            className="control-button command-launcher-send"
-            disabled={!launchAdapterReady}
-            aria-label={`Launch ${launchAdapter.label}`}
-            title={
-              launchAdapterReady
-                ? `Launch ${launchAdapter.label}`
-                : launchAdapterMetadata
-                  ? adapterReadinessMessage(launchAdapterMetadata)
-                  : `${launchAdapter.label} is unavailable`
-            }
-          >
-            <ComposerSubmitShortcutGlyph
-              requireCmdEnter={settings.requireCmdEnterToSend}
-              ariaHidden
-            />
-          </button>
-        </div>
-      </div>
-      {newAgentError ||
-      (config && !launcherRuntimeAdapters.some(adapterCanLaunchTerminal)) ? (
-        <div className="new-research-footer">
-          <p className="new-research-error" role="alert">
-            {newAgentError ??
-              launcherRuntimeAdapters.find((adapter) => adapter.message)?.message ??
-              "No agent CLI was found. Install a supported agent or configure its binary path."}
-          </p>
-          {config &&
-          !launcherRemote &&
-          !launcherRuntimeAdapters.some(adapterCanLaunchTerminal) ? (
-            <button
-              type="button"
-              className="control-button new-research-setup-button"
-              onClick={() => {
-                closeNewAgentPopover();
-                setSettingsTab("agents");
-                setSettingsOpen(true);
-              }}
-            >
-              Review agents
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-    </form>
-  );
-
   function openGroupMenu(event: ReactMouseEvent, group: GroupInfo) {
     event.preventDefault();
     event.stopPropagation();
     setPaneContextMenu(null);
-    setSettingsMenu(null);
+
     setGroupMenu({
       groupId: group.id,
       ...clampContextMenuToViewport({
@@ -14552,7 +13944,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const x = event.clientX || rect.right;
     const y = event.clientY || rect.bottom;
     setPaneContextMenu(null);
-    setSettingsMenu(null);
+
     setGroupMenu((current) =>
       current?.groupId === group.id
         ? null
@@ -14566,29 +13958,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             }),
           },
     );
-  }
-
-  function toggleSettingsMenuFromButton(event: ReactMouseEvent<HTMLButtonElement>) {
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const menuHeight =
-      sidebarMode === "terminal"
-        ? SETTINGS_CONTEXT_MENU_TERMINAL_HEIGHT
-        : SETTINGS_CONTEXT_MENU_RESEARCH_HEIGHT;
-    const maxX = Math.max(8, window.innerWidth - SETTINGS_CONTEXT_MENU_WIDTH - 8);
-    const maxY = Math.max(8, window.innerHeight - menuHeight - 8);
-    const x =
-      sidebarMode === "research"
-        ? clamp(rect.left, 8, maxX)
-        : clamp(rect.right - SETTINGS_CONTEXT_MENU_WIDTH, 8, maxX);
-    const upwardY = rect.top - menuHeight - 6;
-    const downwardY = rect.bottom + 6;
-    const y = clamp(upwardY >= 8 ? upwardY : downwardY, 8, maxY);
-    setNewMenuOpen(false);
-    setPaneContextMenu(null);
-    setGroupMenu(null);
-    setSettingsMenu((current) => (current ? null : { x, y }));
   }
 
   function renderPaneTabRow(
@@ -14958,7 +14327,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             setTranscriptExpandedForPane(surface.pane.id, !expanded, true);
           }}
         >
-          <ScrollText size={14} aria-hidden="true" />
+          {expanded ? (
+            <Minimize2 size={14} aria-hidden="true" />
+          ) : (
+            <Maximize2 size={14} aria-hidden="true" />
+          )}
         </button>
         <div className="turn-pane-sidebar-controls">
           <button
@@ -14985,8 +14358,36 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // beside the traffic lights. The active terminal hosts these in its corner
   // toolbar; the floating group below is the fallback when no terminal is on
   // screen.
-  function renderPaneRestoreButtons(buttonClassName: string) {
-    const surface = floatingRestoreButtonVisible ? activeTurnPaneSurface : null;
+  function renderTerminalPaneControls(pane: PaneInfo) {
+    const showExpand = pane.id === paneToolbarHostId && floatingStageTranscriptExpandVisible;
+    const canToggleSidebar = agentByPaneId.has(pane.id) || orphanedQueuesForPane(pane).length > 0;
+    if (!showExpand && !canToggleSidebar) return null;
+    const collapsed = rightBarCollapsedByGroup[pane.groupId] === true;
+    return (
+      <>
+        {showExpand ? renderPaneRestoreButtons("turn-pane-header-button", false) : null}
+        {canToggleSidebar ? (
+          <Button
+            variant="icon"
+            className="turn-pane-header-button"
+            title={`${collapsed ? "Show" : "Collapse"} right sidebar (${RIGHT_BAR_TOGGLE_SHORTCUT_LABEL})`}
+            aria-label={collapsed ? "Show right sidebar" : "Collapse right sidebar"}
+            onClick={() => {
+              activateTerminalPane(pane.id);
+              setRightBarCollapsedForPane(!collapsed, pane.id);
+            }}
+          >
+            {collapsed
+              ? <PanelRightOpen size={14} aria-hidden="true" />
+              : <PanelRightClose size={14} aria-hidden="true" />}
+          </Button>
+        ) : null}
+      </>
+    );
+  }
+
+  function renderPaneRestoreButtons(buttonClassName: string, includeRightBar = true) {
+    const surface = includeRightBar && floatingRestoreButtonVisible ? activeTurnPaneSurface : null;
     return (
       <>
         {floatingStageTranscriptExpandVisible ? (
@@ -14997,7 +14398,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             aria-label="Expand transcripts"
             onClick={() => toggleActiveTranscriptExpanded()}
           >
-            <ScrollText size={14} aria-hidden="true" />
+            <Maximize2 size={14} aria-hidden="true" />
           </Button>
         ) : null}
         {surface ? (
@@ -15053,8 +14454,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
   function renderTitlebarRightPaneControls(surface: TurnPaneSurface) {
     const agent = surface.agent;
-    const paneGroup = groupById.get(surface.pane.groupId);
-    const researchBound = paneGroup?.scope === "research";
 
     return (
       <TurnPaneHeader
@@ -15069,9 +14468,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           }
         }}
         onRefreshSessions={agent ? () => refreshTranscriptOptions(agent.id) : undefined}
-        showQueueSplit={Boolean(agent) && !researchBound}
-        queueSplit={surface.queueSplit}
-        onToggleQueueSplit={toggleActiveQueueSplit}
         browserOpen={surface.browserOverlay?.open ?? false}
         onToggleBrowser={toggleActiveBrowserOverlay}
         artifactCount={artifactsForGroup(surface.pane.groupId).length}
@@ -15087,31 +14483,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         transcriptExpanded={activeTranscriptExpanded}
         transcriptShortcutLabel={EXPAND_TOGGLE_SHORTCUT_LABEL}
         onToggleTranscriptExpanded={toggleActiveTranscriptExpanded}
-        rightBarCollapsed={rightBarCollapsed}
-        canToggleRightBar={activePaneCanToggleTurnSidebar}
-        rightBarShortcutLabel={RIGHT_BAR_TOGGLE_SHORTCUT_LABEL}
-        onToggleRightBar={() => {
-          if (rightBarCollapsed) {
-            activateTerminalPane(surface.pane.id);
-          }
-          setRightBarCollapsedForPane(!rightBarCollapsed, surface.pane.id);
-        }}
         onBeforeOpenMenu={sideBranches.minimizeActiveBranch}
         onInsertPrompt={
           agent ? (text) => requestComposerInsert(agent.id, text) : undefined
         }
-        stickyUserMessages={settings.stickyUserMessages}
-        onToggleStickyUserMessages={() =>
-          setSettings((current) => ({
-            ...current,
-            stickyUserMessages: !current.stickyUserMessages,
-          }))
-        }
         notificationLog={notificationLog}
-        showNotifications={settings.showNotifications}
-        onShowNotificationsChange={(show) =>
-          setSettings((current) => ({ ...current, showNotifications: show }))
-        }
         onMarkNotificationRead={handleMarkNotificationRead}
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onClearAllNotifications={handleClearAllNotifications}
@@ -15169,7 +14545,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             : "Working…"
         }
         showActivityDetail={settings.showToolCalls}
-        stickyUserMessages={settings.stickyUserMessages}
+        stickyUserMessages={stickyUserMessagesByPane[surface.pane.id] ?? settings.stickyUserMessages}
         showAssistantTimestamps={settings.showAssistantTimestamps}
         assistantTurnFocusEnabled={splitOverlayTranscriptMode || !rightBarCollapsed}
         focusedAssistantTurnKey={
@@ -15397,7 +14773,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               <RecoveredQueuePanel
                 queues={surface.orphanedQueues}
                 hasTargetAgent={Boolean(agent)}
-                agentLabel={launchAdapter.label}
+                agentLabel={surface.assistantLabel}
                 onMoveTurn={(agentId, index, turn, expectedId) =>
                   void moveQueuedTurnToAgent(agentId, agent?.id, index, turn, expectedId)
                 }
@@ -15424,8 +14800,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 queuedTurns={surface.queuedTurns}
                 waitTargets={surface.waitTargets}
                 queueSplit={queueSplit}
+                onToggleQueueSplit={showHeader ? () => setQueueSplitByAgent((current) => ({
+                  ...current,
+                  [agent.id]: !(current[agent.id] ?? false),
+                })) : undefined}
                 requireCmdEnterToSend={settings.requireCmdEnterToSend}
                 pasteProtection={pasteProtection}
+                stickyUserMessages={stickyUserMessagesByPane[surface.pane.id] ?? settings.stickyUserMessages}
+                onToggleStickyUserMessages={() => setStickyUserMessagesByPane((current) => ({
+                  ...current,
+                  [surface.pane.id]: !(current[surface.pane.id] ?? settings.stickyUserMessages),
+                }))}
                 hasTranscript={surface.hasTranscript}
                 transcriptCopyPlainText={() => surface.getPlainTextTranscript()}
                 transcriptCopyJsonText={() =>
@@ -17243,11 +16628,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         failedResearchCount={failedResearchCount}
         newMenuOpen={newMenuOpen}
         newMenuTriggerRef={newMenuTriggerRef}
-        settingsMenuOpen={settingsOpen}
+        settingsOpen={settingsOpen}
         onToggleNewMenu={() => {
           setPaneContextMenu(null);
           setGroupMenu(null);
-          setSettingsMenu(null);
+
           setNewMenuOpen((open) => !open);
         }}
         onToggleHistory={toggleConversationHistory}
@@ -17257,7 +16642,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           setNewMenuOpen(false);
           setPaneContextMenu(null);
           setGroupMenu(null);
-          setSettingsMenu(null);
+
           setSettingsOpen(true);
         }}
         onChangeMode={changeSidebarMode}
@@ -17401,7 +16786,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         ) : (
           <aside
             ref={sidebarRef}
-            className={`sidebar${sidebarWidth < LEFT_SIDEBAR_COMPACT_WIDTH ? " is-narrow" : ""}${
+            className={`sidebar${
               settings.codeMode ? " is-code-mode" : ""
             }`}
           >
@@ -17573,63 +16958,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             ) : null}
           </div>
         </nav>
-
-        <div
-          className={`sidebar-actions${!settings.codeMode ? " is-agent-only" : ""}`}
-        >
-          {settings.codeMode ? (
-            <div className="sidebar-action-with-hint">
-              <button className="control-button" type="button" onClick={addShellPane}>
-                <SquareTerminal size={14} aria-hidden="true" />
-                <span>New shell</span>
-              </button>
-              {shortcutHintsShown ? (
-                <span
-                  className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
-                  aria-hidden="true"
-                >
-                  ⌘T
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="sidebar-action-with-hint">
-            <button className="control-button" type="button" onClick={openNewAgentPopover}>
-              <MessageSquareText size={14} aria-hidden="true" />
-              <span>New agent</span>
-            </button>
-            {shortcutHintsShown ? (
-              <span
-                className="pane-tab-shortcut-hint sidebar-action-shortcut-hint"
-                aria-hidden="true"
-              >
-                {settings.codeMode ? "⌘N" : "⌘N ⌘T"}
-              </span>
-            ) : null}
-          </div>
-          <div className="sidebar-action-with-hint">
-            <button
-              type="button"
-              className="control-button sidebar-settings-button"
-              aria-label="Settings menu"
-              aria-haspopup="menu"
-              aria-expanded={settingsMenu ? true : undefined}
-              title="Settings menu"
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={toggleSettingsMenuFromButton}
-            >
-              <Settings size={14} aria-hidden="true" />
-            </button>
-            {shortcutHintsShown ? (
-              <span
-                className="pane-tab-shortcut-hint sidebar-settings-shortcut-hint"
-                aria-hidden="true"
-              >
-                ⌘,
-              </span>
-            ) : null}
-          </div>
-        </div>
         </aside>
         )
       ) : null}
@@ -17646,23 +16974,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             <div className="group-context-actions">
               <MenuItem
                 onClick={() => chooseNewMenuAction(() => {
-                  void createResearchFromSidebar();
-                })}
-              >
-                <BookOpen size={13} aria-hidden="true" />
-                <span>New research query</span>
-              </MenuItem>
-              <MenuItem
-                onClick={() => chooseNewMenuAction(() => {
-                  void createDocumentFromSidebar();
-                })}
-              >
-                <FileText size={13} aria-hidden="true" />
-                <span>New document</span>
-              </MenuItem>
-              <div className="context-menu-divider" role="separator" />
-              <MenuItem
-                onClick={() => chooseNewMenuAction(() => {
                   setSidebarMode("terminal");
                   setActiveSurface("pane");
                   void addShellPane();
@@ -17670,10 +16981,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               >
                 <SquareTerminal size={13} aria-hidden="true" />
                 <span>New local shell</span>
-              </MenuItem>
-              <MenuItem onClick={() => chooseNewMenuAction(openNewAgentPopover)}>
-                <MessageSquareText size={13} aria-hidden="true" />
-                <span>New agent...</span>
               </MenuItem>
               <MenuItem
                 disabled={folderPickerStatus !== null}
@@ -17697,6 +17004,23 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 <span>Open remote shell...</span>
               </MenuItem>
               <div className="context-menu-divider" role="separator" />
+              <MenuItem
+                onClick={() => chooseNewMenuAction(() => {
+                  void createResearchFromSidebar();
+                })}
+              >
+                <BookOpen size={13} aria-hidden="true" />
+                <span>New research query</span>
+              </MenuItem>
+              <MenuItem
+                onClick={() => chooseNewMenuAction(() => {
+                  void createDocumentFromSidebar();
+                })}
+              >
+                <FileText size={13} aria-hidden="true" />
+                <span>New document</span>
+              </MenuItem>
+              <div className="context-menu-divider" role="separator" />
               <MenuItem onClick={() => chooseNewMenuAction(() => setSettingsOpen(true))}>
                 <Settings size={13} aria-hidden="true" />
                 <span>Settings...</span>
@@ -17704,58 +17028,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             </div>
           </Menu>
         </PopoverPortal>
-      ) : null}
-
-      {settingsMenu ? (
-        <div
-          ref={settingsMenuRef}
-          className="popover-surface popover-surface--context pane-context-menu settings-context-menu"
-          role="menu"
-          aria-label="Settings menu"
-          style={{ left: settingsMenu.x, top: settingsMenu.y }}
-          onMouseDown={(event) => event.stopPropagation()}
-          onContextMenu={(event) => event.preventDefault()}
-        >
-          <div className="group-context-actions">
-            {sidebarMode === "terminal" ? (
-              <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="control-button context-menu-has-shortcut"
-                  disabled={folderPickerStatus !== null}
-                  onClick={() => {
-                    void createGroupFromSettingsMenu();
-                  }}
-                >
-                  <Plus size={13} aria-hidden="true" />
-                  <span>Open local folder...</span>
-                  <kbd className="context-menu-shortcut">⌘⇧N</kbd>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="control-button"
-                  onClick={openNewRemoteGroupDialog}
-                >
-                  <Globe size={13} aria-hidden="true" />
-                  <span>Open remote shell...</span>
-                </button>
-              </>
-            ) : null}
-            <button className="control-button"
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setSettingsMenu(null);
-                setSettingsOpen(true);
-              }}
-            >
-              <Settings size={13} aria-hidden="true" />
-              <span>Settings...</span>
-            </button>
-          </div>
-        </div>
       ) : null}
 
       {groupMenu && groupMenuGroup ? (
@@ -17818,30 +17090,16 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               )}
             </button>
             <div className="context-menu-divider" role="separator" />
-            {settings.codeMode ? (
-              <button className="control-button"
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setGroupMenu(null);
-                  void addShellPaneInGroup(groupMenuGroup.id);
-                }}
-              >
-                <SquareTerminal size={13} aria-hidden="true" />
-                <span>New shell</span>
-              </button>
-            ) : null}
             <button className="control-button"
               type="button"
               role="menuitem"
               onClick={() => {
                 setGroupMenu(null);
-                setLastActiveGroupId(groupMenuGroup.id);
-                openNewAgentPopover();
+                void addShellPaneInGroup(groupMenuGroup.id);
               }}
             >
-              <MessageSquareText size={13} aria-hidden="true" />
-              <span>New agent</span>
+              <SquareTerminal size={13} aria-hidden="true" />
+              <span>New shell</span>
             </button>
             <div className="context-menu-divider" role="separator" />
             <button
@@ -18818,11 +18076,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               visible={visibleTerminalPaneIdSet.has(pane.id) && (!expandedTerminalId || expandedTerminalId === pane.id)}
               expandable={terminalExpansionAvailable}
               expanded={expandedTerminalId === pane.id}
-              toolbarControls={
-                pane.id === paneToolbarHostId && paneRestoreControlsVisible
-                  ? renderPaneRestoreButtons("turn-pane-header-button")
-                  : undefined
-              }
+              toolbarControls={renderTerminalPaneControls(pane)}
               onExpand={() => {
                 activateTerminalPane(pane.id);
                 setExpandedTerminalPaneId(pane.id);
@@ -19220,12 +18474,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         onClose={() => setNewResearchOpen(false)}
         onCreate={submitNewResearch}
       />
-
-      {newAgentOpen ? (
-        <DialogRoot className="new-agent-backdrop" onDismiss={closeNewAgentPopover}>
-          {renderLauncher()}
-        </DialogRoot>
-      ) : null}
 
       <ResearchFolderDialog
         open={newResearchFolderRequest !== null}

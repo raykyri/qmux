@@ -93,15 +93,16 @@ test("session menu keeps session selection without embedding directory history",
     ],
     onSelectTranscript: (path: string | null) => selected.push(path),
     onRefreshSessions: async () => {},
-    showQueueSplit: false, queueSplit: false, onToggleQueueSplit: () => {},
     browserOpen: false, onToggleBrowser: () => {}, transcriptExpanded: false,
     transcriptShortcutLabel: "", onToggleTranscriptExpanded: () => {},
-    onCollapseRightBar: () => {}, onToggleRightBar: () => {},
-    stickyUserMessages: false, onToggleStickyUserMessages: () => {},
-    notificationLog: [], showNotifications: false, onShowNotificationsChange: () => {},
+    notificationLog: [],
     onMarkNotificationRead: () => {}, onMarkAllNotificationsRead: () => {},
     onClearNotification: () => {}, onOpenNotificationPane: () => {},
   } as any)));
+  assert.equal(document.querySelector('[aria-label="Collapse right bar"]'), null);
+  assert.equal(document.querySelector('[aria-label*="Pin user message"]'), null);
+  const expand = document.querySelector('[aria-label="Expand transcript"]');
+  assert.ok(expand?.querySelector('.lucide-maximize-2'));
   const trigger = document.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
   trigger.focus();
   await act(() => trigger.click());

@@ -355,6 +355,14 @@
   overflow-y: auto;
 }
 
+.composer-menu-item {
+  gap: 10px;
+}
+
+.composer-menu-item > svg {
+  flex-shrink: 0;
+}
+
 /* qMux command completion is anchored to the textarea's top edge and portaled so
    it can grow upward over the transcript without being clipped by the input rail. */
 .composer-slash-popover {

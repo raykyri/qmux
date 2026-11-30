@@ -24,7 +24,7 @@ test("clear all confirms, supports cancellation, and is disabled for an empty jo
   let clears = 0;
   const props = {
     entries: [{ id: "one", title: "Finished", body: "Done", tone: "info" as const, paneId: null, createdAt: 1, read: false }],
-    showNotifications: true, onShowNotificationsChange: () => {}, onMarkRead: () => {},
+    onMarkRead: () => {},
     onMarkAllRead: () => {}, onClear: () => {}, onClearAll: () => { clears++; }, onOpenPane: () => {},
   };
   const button = (label: string, scope: ParentNode = document) =>

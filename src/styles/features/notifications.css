@@ -205,39 +205,6 @@ button.user-notification-open:hover {
   gap: 4px;
 }
 
-.notification-journal-toggle {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  padding: 2px 4px 2px 2px;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-
-.notification-journal-toggle:hover {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-  color: var(--text-primary);
-}
-
-.notification-journal-checkbox {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 13px;
-  height: 13px;
-  flex: 0 0 auto;
-  border: 1px solid var(--accent-strong);
-  border-radius: 4px;
-  background: var(--accent-strong);
-  color: var(--text-on-accent);
-}
-
 .notification-journal-mark-all {
   flex: none;
   min-height: 0;
@@ -334,5 +301,13 @@ button.user-notification-open:hover {
 }
 
 .notification-journal-clear {
-  margin-left: auto;
+  flex: none;
+  color: var(--text-subtle);
+  font-size: var(--fs-xs);
+  font-weight: 450;
+}
+
+.notification-journal-clear:hover:not(:disabled) {
+  color: var(--text-primary);
+  text-decoration: underline;
 }

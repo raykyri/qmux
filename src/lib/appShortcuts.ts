@@ -159,8 +159,8 @@ export function contextualizeAppShortcut(
   command: AppShortcutCommand,
   sidebarMode: "terminal" | "research",
 ): AppShortcutCommand {
-  if (sidebarMode === "research" && command.type === "homeOrCycleAdapter") {
-    return { type: "focusResearchHome" };
+  if (command.type === "homeOrCycleAdapter") {
+    return sidebarMode === "research" ? { type: "focusResearchHome" } : { type: "newPane" };
   }
   if (sidebarMode === "research" && command.type === "newPane") {
     return { type: "openNewResearch" };
@@ -215,7 +215,7 @@ function appShortcutLabel(command: AppShortcutCommand): string {
     case "focusResearchTab":
       return `focus tab ${command.tabIndex + 1}`;
     case "homeOrCycleAdapter":
-      return "open the launcher";
+      return "open a new shell";
     case "openNewResearch":
       return "start a new research";
     case "focusResearchHome":

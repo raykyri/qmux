@@ -1,12 +1,9 @@
 import {
   Globe,
+  Maximize2,
+  Minimize2,
   ChevronDown,
-  PanelRightClose,
-  PanelRightOpen,
   Paperclip,
-  Pin,
-  ScrollText,
-  SquareCenterlineDashedVertical,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -42,9 +39,6 @@ interface TurnPaneHeaderProps {
   transcriptPath: string | null;
   onSelectTranscript: (path: string | null) => void;
   onRefreshSessions?: () => Promise<void>;
-  showQueueSplit: boolean;
-  queueSplit: boolean;
-  onToggleQueueSplit: () => void;
   browserOpen: boolean;
   onToggleBrowser: () => void;
   // Workspace artifact-tray entries for this pane's group. Zero hides the
@@ -55,21 +49,11 @@ interface TurnPaneHeaderProps {
   transcriptExpanded: boolean;
   transcriptShortcutLabel: string;
   onToggleTranscriptExpanded: () => void;
-  rightBarCollapsed?: boolean;
-  canToggleRightBar?: boolean;
-  rightBarShortcutLabel?: string;
-  onToggleRightBar: () => void;
   onBeforeOpenMenu?: () => void;
   // Inserts saved-prompt text into this pane's composer; absent when the pane
   // has no agent composer, which disables the prompt-library trigger.
   onInsertPrompt?: (text: string) => void;
-  // Pins the latest user message to the top of the transcript while its reply
-  // scrolls. Active chrome matches the other header toggles.
-  stickyUserMessages: boolean;
-  onToggleStickyUserMessages: () => void;
   notificationLog: NotificationLogEntry[];
-  showNotifications: boolean;
-  onShowNotificationsChange: (show: boolean) => void;
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
   onClearAllNotifications: () => void;
@@ -85,9 +69,6 @@ export default function TurnPaneHeader({
   transcriptPath,
   onSelectTranscript,
   onRefreshSessions,
-  showQueueSplit,
-  queueSplit,
-  onToggleQueueSplit,
   browserOpen,
   onToggleBrowser,
   artifactCount = 0,
@@ -96,17 +77,9 @@ export default function TurnPaneHeader({
   transcriptExpanded,
   transcriptShortcutLabel,
   onToggleTranscriptExpanded,
-  rightBarCollapsed = false,
-  canToggleRightBar = true,
-  rightBarShortcutLabel = "⇧⌘L",
-  onToggleRightBar,
   onBeforeOpenMenu,
   onInsertPrompt,
-  stickyUserMessages,
-  onToggleStickyUserMessages,
   notificationLog,
-  showNotifications,
-  onShowNotificationsChange,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
   onClearAllNotifications,
@@ -338,14 +311,12 @@ export default function TurnPaneHeader({
           : null}
       <span
         className="app-titlebar-menu-group"
-        style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+        style={{ display: "inline-flex", alignItems: "center", gap: 1 }}
         onClickCapture={() => onBeforeOpenMenu?.()}
       >
         <PromptLibraryMenu agentId={agentId} onInsert={onInsertPrompt} />
         <NotificationJournalMenu
           entries={notificationLog}
-          showNotifications={showNotifications}
-          onShowNotificationsChange={onShowNotificationsChange}
           onMarkRead={onMarkNotificationRead}
           onMarkAllRead={onMarkAllNotificationsRead}
           onClearAll={onClearAllNotifications}
@@ -353,38 +324,6 @@ export default function TurnPaneHeader({
           onOpenPane={onOpenNotificationPane}
         />
       </span>
-        <Button variant="unstyled"
-          type="button"
-          className={`control-button turn-pane-header-button${
-            stickyUserMessages ? " is-active" : ""
-          }`}
-          title={
-            stickyUserMessages
-              ? "Unpin user message from top of transcripts"
-              : "Pin user message at top of transcripts"
-          }
-          aria-label={
-            stickyUserMessages
-              ? "Unpin user message from top of transcripts"
-              : "Pin user message at top of transcripts"
-          }
-          aria-pressed={stickyUserMessages}
-          onClick={onToggleStickyUserMessages}
-        >
-          <Pin size={14} aria-hidden="true" />
-        </Button>
-        {showQueueSplit ? (
-          <Button variant="unstyled"
-            type="button"
-            className={`control-button turn-pane-header-button${queueSplit ? " is-active" : ""}`}
-            title={queueSplit ? "Use floating queue" : "Split transcript and queue"}
-            aria-label={queueSplit ? "Use floating queue" : "Split transcript and queue"}
-            aria-pressed={queueSplit}
-            onClick={onToggleQueueSplit}
-          >
-            <SquareCenterlineDashedVertical size={14} aria-hidden="true" />
-          </Button>
-        ) : null}
         <Button variant="unstyled"
           type="button"
           className={`control-button turn-pane-header-button${browserOpen ? " is-active" : ""}`}
@@ -423,29 +362,12 @@ export default function TurnPaneHeader({
           aria-pressed={transcriptExpanded}
           onClick={onToggleTranscriptExpanded}
         >
-          <ScrollText size={14} aria-hidden="true" />
+          {transcriptExpanded ? (
+            <Minimize2 size={14} aria-hidden="true" />
+          ) : (
+            <Maximize2 size={14} aria-hidden="true" />
+          )}
         </Button>
-        {canToggleRightBar ? (
-          <div className="turn-pane-sidebar-controls">
-            <Button variant="unstyled"
-              type="button"
-              className={classNames(
-                "icon-button turn-pane-header-button",
-                rightBarCollapsed && "is-active",
-              )}
-              title={`${rightBarCollapsed ? "Show" : "Collapse"} right bar (${rightBarShortcutLabel})`}
-              aria-label={rightBarCollapsed ? "Show right bar" : "Collapse right bar"}
-              aria-pressed={rightBarCollapsed}
-              onClick={onToggleRightBar}
-            >
-              {rightBarCollapsed ? (
-                <PanelRightOpen size={14} aria-hidden="true" />
-              ) : (
-                <PanelRightClose size={14} aria-hidden="true" />
-              )}
-            </Button>
-          </div>
-        ) : null}
       {toast
         ? createPortal(
             <div className="composer-toast" role="status" aria-live="polite">

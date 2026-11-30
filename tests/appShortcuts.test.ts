@@ -94,14 +94,14 @@ test("uses command-shift-t to leave Research and reopen tabs elsewhere", () => {
   });
 });
 
-test("uses command-n for new research and the launcher elsewhere", () => {
+test("uses command-n for research home and a new shell in terminal mode", () => {
   const command = resolveAppShortcut(shortcut({ key: "n", metaKey: true }));
   assert.deepEqual(command, { type: "homeOrCycleAdapter" });
   assert.deepEqual(contextualizeAppShortcut(command!, "research"), {
     type: "focusResearchHome",
   });
   assert.deepEqual(contextualizeAppShortcut(command!, "terminal"), {
-    type: "homeOrCycleAdapter",
+    type: "newPane",
   });
 });
 

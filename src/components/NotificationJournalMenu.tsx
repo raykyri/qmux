@@ -1,4 +1,4 @@
-import { Check, Notebook, X } from "lucide-react";
+import { Bell } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
@@ -12,8 +12,6 @@ const MENU_PREFERRED_WIDTH = 340;
 
 interface NotificationJournalMenuProps {
   entries: NotificationLogEntry[];
-  showNotifications: boolean;
-  onShowNotificationsChange: (show: boolean) => void;
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
   onClearAll: () => void;
@@ -23,8 +21,6 @@ interface NotificationJournalMenuProps {
 
 export default function NotificationJournalMenu({
   entries,
-  showNotifications,
-  onShowNotificationsChange,
   onMarkRead,
   onMarkAllRead,
   onClearAll,
@@ -147,7 +143,7 @@ export default function NotificationJournalMenu({
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
       >
-        <Notebook size={14} aria-hidden="true" />
+        <Bell size={14} aria-hidden="true" />
         {hasUnread ? (
           <span className="notification-journal-unread-dot" aria-hidden="true" />
         ) : null}
@@ -172,18 +168,6 @@ export default function NotificationJournalMenu({
               }
             >
               <div className="notification-journal-toolbar">
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={showNotifications}
-                  className="notification-journal-toggle"
-                  onClick={() => onShowNotificationsChange(!showNotifications)}
-                >
-                  <span className="notification-journal-checkbox" aria-hidden="true">
-                    {showNotifications ? <Check size={10} strokeWidth={3} /> : null}
-                  </span>
-                  Show notifications
-                </button>
                 <div className="notification-journal-toolbar-actions">
                   <Button
                     className="notification-journal-mark-all"
@@ -221,43 +205,44 @@ export default function NotificationJournalMenu({
                         >
                           {formatShortRelativeTime(entry.createdAt, now)}
                         </time>
-                      </div>
-                      <p className="notification-journal-item-body">{entry.body}</p>
-                      <div className="notification-journal-item-actions">
-                        {entry.paneId ? (
-                          <button
-                            type="button"
-                            className="control-button"
-                            onClick={() => {
-                              onOpenPane(entry.paneId!);
-                              if (!entry.read) {
-                                onMarkRead(entry.id);
-                              }
-                              setOpen(false);
-                            }}
-                          >
-                            Open pane
-                          </button>
-                        ) : null}
-                        {!entry.read ? (
-                          <button
-                            type="button"
-                            className="control-button"
-                            onClick={() => onMarkRead(entry.id)}
-                          >
-                            Mark read
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          className="control-button notification-journal-clear"
+                        <Button
+                          variant="link"
+                          className="notification-journal-clear"
                           aria-label={`Clear ${entry.title}`}
                           onClick={() => void clearEntry(entry)}
                         >
-                          <X size={13} aria-hidden="true" />
                           Clear
-                        </button>
+                        </Button>
                       </div>
+                      <p className="notification-journal-item-body">{entry.body}</p>
+                      {entry.paneId || !entry.read ? (
+                        <div className="notification-journal-item-actions">
+                          {entry.paneId ? (
+                            <button
+                              type="button"
+                              className="control-button"
+                              onClick={() => {
+                                onOpenPane(entry.paneId!);
+                                if (!entry.read) {
+                                  onMarkRead(entry.id);
+                                }
+                                setOpen(false);
+                              }}
+                            >
+                              Open pane
+                            </button>
+                          ) : null}
+                          {!entry.read ? (
+                            <button
+                              type="button"
+                              className="control-button"
+                              onClick={() => onMarkRead(entry.id)}
+                            >
+                              Mark read
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </article>
                   ))
                 )}

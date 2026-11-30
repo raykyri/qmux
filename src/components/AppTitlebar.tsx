@@ -24,7 +24,7 @@ interface AppTitlebarProps {
   failedResearchCount: number;
   newMenuOpen: boolean;
   newMenuTriggerRef: RefObject<HTMLButtonElement | null>;
-  settingsMenuOpen: boolean;
+  settingsOpen: boolean;
   onToggleNewMenu: () => void;
   onToggleAppearance: () => void;
   onToggleHistory: () => void;
@@ -47,7 +47,7 @@ export default function AppTitlebar({
   failedResearchCount,
   newMenuOpen,
   newMenuTriggerRef,
-  settingsMenuOpen,
+  settingsOpen,
   onToggleNewMenu,
   onToggleAppearance,
   onToggleHistory,
@@ -102,6 +102,15 @@ export default function AppTitlebar({
               <Sun size={14} aria-hidden="true" />
             )}
           </Button>
+          <Button
+            variant="icon"
+            className={`app-titlebar-icon-link${settingsOpen ? " is-active" : ""}`}
+            aria-label="Settings"
+            title={`Settings (${isMac ? "⌘," : "Ctrl+,"})`}
+            onClick={onOpenSettings}
+          >
+            <Settings size={14} aria-hidden="true" />
+          </Button>
           {mode === "terminal" ? (
             <Button
               variant="icon"
@@ -119,17 +128,7 @@ export default function AppTitlebar({
                 <PanelLeftClose size={14} aria-hidden="true" />
               )}
             </Button>
-          ) : (
-            <Button
-              variant="icon"
-              className={`app-titlebar-icon-link${settingsMenuOpen ? " is-active" : ""}`}
-              aria-label="Settings"
-              title={`Settings (${isMac ? "⌘," : "Ctrl+,"})`}
-              onClick={onOpenSettings}
-            >
-              <Settings size={14} aria-hidden="true" />
-            </Button>
-          )}
+          ) : null}
         </div>
         {leftExtra}
       </div>
