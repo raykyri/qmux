@@ -5062,7 +5062,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       const previous = current[paneId];
       if (
         !previous?.open ||
-        previous.sandbox ||
         previous.url === normalized
       ) {
         return current;

@@ -163,3 +163,28 @@ test("a newer navigation can recover immediately and cancels the deferred retry"
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 600)); });
   assert.equal(backend.shows(), shows);
 });
+
+
+test("protected previews use an isolated native child and preserve preview font and scroll inputs", async () => {
+  const requests: any[] = [];
+  mockIPC((command, args: any) => {
+    if (command === "human_browser_generation") return 1;
+    if (command === "human_browser_sync") {
+      requests.push(args.request);
+      return { applied: true, snapshot: null };
+    }
+    if (command === "plugin:event|listen") return 1;
+    if (command === "human_browser_hide_all") return true;
+    return null;
+  });
+  const token = "a".repeat(64);
+  const url = `http://${token.slice(0, 32)}.localhost:8123/${token}/tmp/report.html`;
+  const scroll = { url, x: 0, y: 120 };
+  await act(() => root.render(h(BrowserOverlay, { ...props, url, sandbox: true, bodyFontId: "inter", initialPreviewScroll: scroll })));
+  await eventually(() => requests.some(request => request.visible));
+  assert.equal(container.querySelector("iframe"), null);
+  assert.ok(container.querySelector(".browser-overlay-native-slot"));
+  const request = requests.find(request => request.visible);
+  assert.equal(new URL(request.url).searchParams.get("qmux-body-font"), "inter");
+  assert.deepEqual(request.previewScroll, scroll);
+});

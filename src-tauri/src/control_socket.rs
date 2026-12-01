@@ -1335,14 +1335,17 @@ fn handle_request_with_peer(
                 target: String,
                 #[serde(default)]
                 cwd: Option<String>,
+                #[serde(default)]
+                bundle_root: Option<String>,
             }
             let payload = serde_json::from_value::<BrowserOpen>(request.payload)
                 .map_err(|err| format!("invalid browser.open payload: {err}"))?;
-            let resolved = resolve_browser_target(
+            let resolved = resolve_browser_target_with_bundle(
                 state,
                 &authed_pane,
                 payload.target.trim(),
                 payload.cwd.as_deref(),
+                payload.bundle_root.as_deref(),
             )?;
             state.emit(QmuxEvent::new(
                 "browser.open",
@@ -1572,10 +1575,23 @@ pub(crate) fn resolve_browser_target(
     target: &str,
     cwd: Option<&str>,
 ) -> Result<ResolvedBrowserTarget, String> {
+    resolve_browser_target_with_bundle(state, authed_pane, target, cwd, None)
+}
+
+pub(crate) fn resolve_browser_target_with_bundle(
+    state: &AppState,
+    authed_pane: &str,
+    target: &str,
+    cwd: Option<&str>,
+    bundle_root: Option<&str>,
+) -> Result<ResolvedBrowserTarget, String> {
     if target.is_empty() {
         return Err("nothing to open".to_string());
     }
     if target.starts_with("http://") || target.starts_with("https://") {
+        if bundle_root.is_some() {
+            return Err("a bundle root can only be used with a local file".to_string());
+        }
         let url = canonical_loopback_artifact_url(target).ok_or_else(|| {
             format!(
                 "refusing to open '{target}': the browser overlay only loads http(s) URLs on localhost/127.0.0.1"
@@ -1637,7 +1653,23 @@ pub(crate) fn resolve_browser_target(
     let port = state
         .file_server_port()
         .ok_or_else(|| "the file server is not running".to_string())?;
-    let token = if strict_snapshot {
+    let token = if let Some(root) = bundle_root {
+        if strict_snapshot || visualization_reference {
+            return Err(
+                "snapshot and visualization references cannot grant a bundle directory".to_string(),
+            );
+        }
+        let root = std::path::Path::new(root);
+        let root = if root.is_absolute() {
+            root.to_path_buf()
+        } else {
+            std::path::Path::new(
+                cwd.ok_or("cannot resolve a relative bundle root without a working directory")?,
+            )
+            .join(root)
+        };
+        state.bundle_file_preview_token(authed_pane, &canonical, &root)?
+    } else if strict_snapshot {
         state.strict_file_preview_token(authed_pane, &canonical)?
     } else if visualization_reference || crate::file_server::is_executable_preview_path(&canonical)
     {

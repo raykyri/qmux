@@ -325,3 +325,15 @@ test("transcript href round trips encoded filenames without treating them as fra
   ]) assert.deepEqual(transcriptFileTarget(safeTranscriptHref(href)!), { path, fragment: "#page=2" });
   assert.equal(transcriptFileTarget("out/a%00.html"), undefined);
 });
+
+ test("artifact preview origins recognize scoped bundle routes without inventing source paths", () => {
+  const token = "a".repeat(64);
+  const host = `${token.slice(0, 32)}.localhost`;
+  assert.equal(isFileServerUrl(`http://${host}:8123/${token}/tmp/report.html`, 8123), true);
+  assert.equal(isFileServerUrl(`http://${host}:8123/${"b".repeat(64)}/tmp/report.html`, 8123), false);
+  assert.equal(isFileServerUrl(`http://${host}.evil.test:8123/${token}/tmp/report.html`, 8123), false);
+  assert.equal(isFileServerUrl(`http://user@${host}:8123/${token}/tmp/report.html`, 8123), false);
+  assert.equal(isFileServerUrl(`http://${host}:8123/assets/page.html`, 8123), true);
+  assert.equal(pathFromFileServerUrl(`http://${host}:8123/assets/page.html`, 8123), undefined);
+  assert.equal(pathFromFileServerUrl(`http://${host}:8123/${token}/tmp/report.html`, 8123), "/tmp/report.html");
+});

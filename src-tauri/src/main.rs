@@ -1,4 +1,5 @@
 mod adapters;
+mod artifact_download;
 mod assistant_reader;
 mod claude_sdk;
 mod completion_sound;
@@ -868,7 +869,16 @@ fn open_external_url(state: tauri::State<'_, AppState>, url: String) -> Result<(
 fn validated_preview_url(url: &str, file_server_port: u16) -> Result<Url, String> {
     let parsed = Url::parse(url).map_err(|err| format!("invalid qmux preview URL: {err}"))?;
     if parsed.scheme() != "http"
-        || !matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"))
+        || parsed.username() != ""
+        || parsed.password().is_some()
+        || !parsed.host_str().is_some_and(|host| {
+            host.strip_suffix(".localhost").is_some_and(|label| {
+                label.len() == 32
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            })
+        })
         || parsed.port_or_known_default() != Some(file_server_port)
     {
         return Err("refusing to resolve a URL outside the qmux file server".to_string());
@@ -889,7 +899,7 @@ fn browser_open_preview_external(
         .file_server_port()
         .ok_or_else(|| "the file server is not running".to_string())?;
     let parsed = validated_preview_url(&url, port)?;
-    let source = file_server::resolve_tokenized_file_path(&state, parsed.path())?;
+    let source = file_server::resolve_preview_url(&state, &parsed)?;
     let mut file_url = Url::from_file_path(&source)
         .map_err(|_| format!("failed to build a file URL for {}", source.display()))?;
     file_url.set_fragment(parsed.fragment());
@@ -1299,9 +1309,6 @@ fn artifact_file_url(
     let Some(port) = state.file_server_port() else {
         return Ok(None);
     };
-    let Ok(token) = state.pane_file_token(&artifact.pane_id) else {
-        return Ok(None);
-    };
     if remote_files::resolve_staged_file(&state.config().workspace_root, std::path::Path::new(path))
         .is_some()
     {
@@ -1314,6 +1321,7 @@ fn artifact_file_url(
     else {
         return Ok(None);
     };
+    let token = state.strict_file_preview_token(&artifact.pane_id, &canonical)?;
     Ok(Some(file_server::file_url(port, &token, &canonical)))
 }
 
@@ -1493,8 +1501,13 @@ async fn browser_open_codex_visualization_reference(
 }
 
 fn is_file_server_url(url: &str, port: u16) -> bool {
-    url.starts_with(&format!("http://127.0.0.1:{port}/"))
-        || url.starts_with(&format!("http://localhost:{port}/"))
+    Url::parse(url).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url.port_or_known_default() == Some(port)
+            && url.host_str().is_some_and(|host| {
+                host == "127.0.0.1" || host == "localhost" || host.ends_with(".localhost")
+            })
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -4629,18 +4642,24 @@ mod local_os_action_tests {
 
 #[cfg(test)]
 mod browser_preview_url_tests {
-    use super::validated_preview_url;
+    use super::{file_server, validated_preview_url};
 
     #[test]
     fn accepts_only_the_live_loopback_file_server_origin() {
-        let preview = "http://127.0.0.1:8123/token/path/report.html#result";
-        let parsed = validated_preview_url(preview, 8123).unwrap();
-        assert_eq!(parsed.path(), "/token/path/report.html");
+        let token = "a".repeat(64);
+        let host = file_server::preview_hostname(&token);
+        let preview = format!("http://{host}:8123/{token}/path/report.html#result");
+        let parsed = validated_preview_url(&preview, 8123).unwrap();
+        assert_eq!(parsed.path(), format!("/{token}/path/report.html"));
         assert_eq!(parsed.fragment(), Some("result"));
-
-        assert!(validated_preview_url("http://localhost:8123/token/file", 8123).is_ok());
-        assert!(validated_preview_url("http://localhost:5173/", 8123).is_err());
-        assert!(validated_preview_url("https://localhost:8123/token/file", 8123).is_err());
-        assert!(validated_preview_url("http://example.com:8123/token/file", 8123).is_err());
+        for url in [
+            format!("http://localhost:8123/{token}/file"),
+            format!("http://other.localhost:8123/{token}/file"),
+            format!("http://user@{host}:8123/{token}/file"),
+            format!("http://{host}:5173/{token}/file"),
+            format!("https://{host}:8123/{token}/file"),
+        ] {
+            assert!(validated_preview_url(&url, 8123).is_err(), "{url}");
+        }
     }
 }

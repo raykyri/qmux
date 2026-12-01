@@ -5,8 +5,8 @@
 //! intentionally match no Tauri capability, and every navigation is checked
 //! again here so the frontend is not the security boundary.
 
-use crate::native_terminal;
 use crate::state::AppState;
+use crate::{file_server, native_terminal};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -34,6 +34,8 @@ pub struct HumanBrowserSyncRequest {
     generation: u64,
     revision: u64,
     navigation_revision: u64,
+    #[serde(default)]
+    preview_scroll: Option<PreviewScroll>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -51,6 +53,14 @@ pub struct HumanBrowserOwnerRequest {
     generation: u64,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewScroll {
+    url: String,
+    x: f64,
+    y: f64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HumanBrowserSnapshot {
@@ -58,6 +68,7 @@ pub struct HumanBrowserSnapshot {
     url: String,
     can_go_back: bool,
     can_go_forward: bool,
+    preview_scroll: Option<PreviewScroll>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -77,6 +88,9 @@ struct HumanBrowserView {
     navigation_revision: u64,
     history_state: Arc<AtomicU8>,
     bounds: Rect,
+    /// Immutable for this child: changing artifact origin creates a new webview.
+    preview_origin: Option<Url>,
+    preview_scroll: Arc<Mutex<Option<PreviewScroll>>>,
 }
 
 struct HumanBrowserInner {
@@ -192,6 +206,19 @@ fn emit_event(app: &AppHandle, event: HumanBrowserEvent) {
     );
 }
 
+fn event_source_is_current(app: &AppHandle, owner: &str, label: &str) -> bool {
+    let manager = app.state::<HumanBrowserManager>();
+    let Ok(inner) = manager.inner.lock() else {
+        return false;
+    };
+    !inner.retiring.contains_key(label)
+        && (inner.creating.contains(label)
+            || inner
+                .views
+                .get(owner)
+                .is_some_and(|view| view.webview.label() == label))
+}
+
 fn parse_http_url(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw).map_err(|error| format!("invalid browser URL: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
@@ -211,7 +238,9 @@ fn is_qmux_file_server_url(url: &Url, port: Option<u16>) -> bool {
         return false;
     };
     url.scheme() == "http"
-        && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
+        && url.host_str().is_some_and(|host| {
+            host == "127.0.0.1" || host == "localhost" || host.ends_with(".localhost")
+        })
         && url.port_or_known_default() == Some(port)
 }
 
@@ -233,6 +262,61 @@ fn validated_human_url(app: &AppHandle, state: &AppState, raw: &str) -> Result<U
         return Err("refusing to navigate the human browser to qmux's app origin".to_string());
     }
     Ok(url)
+}
+
+/// Only the host UI can select a new artifact capability. Page-initiated
+/// navigations remain confined to the immutable origin installed at creation.
+fn validated_child_url(
+    app: &AppHandle,
+    state: &AppState,
+    raw: &str,
+) -> Result<(Url, Option<Url>), String> {
+    let url = parse_http_url(raw)?;
+    if is_qmux_file_server_url(&url, state.file_server_port()) {
+        file_server::resolve_preview_url(state, &url)?;
+        return Ok((url.clone(), Some(url)));
+    }
+    Ok((validated_human_url(app, state, raw)?, None))
+}
+
+fn preview_navigation_allowed(origin: &Url, target: &Url) -> bool {
+    target.username().is_empty()
+        && target.password().is_none()
+        && (same_origin(origin, target)
+            || (target.scheme() == "blob" && target.origin() == origin.origin()))
+}
+
+fn same_child_policy(a: &Option<Url>, b: &Option<Url>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_origin(a, b),
+        _ => false,
+    }
+}
+
+fn preview_font_changed(current: &Url, requested: &Url) -> bool {
+    let font = |url: &Url| {
+        url.query_pairs()
+            .find(|(key, _)| key == "qmux-body-font")
+            .map(|(_, value)| value.into_owned())
+    };
+    if font(current) == font(requested) {
+        return false;
+    }
+    let without_font = |url: &Url| {
+        let mut result = url.clone();
+        let pairs = url
+            .query_pairs()
+            .filter(|(key, _)| key != "qmux-body-font")
+            .map(|(key, value)| (key.into_owned(), value.into_owned()))
+            .collect::<Vec<_>>();
+        result.set_query(None);
+        if !pairs.is_empty() {
+            result.query_pairs_mut().extend_pairs(pairs);
+        }
+        result
+    };
+    without_font(current) == without_font(requested)
 }
 
 fn validate_owner_id(owner_id: &str) -> Result<(), String> {
@@ -510,6 +594,8 @@ fn create_webview(
     owner_id: &str,
     label: &str,
     initial_url: Url,
+    preview_origin: Option<Url>,
+    initial_scroll: Option<PreviewScroll>,
     bounds: Rect,
 ) -> Result<(Webview, Arc<AtomicU8>), String> {
     let navigation_app = app.clone();
@@ -526,15 +612,32 @@ fn create_webview(
     let history_state = Arc::new(AtomicU8::new(0));
     let page_history_state = history_state.clone();
 
+    let navigation_origin = preview_origin.clone();
+    let popup_origin = preview_origin.clone();
+    let download_origin = preview_origin.clone();
+    let download_app = app.clone();
+    let page_origin = preview_origin.clone();
+    let title_origin = preview_origin.clone();
+    let initial_href = initial_url.to_string();
+    // Cookies can use Domain=localhost even though storage/DOM are origin-bound.
+    // A fresh nonpersistent data store per artifact child also isolates cookies.
     let builder = WebviewBuilder::new(label, WebviewUrl::External(initial_url))
-        .on_navigation(move |url| {
-            validated_human_url(&navigation_app, &navigation_state, url.as_str()).is_ok()
+        .incognito(preview_origin.is_some())
+        .on_navigation(move |url| match &navigation_origin {
+            Some(origin) => preview_navigation_allowed(origin, url),
+            None => validated_human_url(&navigation_app, &navigation_state, url.as_str()).is_ok(),
         })
         .on_page_load(move |webview, payload| {
+            if !event_source_is_current(&page_app, &page_owner, webview.label()) {
+                return;
+            }
             let loading = payload.event() == PageLoadEvent::Started;
             page_loading_background_active.store(loading, Ordering::Release);
             let _ = set_native_browser_loading_background(&webview, loading);
             refresh_human_browser_history_state(&webview, page_history_state.clone());
+            if page_origin.is_some() && payload.url().scheme() == "blob" {
+                return;
+            }
             emit_event(
                 &page_app,
                 HumanBrowserEvent {
@@ -547,6 +650,12 @@ fn create_webview(
             );
         })
         .on_document_title_changed(move |webview, title| {
+            if !event_source_is_current(&title_app, &title_owner, webview.label()) {
+                return;
+            }
+            if title_origin.is_some() && webview.url().is_ok_and(|url| url.scheme() == "blob") {
+                return;
+            }
             emit_event(
                 &title_app,
                 HumanBrowserEvent {
@@ -559,7 +668,10 @@ fn create_webview(
             );
         })
         .on_new_window(move |url, _features| {
-            if validated_human_url(&popup_app, &popup_state, url.as_str()).is_ok() {
+            // Artifact popups cannot grant a new origin without a native user-action check.
+            if popup_origin.is_none()
+                && validated_human_url(&popup_app, &popup_state, url.as_str()).is_ok()
+            {
                 emit_event(
                     &popup_app,
                     HumanBrowserEvent {
@@ -575,9 +687,26 @@ fn create_webview(
             // path. Never let a remote page create an unmanaged app window.
             NewWindowResponse::Deny
         })
-        // Downloads need an explicit destination/confirmation flow before they
-        // can be safely exposed as a human-browser feature.
-        .on_download(|_webview, _event| false);
+        .on_download(move |_webview, event| {
+            download_origin.as_ref().is_some_and(|origin| {
+                crate::artifact_download::handle(&download_app, origin, event)
+            })
+        });
+
+    let builder = if preview_origin.is_some() {
+        if let Some(scroll) =
+            initial_scroll.filter(|scroll| scroll.x.is_finite() && scroll.y.is_finite())
+        {
+            let href = serde_json::to_string(&initial_href).unwrap();
+            builder.initialization_script(format!(
+                "addEventListener('load',()=>{{if(location.href==={href})requestAnimationFrame(()=>scrollTo({},{}))}},{{once:true}})", scroll.x, scroll.y
+            ))
+        } else {
+            builder
+        }
+    } else {
+        builder
+    };
 
     // Install before page/router scripts capture the native History methods.
     // This compatibility shim belongs only to external WebKit documents, never
@@ -608,15 +737,40 @@ fn create_webview(
 fn current_snapshot(owner_id: &str, view: &HumanBrowserView) -> HumanBrowserSnapshot {
     refresh_human_browser_history_state(&view.webview, view.history_state.clone());
     let history_state = view.history_state.load(Ordering::Acquire);
+    let url = view
+        .webview
+        .url()
+        .ok()
+        .filter(|url| view.preview_origin.is_none() || url.scheme() != "blob")
+        .map(|url| url.to_string())
+        .unwrap_or_else(|| view.requested_url.clone());
+    if view.preview_origin.is_some() {
+        let saved = view.preview_scroll.clone();
+        let _ = view.webview.eval_with_callback(
+            "({url:location.href,x:scrollX,y:scrollY})",
+            move |value| {
+                if let Ok(scroll) = serde_json::from_str::<PreviewScroll>(&value) {
+                    if scroll.x.is_finite() && scroll.y.is_finite() {
+                        if let Ok(mut saved) = saved.lock() {
+                            *saved = Some(scroll);
+                        }
+                    }
+                }
+            },
+        );
+    }
+    let preview_scroll = view
+        .preview_scroll
+        .lock()
+        .ok()
+        .and_then(|value| value.clone())
+        .filter(|scroll| scroll.url == url);
     HumanBrowserSnapshot {
         owner_id: owner_id.to_string(),
-        url: view
-            .webview
-            .url()
-            .map(|url| url.to_string())
-            .unwrap_or_else(|_| view.requested_url.clone()),
+        url,
         can_go_back: history_state & 1 != 0,
         can_go_forward: history_state & 2 != 0,
+        preview_scroll,
     }
 }
 
@@ -661,7 +815,8 @@ pub async fn human_browser_sync(
     // revoke this request while add_child is pending; the commit checks again
     // on the main thread before any nonzero frame can be shown.
     let _lifecycle = manager.try_begin_lifecycle()?;
-    let url = validated_human_url(&app, &state, &request.url)?;
+    let (url, preview_origin) = validated_child_url(&app, &state, &request.url)?;
+    let prepare_origin = preview_origin.clone();
     let prepare = request.clone();
     let (accepted, current) = on_main(&app, move |app| {
         let manager = app.state::<HumanBrowserManager>();
@@ -675,7 +830,18 @@ pub async fn human_browser_sync(
         if inner.active_owner.as_deref() != Some(&prepare.owner_id) {
             inner.active_owner = None;
         }
-        let view = inner.views.get(&prepare.owner_id).cloned();
+        let mut view = inner.views.get(&prepare.owner_id).cloned();
+        if view
+            .as_ref()
+            .is_some_and(|view| !same_child_policy(&view.preview_origin, &prepare_origin))
+        {
+            let retired = inner.views.remove(&prepare.owner_id).unwrap();
+            inner
+                .retiring
+                .insert(retired.webview.label().to_string(), retired.webview);
+            inner.active_owner = None;
+            view = None;
+        }
         drop(inner);
         reconcile_surfaces(app)?;
         Ok((true, view))
@@ -698,11 +864,22 @@ pub async fn human_browser_sync(
             .map_err(|_| "human browser state lock poisoned")?
             .creating
             .insert(label.clone());
-        match create_webview(&app, &state, &request.owner_id, &label, url.clone(), bounds) {
+        match create_webview(
+            &app,
+            &state,
+            &request.owner_id,
+            &label,
+            url.clone(),
+            preview_origin.clone(),
+            request.preview_scroll.clone(),
+            bounds,
+        ) {
             Ok((webview, history_state)) => HumanBrowserView {
                 webview,
                 history_state,
                 bounds,
+                preview_origin,
+                preview_scroll: Arc::new(Mutex::new(None)),
                 requested_url: url.to_string(),
                 navigation_revision: request.navigation_revision,
             },
@@ -742,7 +919,12 @@ pub async fn human_browser_sync(
         // Retain ownership even when a native transition fails.
         inner.views.insert(request.owner_id.clone(), view.clone());
         drop(inner);
-        if request.navigation_revision > view.navigation_revision {
+        let font_changed = view.preview_origin.is_some()
+            && view
+                .webview
+                .url()
+                .is_ok_and(|current| preview_font_changed(&current, &url));
+        if request.navigation_revision > view.navigation_revision || font_changed {
             let _ = set_native_browser_loading_background(&view.webview, true);
             if view.webview.url().ok().as_ref() == Some(&url) {
                 view.webview.reload().map_err(|error| error.to_string())?;
@@ -1001,6 +1183,54 @@ mod tests {
         assert!(is_qmux_file_server_url(&protected, Some(8123)));
         assert!(!is_qmux_file_server_url(&protected, Some(9000)));
         assert!(!is_qmux_file_server_url(&dev, Some(8123)));
+    }
+
+    #[test]
+    fn preview_font_updates_do_not_replay_other_page_urls() {
+        let current =
+            Url::parse("http://abc.localhost:8123/a.html?q=1&qmux-body-font=system").unwrap();
+        assert!(preview_font_changed(
+            &current,
+            &Url::parse("http://abc.localhost:8123/a.html?q=1&qmux-body-font=inter").unwrap()
+        ));
+        assert!(!preview_font_changed(
+            &current,
+            &Url::parse("http://abc.localhost:8123/b.html?q=1&qmux-body-font=inter").unwrap()
+        ));
+        assert!(!preview_font_changed(&current, &current));
+    }
+
+    #[test]
+    fn preview_navigation_is_confined_to_origin_including_blob_documents() {
+        let origin =
+            Url::parse("http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost:8123/token/report.html")
+                .unwrap();
+        for allowed in [
+            "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost:8123/token/other.html",
+            "blob:http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost:8123/opaque-id",
+        ] {
+            assert!(
+                preview_navigation_allowed(&origin, &Url::parse(allowed).unwrap()),
+                "{allowed}"
+            );
+        }
+        for denied in [
+            "http://127.0.0.1:8123/token/report.html",
+            "http://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost:8124/token/report.html",
+            "http://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.localhost:8123/token/report.html",
+            "https://example.com/",
+            "tauri://localhost/",
+            "file:///tmp/report.html",
+            "javascript:alert(1)",
+            "blob:http://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.localhost:8123/opaque-id",
+            "http://user@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.localhost:8123/token/report.html",
+        ] {
+            assert!(
+                !preview_navigation_allowed(&origin, &Url::parse(denied).unwrap()),
+                "{denied}"
+            );
+        }
+        assert!(!same_child_policy(&Some(origin), &None));
     }
 
     #[test]

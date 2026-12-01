@@ -24,12 +24,10 @@ import {
   getHumanBrowserSnapshot,
   listenToHumanBrowserEvents,
   navigateHumanBrowserHistory,
-  setNativeTerminalIframeShortcutFallback,
   syncHumanBrowser,
 } from "../lib/api";
 import type { HumanBrowserSnapshot } from "../lib/api";
 import { isHumanBrowserLifecycleBusy } from "../lib/humanBrowserLifecycleQueue";
-import { previewCanvasColor } from "../lib/browserOverlay";
 import { IS_MAC } from "../lib/appHelpers";
 import { useNativeWebOverlayRegion } from "../hooks/useNativeWebOverlayRegion";
 import { nativeResizeHandleProps } from "../lib/nativeTerminalKeyboard";
@@ -69,12 +67,11 @@ interface BrowserOverlayProps {
   // reload command directly so a just-changed page URL cannot be overwritten.
   reloadNonce: number;
   navigationState: HumanBrowserNavigationState;
-  // True for token-bearing file-server URLs: sandbox the frame so served (possibly
-  // untrusted) content gets an opaque origin. Executable previews receive exact-file
-  // tokens that cannot fetch other workspace files. Protected previews stay in WebKit.
+  // Protected file previews use a capability-specific origin in a native child.
+  // The backend enforces origin-bound navigation and the response CSP sandbox.
   sandbox: boolean;
   // Passed to the token-gated file server so Markdown documents rendered in
-  // this isolated frame use the same body font as the application. Arbitrary
+  // this isolated child use the same body font as the application. Arbitrary
   // localhost pages remain untouched.
   bodyFontId: string;
   initialPreviewScroll: BrowserPreviewScrollPosition | null;
@@ -145,10 +142,11 @@ export default function BrowserOverlay({
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
-  const frameRef = useRef<HTMLIFrameElement | null>(null);
   const frameScrollRef = useRef<BrowserPreviewScrollPosition | null>(initialPreviewScroll);
   const cleanupResizeRef = useRef<(() => void) | null>(null);
   const humanBrowserUrlRef = useRef(url);
+  const sourceUrlRef = useRef(url);
+  sourceUrlRef.current = url;
   const humanBrowserOccludedRef = useRef(occluded);
   const humanBrowserNavigationRevisionRef = useRef(reloadNonce);
   const onLocationChangeRef = useRef(onLocationChange);
@@ -156,7 +154,7 @@ export default function BrowserOverlay({
   const onPreviewScrollRef = useRef(onPreviewScroll);
   const syncHumanBrowserSlotRef = useRef<() => void>(() => undefined);
 
-  const humanBrowser = !sandbox && url !== null;
+  const humanBrowser = url !== null;
   const frameUrl = (() => {
     if (!url || !sandbox) {
       return url;
@@ -170,7 +168,7 @@ export default function BrowserOverlay({
     }
   })();
 
-  humanBrowserUrlRef.current = url;
+  humanBrowserUrlRef.current = frameUrl;
   humanBrowserOccludedRef.current = occluded;
   humanBrowserNavigationRevisionRef.current = reloadNonce;
   onLocationChangeRef.current = onLocationChange;
@@ -191,45 +189,6 @@ export default function BrowserOverlay({
       setDraft(url ?? "");
     }
   }, [url]);
-
-  useEffect(() => {
-    if (!sandbox || !frameUrl || !url) {
-      return;
-    }
-    const rememberScroll = (event: MessageEvent) => {
-      if (event.source !== frameRef.current?.contentWindow) {
-        return;
-      }
-      const message = event.data as {
-        type?: unknown;
-        x?: unknown;
-        y?: unknown;
-        color?: unknown;
-      } | null;
-      if (message?.type === "qmux-preview-canvas") {
-        const color = previewCanvasColor(message.color);
-        if (color && frameRef.current) {
-          // The iframe background is the layer behind the bouncing document.
-          frameRef.current.style.backgroundColor = color;
-        }
-        return;
-      }
-      if (
-        message?.type !== "qmux-preview-scroll" ||
-        typeof message.x !== "number" ||
-        typeof message.y !== "number" ||
-        !Number.isFinite(message.x) ||
-        !Number.isFinite(message.y)
-      ) {
-        return;
-      }
-      const position = { url, x: message.x, y: message.y };
-      frameScrollRef.current = position;
-      onPreviewScrollRef.current(position);
-    };
-    window.addEventListener("message", rememberScroll);
-    return () => window.removeEventListener("message", rememberScroll);
-  }, [frameUrl, sandbox, url]);
 
   useLayoutEffect(() => {
     if (!humanBrowser) {
@@ -287,6 +246,7 @@ export default function BrowserOverlay({
           height: rect.height,
           visible,
           navigationRevision: requestedNavigationRevision,
+          previewScroll: frameScrollRef.current,
         });
         if (!cancelled && sequence === syncSequence && result.applied) {
           // Native hide requests acknowledge surface ownership only; they do
@@ -426,6 +386,11 @@ export default function BrowserOverlay({
         }
         if (snapshot) {
           setHumanBrowserSnapshot(snapshot);
+          if (snapshot.previewScroll) {
+            const position = { ...snapshot.previewScroll, url: sourceUrlRef.current ?? snapshot.url };
+            frameScrollRef.current = position;
+            onPreviewScrollRef.current(position);
+          }
         }
         if (
           snapshot?.url &&
@@ -480,58 +445,7 @@ export default function BrowserOverlay({
 
   useLayoutEffect(() => {
     syncHumanBrowserSlotRef.current();
-  }, [geometryRevision, humanBrowser, occluded, reloadNonce, url]);
-
-  // Keys typed into the framed page belong to its document: the host
-  // document's window-level shortcut handlers never fire, and the native key
-  // monitor deliberately leaves keys to a healthy WKWebView responder — so
-  // every app shortcut (⌘-backtick, the ⌘⇧E toggle that closes this overlay…)
-  // goes dead the moment a click lands inside the frame. Report frame focus
-  // to the native layer so the monitor claims ⌘ chords for qmux while it
-  // holds. Focus crossing into an iframe blurs the host window (its browsing
-  // context loses focus) and leaves activeElement on the frame element, so
-  // sample on window focus transitions — the framed document never forwards
-  // focusin/focusout to this one. The rAF matches the app-level samplers:
-  // activeElement settles after the event.
-  useEffect(() => {
-    if (!url || humanBrowser) {
-      return;
-    }
-    let frame: number | null = null;
-    let reported = false;
-    const report = (active: boolean) => {
-      if (active === reported) {
-        return;
-      }
-      reported = active;
-      void setNativeTerminalIframeShortcutFallback(active).catch(() => undefined);
-    };
-    const sample = () => {
-      frame = null;
-      report(frameRef.current !== null && document.activeElement === frameRef.current);
-    };
-    const schedule = () => {
-      if (frame === null) {
-        frame = requestAnimationFrame(sample);
-      }
-    };
-    window.addEventListener("blur", schedule);
-    window.addEventListener("focus", schedule);
-    window.addEventListener("focusin", schedule);
-    schedule();
-    return () => {
-      window.removeEventListener("blur", schedule);
-      window.removeEventListener("focus", schedule);
-      window.removeEventListener("focusin", schedule);
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-      }
-      // The frame is unmounting (overlay closed, or remounted by the reload
-      // key); WebKit fires no focus event for a removed element, so release
-      // the claim explicitly instead of leaving it wedged on.
-      report(false);
-    };
-  }, [humanBrowser, url, reloadNonce]);
+  }, [geometryRevision, humanBrowser, occluded, reloadNonce, frameUrl]);
 
   useEffect(() => {
     return () => {
@@ -750,27 +664,6 @@ export default function BrowserOverlay({
           <div className="browser-overlay-native-slot" aria-label="WebKit browser content">
             {humanBrowserError ? <p>{humanBrowserError}</p> : null}
           </div>
-        ) : frameUrl ? (
-          <iframe
-            key={`${frameUrl}::${reloadNonce}`}
-            ref={frameRef}
-            className={`browser-overlay-frame${sandbox ? " is-file-content" : ""}`}
-            src={frameUrl}
-            title="Browser overlay"
-            // allow-scripts (so scripted reports still render) without
-            // allow-same-origin (opaque origin isolates the preview from qmux).
-            sandbox={sandbox ? "allow-scripts" : undefined}
-            referrerPolicy="no-referrer"
-            onLoad={() => {
-              const scroll = frameScrollRef.current;
-              if (scroll?.url === url) {
-                frameRef.current?.contentWindow?.postMessage(
-                  { type: "qmux-preview-scroll-restore", x: scroll.x, y: scroll.y },
-                  "*",
-                );
-              }
-            }}
-          />
         ) : sourceLabel ? null : (
           <div className="browser-overlay-empty">
             <p>

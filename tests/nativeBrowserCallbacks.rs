@@ -1,3 +1,7 @@
+#[path = "nativeBrowserIsolation.rs"]
+mod native_browser_isolation;
+#[path = "nativeBrowserDownloadPolicy.rs"]
+mod native_browser_download_policy;
 // Native callback regressions. Run with npm run test:native-browser on macOS.
 #[path = "nativeBrowserProtocols.rs"]
 mod native_browser_protocols;
@@ -241,15 +245,20 @@ fn main() {
             "navigation",
             "eval",
             "streams",
-            "protocols"
+            "protocols",
+            "isolation"
         ]
         .contains(&name)),
         "unknown native browser test group"
     );
     for (name, test) in [
         ("url", test_empty_url as fn(&WindowHandle<'_>)),
+        ("isolation", native_browser_isolation::test_isolation),
         ("title", test_empty_title),
         ("navigation", test_empty_navigation),
+        ("navigation", native_browser_download_policy::test_download_policy),
+        ("navigation", native_browser_download_policy::test_redirect_policy),
+        ("navigation", native_browser_download_policy::test_reentrant_download),
         ("eval", test_eval_results),
         ("streams", native_browser_streams::test_streams),
         ("protocols", native_browser_protocols::test_protocols),

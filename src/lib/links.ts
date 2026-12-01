@@ -341,8 +341,8 @@ export function loopbackHtmlUrl(value: unknown): string | undefined {
 }
 
 // Normal http(s) links render through qmux's native browser.
-// Token-bearing file previews are still detected separately and rendered in the
-// webview's sandboxed iframe. mailto and custom schemes remain OS-owned.
+// Token-bearing file previews are detected separately and rendered in an
+// origin-confined native child. mailto and custom schemes remain OS-owned.
 export function canRenderInInternalBrowser(url: string): boolean {
   let parsed: URL;
   try {
@@ -353,14 +353,8 @@ export function canRenderInInternalBrowser(url: string): boolean {
   return parsed.protocol === "http:" || parsed.protocol === "https:";
 }
 
-// A token-bearing file-server URL (see file_server.rs): its path is
-// `/<64-hex-token>/<file path>` on the loopback file-server port. Such URLs must always
-// load sandboxed (opaque origin) and must never be handed to the OS browser — an
-// unsandboxed same-origin load would let served content read the token and fetch every
-// sibling file under the pane's roots. Detection: loopback http on the known file-server
-// port, OR (as a fallback before the port is known) a loopback http URL whose first path
-// segment is exactly a 64-char hex token. A local dev server is intentionally excluded so
-// it keeps its real same-origin context.
+// Protected previews use a capability-specific localhost hostname. Legacy IP URLs
+// remain recognized so they cannot accidentally become ordinary browser pages.
 export function isFileServerUrl(url: string, fileServerPort: number | null): boolean {
   let parsed: URL;
   try {
@@ -370,6 +364,15 @@ export function isFileServerUrl(url: string, fileServerPort: number | null): boo
   }
   if (parsed.protocol !== "http:") {
     return false;
+  }
+  const token = parsed.pathname.replace(/^\/+/, "").split("/")[0] ?? "";
+  const artifactHost = /^[0-9a-f]{32}\.localhost$/.test(parsed.hostname);
+  if (parsed.username || parsed.password) return false;
+  if (artifactHost) {
+    // Bundle pages may navigate to root-relative paths without the token prefix.
+    // This is only protective UI classification; the backend authorizes the host.
+    if (/^[0-9a-f]{64}$/.test(token)) return parsed.hostname === `${token.slice(0, 32)}.localhost`;
+    return true;
   }
   if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
     return false;
@@ -400,6 +403,7 @@ export function pathFromFileServerUrl(
   }
   const afterRoot = parsed.pathname.replace(/^\/+/u, "");
   const slash = afterRoot.indexOf("/");
+  if (!/^[0-9a-f]{64}$/.test(afterRoot.slice(0, slash))) return undefined;
   if (slash < 0) {
     return undefined;
   }

@@ -1460,10 +1460,22 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// - Panics if the provided handle was not supported or invalid.
   /// - Panics on Linux, if [`gtk::init`] was not called in this thread.
-  pub fn build<W: HasWindowHandle>(self, window: &'a W) -> Result<WebView> {
+  pub fn build<W: HasWindowHandle>(mut self, window: &'a W) -> Result<WebView> {
+    self.isolate_qmux_browser();
     self.error?;
 
     InnerWebView::new(window, self.attrs, self.platform_specific).map(|webview| WebView { webview })
+  }
+
+  // qmux's native browser children display untrusted documents. Tauri's
+  // channel-fetch command bypasses its ordinary remote ACL, so these children
+  // must have no native IPC transports at all, before their first document runs.
+  // Tauri-runtime-wry supplies the webview label as this builder's id.
+  fn isolate_qmux_browser(&mut self) {
+    if self.attrs.id.is_some_and(|id| id.starts_with("human-browser-")) {
+      self.attrs.ipc_handler = None;
+      self.attrs.custom_protocols.clear();
+    }
   }
 
   /// Consume the builder and create the [`WebView`] as a child window inside the provided [`HasWindowHandle`].
@@ -1488,7 +1500,8 @@ impl<'a> WebViewBuilder<'a> {
   ///
   /// - Panics if the provided handle was not support or invalid.
   /// - Panics on Linux, if [`gtk::init`] was not called in this thread.
-  pub fn build_as_child<W: HasWindowHandle>(self, window: &'a W) -> Result<WebView> {
+  pub fn build_as_child<W: HasWindowHandle>(mut self, window: &'a W) -> Result<WebView> {
+    self.isolate_qmux_browser();
     self.error?;
 
     InnerWebView::new_as_child(window, self.attrs, self.platform_specific)
@@ -1960,10 +1973,11 @@ pub trait WebViewBuilderExtUnix<'a> {
   target_os = "openbsd",
 ))]
 impl<'a> WebViewBuilderExtUnix<'a> for WebViewBuilder<'a> {
-  fn build_gtk<W>(self, widget: &'a W) -> Result<WebView>
+  fn build_gtk<W>(mut self, widget: &'a W) -> Result<WebView>
   where
     W: gtk::prelude::IsA<gtk::Container>,
   {
+    self.isolate_qmux_browser();
     self.error?;
 
     InnerWebView::new_gtk(widget, self.attrs, self.platform_specific)

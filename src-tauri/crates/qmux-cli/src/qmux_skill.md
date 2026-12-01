@@ -174,6 +174,12 @@ qmux artifact open <artifact-id>
 
 Artifact paths remain confined to the owning pane's allowed file roots, and URLs must be loopback HTTP(S).
 
+For interactive local reports, `qmux open report.html` opens only the selected file.
+Use `qmux open --bundle-root ./report ./report/index.html` for a dedicated bundle
+with sibling scripts, styles, or data. The page and any external scripts it loads
+can read every file in that bundle directory. Do not use a workspace, home, or
+shared temporary directory as a bundle root. Remote opens support single files only.
+
 ## Safety rules
 
 - Verify `QMUX_ENV=1` before control commands.

@@ -4526,27 +4526,27 @@ fn research_tree_summary_exposes_feed_preview_counts_and_live_pane_id() {
     state
         .bind_research_node_run(&detail.tree.root_node_id, &agent, "pane-live")
         .unwrap();
-    state
-        .set_research_node_response_preview(
-            &detail.tree.root_node_id,
+    // Build a settled response without running asynchronous pane retirement:
+    // this test exercises feed summaries with an explicitly live pane binding.
+    {
+        let mut model = state.inner.model.lock().unwrap();
+        let node = model
+            .research_nodes
+            .get_mut(&detail.tree.root_node_id)
+            .unwrap();
+        node.response_preview = Some(
             "Ghostty intercepts Command equivalents inside AppKit before WebView dispatch."
                 .to_string(),
-            Some(100),
-        )
-        .unwrap();
-
+        );
+        node.status = ResearchNodeStatus::Complete;
+    }
     let _followup = state
-        .fork_research_node(ForkResearchNodeRequest {
-            parent_node_id: detail.tree.root_node_id.clone(),
-            prompt: "How should qmux exempt Cmd-H?".to_string(),
-            title: None,
-            adapter: Some("claude".to_string()),
-            model: Some("opus".to_string()),
-            effort: None,
-            publication_proposal: None,
-            query_anchor: None,
-            inline: false,
-        })
+        .create_research_child(
+            &detail.tree.root_node_id,
+            "How should qmux exempt Cmd-H?".to_string(),
+            None,
+            false,
+        )
         .unwrap();
 
     let summary = state.list_research_trees().unwrap().remove(0);
@@ -10164,4 +10164,61 @@ fn durable_recovery_promotes_success_without_duplicates_and_preserves_order() {
     assert_eq!(saved.panes.len(), 1);
     assert_eq!(saved.panes[0].id, "failed-local");
     std::fs::remove_dir_all(workspace).unwrap();
+}
+
+#[test]
+fn preview_bundle_scope_is_explicit_and_not_inherited_by_loose_files() {
+    let workspace = temp_workspace();
+    let state = AppState::new(test_config(workspace.clone()));
+    state
+        .insert_pane(sample_pane_runtime("pane-bundle"))
+        .unwrap();
+    let bundle = workspace.join("bundle");
+    std::fs::create_dir_all(&bundle).unwrap();
+    let source = bundle.join("index.html");
+    std::fs::write(&source, "<p>bundle</p>").unwrap();
+    let outside = workspace.join("outside.html");
+    std::fs::write(&outside, "<p>outside</p>").unwrap();
+
+    let loose = state
+        .exact_file_preview_token("pane-bundle", &source)
+        .unwrap();
+    assert_eq!(state.preview_resource_scope(&loose), None);
+    assert!(!state.preview_token_allows_subresources(&loose));
+    let scoped = state
+        .bundle_file_preview_token("pane-bundle", &source, &bundle)
+        .unwrap();
+    assert_ne!(loose, scoped);
+    assert_eq!(
+        state.preview_resource_scope(&scoped),
+        Some(bundle.canonicalize().unwrap())
+    );
+    assert_eq!(
+        state
+            .bundle_file_preview_token("pane-bundle", &source, &bundle)
+            .unwrap(),
+        scoped
+    );
+    assert!(
+        state
+            .bundle_file_preview_token("pane-bundle", &outside, &bundle)
+            .is_err()
+    );
+    assert!(
+        state
+            .bundle_file_preview_token("pane-bundle", &source, &source)
+            .is_err()
+    );
+    assert!(
+        state
+            .bundle_file_preview_token("missing-pane", &source, &bundle)
+            .is_err()
+    );
+    assert!(
+        state
+            .bundle_file_preview_token("pane-bundle", &source, std::path::Path::new("/"))
+            .is_err()
+    );
+    state.remove_pane("pane-bundle").unwrap();
+    assert_eq!(state.preview_resource_scope(&scoped), None);
 }

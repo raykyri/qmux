@@ -6,6 +6,7 @@
 //! reporting, and forks once a transport exists.
 
 mod cursor;
+pub mod file_fetch;
 mod hook_delivery;
 mod mcp;
 mod muse;
@@ -13,7 +14,6 @@ mod public_cli;
 pub mod restored_launch;
 mod startup_retry;
 pub mod transcript_stream;
-pub mod file_fetch;
 
 use qmux_proto::PreparedShellAgentLaunch as PreparedAgentLaunch;
 use qmux_proto::{
@@ -90,9 +90,15 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
     let mut args = remaining.into_iter();
 
     match command.as_str() {
-        "--hook-delivery-version" => { println!("1"); Ok(true) }
+        "--hook-delivery-version" => {
+            println!("1");
+            Ok(true)
+        }
         "hook-delivery-resume" | "hook-delivery-health" => {
-            hook_delivery::resume_or_health(command == "hook-delivery-health", args.next().as_deref() == Some("--probe"))?;
+            hook_delivery::resume_or_health(
+                command == "hook-delivery-health",
+                args.next().as_deref() == Some("--probe"),
+            )?;
             Ok(true)
         }
         "hook-delivery-worker" => {
@@ -100,8 +106,14 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             hook_delivery::run(PathBuf::from(queue))?;
             Ok(true)
         }
-        "file-fetch" => { file_fetch::run(args.collect())?; Ok(true) }
-        "--file-fetch-version" => { println!("1"); Ok(true) }
+        "file-fetch" => {
+            file_fetch::run(args.collect())?;
+            Ok(true)
+        }
+        "--file-fetch-version" => {
+            println!("1");
+            Ok(true)
+        }
         "transcript-stream" => {
             transcript_stream::run(args.collect())?;
             Ok(true)
@@ -295,13 +307,11 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             Ok(true)
         }
         "open" => {
-            let target = args
-                .next()
-                .ok_or_else(|| "usage: qmux open <file|url>".to_string())?;
-            if args.next().is_some() {
-                return Err(syntax_error("usage: qmux open <file|url>".to_string()));
-            }
+            let (target, bundle_root) = parse_open_args(args.collect())?;
             if env::var("QMUX_REMOTE").ok().as_deref() == Some("1") {
+                if bundle_root.is_some() {
+                    return Err("remote qmux open does not support bundle directories".to_string());
+                }
                 if target.starts_with("http://") || target.starts_with("https://") {
                     return Err(
                         "remote qmux open supports files only; remote URLs are not forwarded"
@@ -315,7 +325,10 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             let cwd = env::current_dir()
                 .ok()
                 .map(|path| path.display().to_string());
-            let data = request_value("browser.open", json!({ "target": target, "cwd": cwd }))?;
+            let data = request_value(
+                "browser.open",
+                json!({ "target": target, "cwd": cwd, "bundleRoot": bundle_root }),
+            )?;
             let url = data
                 .get("url")
                 .and_then(Value::as_str)
@@ -415,6 +428,39 @@ fn inspect_workspace(cwd: &Path) -> WorkspaceObservation {
         branch: (!branch.is_empty() && branch != "HEAD").then_some(branch),
         kind,
     }
+}
+
+const OPEN_USAGE: &str = "usage: qmux open [--bundle-root <directory>] <file|url>";
+
+fn parse_open_args(args: Vec<String>) -> Result<(String, Option<String>), String> {
+    let mut args = args.into_iter();
+    let mut target = None;
+    let mut bundle_root = None;
+    let mut positional_only = false;
+    while let Some(arg) = args.next() {
+        if !positional_only && arg == "--" {
+            positional_only = true;
+        } else if !positional_only && arg == "--bundle-root" {
+            if bundle_root.is_some() {
+                return Err(syntax_error(OPEN_USAGE.to_string()));
+            }
+            bundle_root = Some(
+                args.next()
+                    .filter(|root| !root.is_empty())
+                    .ok_or_else(|| syntax_error(OPEN_USAGE.to_string()))?,
+            );
+        } else if (!positional_only && arg.starts_with('-')) || target.is_some() {
+            return Err(syntax_error(OPEN_USAGE.to_string()));
+        } else {
+            target = Some(arg);
+        }
+    }
+    Ok((
+        target
+            .filter(|target| !target.is_empty())
+            .ok_or_else(|| syntax_error(OPEN_USAGE.to_string()))?,
+        bundle_root,
+    ))
 }
 
 fn request_remote_file_open(target: &str) -> Result<(), String> {
@@ -747,12 +793,7 @@ fn run_agent_exec_with_retry(
     retry_startup: bool,
 ) -> Result<(), String> {
     let restored_command = env::var(restored_launch::COMMAND_ENV).ok();
-    let result = supervise_agent_exec(
-        adapter_id,
-        args,
-        retry_startup,
-        restored_command.as_deref(),
-    );
+    let result = supervise_agent_exec(adapter_id, args, retry_startup, restored_command.as_deref());
     // Preparation can fail before a child or job binding exists. Normal child
     // exits are reported by the supervisor after its detach/terminal cleanup.
     if let Err(error) = &result
@@ -879,9 +920,10 @@ fn supervise_agent_exec(
 
     if let Some(message) = retry_message.or_else(|| {
         // Errors are handled by the caller, including errors during preparation.
-        status.as_ref().ok().and_then(|status| {
-            restored_launch::failure_message(restored_command, &Ok(*status))
-        })
+        status
+            .as_ref()
+            .ok()
+            .and_then(|status| restored_launch::failure_message(restored_command, &Ok(*status)))
     }) {
         eprintln!("{message}");
     }
@@ -932,8 +974,12 @@ pub(crate) fn request_silent_with(
 fn validate_ack(raw: &str) -> Result<(), String> {
     let response: ControlResponse = serde_json::from_str(raw)
         .map_err(|error| format!("invalid qmux acknowledgment: {error}"))?;
-    if response.ok { Ok(()) } else {
-        Err(response.error.unwrap_or_else(|| "qmux request failed".to_string()))
+    if response.ok {
+        Ok(())
+    } else {
+        Err(response
+            .error
+            .unwrap_or_else(|| "qmux request failed".to_string()))
     }
 }
 
@@ -1100,6 +1146,36 @@ fn add_transcript_path(payload: &mut Value, path: Option<&str>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn open_bundle_arguments_are_explicit_and_unambiguous() {
+        let parse =
+            |args: &[&str]| super::parse_open_args(args.iter().map(|s| s.to_string()).collect());
+        assert_eq!(
+            parse(&["report.html"]).unwrap(),
+            ("report.html".into(), None)
+        );
+        assert_eq!(
+            parse(&["--bundle-root", "report", "report/index.html"]).unwrap(),
+            ("report/index.html".into(), Some("report".into()))
+        );
+        assert_eq!(
+            parse(&["report/index.html", "--bundle-root", "report"]).unwrap(),
+            ("report/index.html".into(), Some("report".into()))
+        );
+        assert_eq!(
+            parse(&["--", "-report.html"]).unwrap(),
+            ("-report.html".into(), None)
+        );
+        for args in [
+            &[][..],
+            &["--bundle-root"][..],
+            &["a", "b"][..],
+            &["--bundle-root", "a", "--bundle-root", "b", "index.html"][..],
+        ] {
+            assert!(parse(args).is_err(), "{args:?}");
+        }
+    }
+
     use super::*;
     use qmux_proto::LaunchEnv as PreparedLaunchEnv;
 

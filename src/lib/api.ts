@@ -1161,6 +1161,7 @@ export type HumanBrowserSnapshot = {
   url: string;
   canGoBack: boolean;
   canGoForward: boolean;
+  previewScroll?: { url: string; x: number; y: number } | null;
 };
 
 export type HumanBrowserEvent = {
@@ -1172,6 +1173,7 @@ export type HumanBrowserEvent = {
 };
 
 export type HumanBrowserSync = {
+  previewScroll?: { url: string; x: number; y: number } | null;
   ownerId: string;
   url: string;
   x: number;

@@ -17,20 +17,20 @@ function overlay(overrides: Partial<BrowserOverlayState> = {}): BrowserOverlaySt
   };
 }
 
-test("only an open external WebKit overlay retains a native child", () => {
+test("every open browser or protected preview retains a native child", () => {
   assert.equal(browserOverlayUsesNativeHumanChild(overlay()), true);
   assert.equal(browserOverlayUsesNativeHumanChild(overlay({ open: false })), false);
-  assert.equal(browserOverlayUsesNativeHumanChild(overlay({ sandbox: true })), false);
+  assert.equal(browserOverlayUsesNativeHumanChild(overlay({ sandbox: true })), true);
   assert.equal(browserOverlayUsesNativeHumanChild(overlay({ url: null })), false);
 });
 
-test("owner transitions identify children retired by close and preview changes", () => {
+test("owner transitions retire closed children and retain protected previews", () => {
   const owners = nativeHumanBrowserOwnerIds({
     open: overlay(),
     closed: overlay({ open: false }),
     preview: overlay({ sandbox: true }),
   });
-  assert.deepEqual([...owners], ["open"]);
+  assert.deepEqual([...owners], ["open", "preview"]);
 });
 
 test("inactive open owners retain native children for hide-show restoration", () => {

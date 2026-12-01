@@ -350,10 +350,10 @@ struct AppStateInner {
     // the pane-scoped token inherited by hooks and MCP servers.
     user_tokens: Mutex<HashMap<String, String>>,
     // Separate read-only credentials used in file-preview URLs. Executable previews
-    // get a narrower token for their exact source and correctly typed browser assets
-    // beneath the pane's approved roots.
+    // get an exact source token; only explicitly opened bundles receive a directory scope.
     file_tokens: Mutex<HashMap<String, String>>,
-    exact_file_tokens: Mutex<HashMap<String, (String, std::path::PathBuf, bool)>>,
+    exact_file_tokens:
+        Mutex<HashMap<String, (String, std::path::PathBuf, Option<std::path::PathBuf>)>>,
     // Exact, canonical files outside a pane's normal project roots that the
     // trusted UI explicitly granted to its preview. Codex inline visualizations
     // live under qmux's private workspace metadata, so granting the whole root

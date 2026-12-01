@@ -1,11 +1,11 @@
 //! Loopback static file server for the browser overlay.
 //!
 //! Binds `127.0.0.1:0` (ephemeral, loopback-only) at startup and serves files via
-//! `http://127.0.0.1:<port>/<token>/<percent-encoded-abs-path>`. Because any local
+//! `http://<token-prefix>.localhost:<port>/<token>/<percent-encoded-abs-path>`. Because any local
 //! process can reach a loopback port, a random `token` (not loopback alone) is what
 //! gates access. Inert content uses a pane token restricted to that pane's roots;
-//! executable content receives a token restricted to its exact source file plus typed
-//! browser subresources beneath that pane's roots. The server
+//! executable content receives a token restricted to its exact source file or an
+//! explicitly granted bundle directory. The server
 //! canonicalizes every requested path, including the local temporary directories where
 //! agents commonly write artifacts. A pane token cannot reach another pane's workspace,
 //! an executable preview cannot navigate to or fetch arbitrary sibling files, and
@@ -162,13 +162,81 @@ pub fn start_file_server(state: AppState) -> Result<FileServerInfo, String> {
 /// (start with `/`), so the encoded form sits directly after the token.
 pub fn file_url(port: u16, token: &str, abs_path: &Path) -> String {
     format!(
-        "http://127.0.0.1:{port}/{token}{}",
+        "http://{}:{port}/{token}{}",
+        preview_hostname(token),
         percent_encode_path(&abs_path.to_string_lossy())
     )
 }
 
+/// Each preview capability has a separate browser origin. Tokens are 64 hex
+/// characters; use 128 bits in the DNS label to stay below its 63-byte limit.
+pub fn preview_hostname(token: &str) -> String {
+    format!("{}.localhost", token.chars().take(32).collect::<String>())
+}
+
+pub fn is_preview_host(host: &str, token: &str) -> bool {
+    token.len() == 64
+        && token
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        && host.eq_ignore_ascii_case(&preview_hostname(token))
+}
+
+/// Open an already-authorized canonical path without following a replacement
+/// symlink in any component. Holding each directory descriptor closes the gap
+/// between the path authorization and the eventual open. Nonblocking opening
+/// prevents FIFOs from consuming a server slot; only regular files are served.
+#[cfg(unix)]
+fn open_authorized_file(path: &Path) -> std::io::Result<File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Component;
+    if !path.is_absolute() {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let mut directory = File::open("/")?;
+    let components: Vec<_> = path.components().collect();
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(name) = component else {
+            if matches!(component, Component::RootDir) {
+                continue;
+            }
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        };
+        let name = CString::new(name.as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
+        let last = index + 1 == components.len();
+        let flags = libc::O_RDONLY
+            | libc::O_CLOEXEC
+            | libc::O_NOFOLLOW
+            | libc::O_NONBLOCK
+            | if last { 0 } else { libc::O_DIRECTORY };
+        // SAFETY: directory owns a live fd and name is a NUL-terminated component.
+        let fd = unsafe { libc::openat(directory.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: openat returned a new descriptor owned exclusively here.
+        let opened = unsafe { File::from_raw_fd(fd) };
+        if last {
+            if !opened.metadata()?.is_file() {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            return Ok(opened);
+        }
+        directory = opened;
+    }
+    Err(std::io::ErrorKind::PermissionDenied.into())
+}
+
+#[cfg(not(unix))]
+fn open_authorized_file(_path: &Path) -> std::io::Result<File> {
+    // Fail closed until the platform has an equivalent no-reparse-point walk.
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 /// Canonicalizes `requested` (resolving `..` and symlinks) and returns it only if it
-/// lives under one of `roots`. This is the trust boundary for what may be served.
+/// lives under one of `roots`. Serving additionally uses a no-follow file open.
 pub fn resolve_under_roots(requested: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
     let canonical = std::fs::canonicalize(requested).ok()?;
     for root in roots {
@@ -294,6 +362,56 @@ pub fn resolve_tokenized_file_path(
         .ok_or_else(|| "qmux preview file is no longer authorized".to_string())
 }
 
+/// Resolve a displayed preview URL through the same host-bound capability used
+/// by serving, including root-relative bundle navigation. Never accept a valid
+/// token on another origin or a stale file-server port.
+pub fn resolve_preview_url(state: &AppState, url: &tauri::Url) -> Result<PathBuf, String> {
+    if url.scheme() != "http"
+        || url.port_or_known_default() != state.file_server_port()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err("invalid qmux preview origin".into());
+    }
+    let host = url.host_str().ok_or("missing qmux preview hostname")?;
+    let path = url.path();
+    let (token, requested) = if let Some(token) = state.preview_token_for_host(host) {
+        if let Some(encoded) = path.strip_prefix(&format!("/{token}/")) {
+            (
+                token,
+                PathBuf::from(
+                    percent_decode(&format!("/{encoded}"))
+                        .ok_or("invalid preview path encoding")?,
+                ),
+            )
+        } else {
+            let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+            if first.len() == 64 && first.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err("preview hostname does not match its capability".into());
+            }
+            let root = state
+                .preview_resource_scope(&token)
+                .ok_or("missing artifact bundle")?;
+            let relative = percent_decode(path.trim_start_matches('/'))
+                .ok_or("invalid preview path encoding")?;
+            (token, root.join(relative))
+        }
+    } else {
+        let (token, encoded) = path
+            .strip_prefix('/')
+            .and_then(|path| path.split_once('/'))
+            .ok_or("invalid qmux preview path")?;
+        if !is_preview_host(host, token) {
+            return Err("preview hostname does not match its capability".into());
+        }
+        let requested =
+            percent_decode(&format!("/{encoded}")).ok_or("invalid preview path encoding")?;
+        (token.to_string(), PathBuf::from(requested))
+    };
+    resolve_file_request_path(state, &token, &requested, None)
+        .ok_or_else(|| "qmux preview file is no longer authorized".into())
+}
+
 fn resolve_file_token_path(state: &AppState, token: &str, requested: &Path) -> Option<PathBuf> {
     if let Some(pane_id) = state.pane_for_file_token(token) {
         let roots = state.pane_file_roots(&pane_id);
@@ -305,43 +423,28 @@ fn resolve_file_token_path(state: &AppState, token: &str, requested: &Path) -> O
     resolve_exact_file(requested, &[exact])
 }
 
-/// Resolves a file-server request while allowing an executable preview to load the
-/// typed subresources needed to render. Exact-file tokens remain unable to navigate
-/// to sibling documents or read arbitrary files: the browser must identify a passive
-/// or script subresource destination, its MIME type must match that destination, and
-/// the canonical path must remain under the owning pane's normal roots.
+/// Exact previews grant only their source. Additional files require an explicit
+/// bundle root; neither request destination nor the pane's roots expands access.
 fn resolve_file_request_path(
     state: &AppState,
     token: &str,
     requested: &Path,
-    fetch_dest: Option<&str>,
+    _fetch_dest: Option<&str>,
 ) -> Option<PathBuf> {
     if state.pane_for_file_token(token).is_some() {
-        return resolve_file_token_path(state, token, requested);
+        let canonical = resolve_file_token_path(state, token, requested)?;
+        // Pane capabilities are used for inert document previews only.
+        return (!is_executable_preview_path(&canonical)).then_some(canonical);
     }
-    let (pane_id, source) = state.exact_file_for_preview_token(token)?;
+    let (_, source) = state.exact_file_for_preview_token(token)?;
     if let Some(canonical) = resolve_exact_file(requested, &[source]) {
         return Some(canonical);
     }
-    if !state.preview_token_allows_subresources(token) {
-        return None;
-    }
-    let roots = state.pane_file_roots(&pane_id);
-    let canonical = resolve_under_roots(requested, &roots)?;
-    fetch_dest_matches_path(fetch_dest?, &canonical).then_some(canonical)
-}
-
-fn fetch_dest_matches_path(fetch_dest: &str, path: &Path) -> bool {
-    let content_type = mime_type(path);
-    match fetch_dest {
-        "style" => content_type.starts_with("text/css"),
-        "script" => content_type.starts_with("text/javascript"),
-        "image" => content_type.starts_with("image/"),
-        "font" => content_type.starts_with("font/"),
-        "audio" => content_type.starts_with("audio/"),
-        "video" => content_type.starts_with("video/"),
-        _ => false,
-    }
+    let root = state.preview_resource_scope(token)?;
+    // The grant is already canonical. Never resolve it again: a replaced root
+    // symlink must not redirect the capability to a different directory.
+    let canonical = fs::canonicalize(requested).ok()?;
+    canonical.starts_with(root).then_some(canonical)
 }
 
 fn valid_codex_inline_vis_filename(file: &str) -> bool {
@@ -473,6 +576,7 @@ struct RequestHead {
     range: Option<String>,
     host: Option<String>,
     fetch_dest: Option<String>,
+    service_worker: bool,
 }
 
 struct Response {
@@ -530,6 +634,7 @@ fn read_request_head(stream: &TcpStream) -> Option<RequestHead> {
     let mut range = None;
     let mut host = None;
     let mut fetch_dest = None;
+    let mut service_worker = false;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).ok()? == 0 {
@@ -544,9 +649,14 @@ fn read_request_head(stream: &TcpStream) -> Option<RequestHead> {
             if name.eq_ignore_ascii_case("range") {
                 range = Some(value.trim().to_string());
             } else if name.eq_ignore_ascii_case("host") {
+                if host.is_some() {
+                    return None;
+                }
                 host = Some(value.trim().to_string());
             } else if name.eq_ignore_ascii_case("sec-fetch-dest") {
                 fetch_dest = Some(value.trim().to_ascii_lowercase());
+            } else if name.eq_ignore_ascii_case("service-worker") {
+                service_worker = true;
             }
         }
     }
@@ -557,33 +667,8 @@ fn read_request_head(stream: &TcpStream) -> Option<RequestHead> {
         range,
         host,
         fetch_dest,
+        service_worker,
     })
-}
-
-/// Whether a `Host` header names a loopback address. A DNS-rebinding attack from a
-/// remote page reaches the loopback port with the *attacker's* hostname in `Host`,
-/// so rejecting a non-loopback host is cheap defense-in-depth on top of the token.
-/// Legit overlay/curl requests use `127.0.0.1:<port>` or `localhost:<port>`.
-fn is_loopback_host_header(host: &str) -> bool {
-    // Strip the port, honoring the [ipv6]:port bracket form.
-    let host = if let Some(after_bracket) = host.strip_prefix('[') {
-        match after_bracket.split_once(']') {
-            Some((inner, _)) => inner,
-            None => return false,
-        }
-    } else {
-        host.rsplit_once(':').map_or(host, |(name, _)| name)
-    };
-    if host.eq_ignore_ascii_case("localhost") {
-        return true;
-    }
-    if let Ok(v4) = host.parse::<Ipv4Addr>() {
-        return v4.is_loopback();
-    }
-    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
-        return v6.is_loopback();
-    }
-    false
 }
 
 fn query_parameter<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
@@ -594,12 +679,7 @@ fn query_parameter<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
 }
 
 fn build_response(state: &AppState, head: &RequestHead) -> Response {
-    // Reject a non-loopback Host (DNS-rebinding defense-in-depth). A missing Host
-    // (e.g. a bare HTTP/1.0 client) is allowed — the per-pane token still gates access
-    // — but a browser rebinding attack always carries the attacker's hostname here.
-    if let Some(host) = &head.host
-        && !is_loopback_host_header(host)
-    {
+    if head.service_worker || head.fetch_dest.as_deref() == Some("serviceworker") {
         return Response::error(403, "Forbidden");
     }
     if head.method != "GET" && head.method != "HEAD" {
@@ -615,7 +695,7 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         None => (without_fragment, None),
     };
     // These public, bundled assets contain no pane data and need no capability token.
-    // Rendered Markdown lives in an opaque-origin iframe, so allow font CORS explicitly.
+    // These assets contain no private state; protected documents use their own host.
     if let Some(response) = embedded_font_response(path, is_head) {
         return response;
     }
@@ -625,6 +705,38 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
             .any(|p| p == "codex-inline-vis" || p == "codex-inline-vis=1")
     });
     let body_font_id = query_parameter(query, "qmux-body-font");
+    // A bundle may use /assets/... without exposing the token in every resource
+    // path. The host maps to one explicit bundle capability, never pane roots.
+    let rewritten_path;
+    let path = if let Some(host) = head.host.as_deref() {
+        let hostname = host.split_once(':').map_or(host, |(name, _)| name);
+        if let Some(token) = state.preview_token_for_host(hostname) {
+            if !path.starts_with(&format!("/{token}/")) {
+                let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
+                if first.len() == 64 && first.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Response::error(403, "Forbidden");
+                }
+                let Some(relative) = percent_decode(path.trim_start_matches('/')) else {
+                    return Response::error(400, "Bad Request");
+                };
+                let Some(root) = state.preview_resource_scope(&token) else {
+                    return Response::error(403, "Forbidden");
+                };
+                let requested = root.join(relative);
+                rewritten_path = format!(
+                    "/{token}{}",
+                    percent_encode_path(&requested.to_string_lossy())
+                );
+                rewritten_path.as_str()
+            } else {
+                path
+            }
+        } else {
+            path
+        }
+    } else {
+        path
+    };
     // The path is "/<token>/<abs path>": the first segment is the preview capability,
     // and everything from the next '/' onward is the percent-encoded absolute path
     // (with its leading slash preserved). Tokens are hex, so they never contain a slash.
@@ -635,10 +747,16 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         return Response::error(404, "Not Found");
     };
     let (token, encoded_path) = after_root.split_at(slash);
-    // Resolve pane-wide tokens beneath that pane's roots. Tokens exposed to executable
-    // previews can re-read the exact source and load correctly typed browser assets
-    // beneath those roots. Unknown tokens and paths outside either capability fail
-    // without exposing whether the path exists.
+    let Some(host) = head.host.as_deref() else {
+        return Response::error(403, "Forbidden");
+    };
+    let hostname = host.split_once(':').map_or(host, |(name, _)| name);
+    if !is_preview_host(hostname, token) {
+        return Response::error(403, "Forbidden");
+    }
+
+    // Inert previews retain pane-scoped access. Executable previews grant only
+    // their exact source or explicit bundle. Unknown capabilities reveal no files.
     if state.pane_for_file_token(token).is_none()
         && state.exact_file_for_preview_token(token).is_none()
     {
@@ -663,7 +781,7 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         return Response::error(403, "Forbidden");
     };
 
-    let Ok(file) = File::open(&canonical) else {
+    let Ok(file) = open_authorized_file(&canonical) else {
         return Response::error(404, "Not Found");
     };
     let Ok(meta) = file.metadata() else {
@@ -674,19 +792,22 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     }
     let total = meta.len();
     let content_type = mime_type(&canonical);
-    let typed_asset_request = head
-        .fetch_dest
-        .as_deref()
-        .is_some_and(|destination| fetch_dest_matches_path(destination, &canonical));
-    // CSP for served content: the overlay sandboxes it into an opaque origin, while
-    // `connect-src 'none'` blocks fetch/XHR/WebSocket/beacon. Passive subresources are
-    // limited to the file-server origin and the token independently limits which paths
-    // that origin will serve. `state.file_server_port()` is set once the server runs.
-    let csp = state.file_server_port().map(file_content_csp);
+    let document_request = matches!(
+        head.fetch_dest.as_deref(),
+        None | Some("document" | "iframe")
+    );
+    // Documents run in a native child with a unique capability origin and CSP
+    // sandbox. Worker responses retain network restrictions without a document
+    // sandbox, which would otherwise interfere with worker execution.
+    let csp = Some(if is_executable_preview_path(&canonical) {
+        file_content_csp(0)
+    } else {
+        worker_content_csp()
+    });
 
     // `codex-inline-vis` files are HTML fragments rather than standalone pages.
-    // Supply the small host shell and theme tokens they expect, while retaining
-    // the ordinary file preview's opaque-origin sandbox and no-network CSP.
+    // Supply the small host shell and theme tokens they expect, retaining the
+    // ordinary artifact sandbox and network policy.
     if codex_inline_vis_requested {
         if !canonical
             .extension()
@@ -724,7 +845,7 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     // transforms the entity, so byte offsets into the source are meaningless: Range is
     // ignored and the full page is served. A file over the inline cap falls through to
     // the plain-text path and its existing 413/Range flow.
-    if !raw_requested && is_markdown(&canonical) && total <= MAX_INLINE_BYTES {
+    if document_request && !raw_requested && is_markdown(&canonical) && total <= MAX_INLINE_BYTES {
         let Ok(source) = read_slice(file, 0, total) else {
             return Response::error(500, "Internal Server Error");
         };
@@ -737,14 +858,9 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         let mut response = Response::new(200, "OK");
         response.header("Content-Type", "text/html; charset=utf-8");
         response.header("Content-Length", &page.len().to_string());
-        // Rendered Markdown never needs script, so serve it under a CSP with no
-        // `script-src` at all (it falls back to `default-src 'none'`). Raw HTML in the
-        // Markdown passes through the renderer verbatim, so a hostile file could embed
-        // `<script>`/`onerror` — dropping script execution entirely makes that inert
-        // instead of relying solely on the overlay's opaque-origin sandbox.
-        if let Some(port) = state.file_server_port() {
-            response.header("Content-Security-Policy", &markdown_page_csp(port));
-        }
+        // Raw source HTML may pass through the Markdown renderer. Only qmux's
+        // exact bridge hash may execute; source-authored scripts remain inert.
+        response.header("Content-Security-Policy", &markdown_page_csp(0));
         if !is_head {
             response.body = page.into_bytes();
         }
@@ -756,7 +872,8 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     // Serve escaped source with explicit foreground/background colors, preserving
     // whitespace and JSON numbers, key order, and even malformed input.
     // As with Markdown, transformed responses ignore source byte ranges.
-    if !raw_requested
+    if document_request
+        && !raw_requested
         && (content_type.starts_with("application/json") || content_type.starts_with("text/plain"))
         && total <= MAX_INLINE_BYTES
     {
@@ -767,16 +884,14 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         let mut response = Response::new(200, "OK");
         response.header("Content-Type", "text/html; charset=utf-8");
         response.header("Content-Length", &page.len().to_string());
-        if let Some(port) = state.file_server_port() {
-            response.header("Content-Security-Policy", &markdown_page_csp(port));
-        }
+        response.header("Content-Security-Policy", &markdown_page_csp(0));
         if !is_head {
             response.body = page.into_bytes();
         }
         return response;
     }
 
-    if content_type.starts_with("text/html") && total <= MAX_INLINE_BYTES {
+    if document_request && content_type.starts_with("text/html") && total <= MAX_INLINE_BYTES {
         let scroll_bridge = html_preview_scroll_bridge();
         let content_length = total + scroll_bridge.len() as u64;
         let mut response = Response::new(200, "OK");
@@ -823,9 +938,6 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         if let Some(csp) = &csp {
             response.header("Content-Security-Policy", csp);
         }
-        if typed_asset_request {
-            response.header("Access-Control-Allow-Origin", "*");
-        }
         response.body = body;
         return response;
     }
@@ -850,11 +962,6 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     response.header("Accept-Ranges", "bytes");
     if let Some(csp) = &csp {
         response.header("Content-Security-Policy", csp);
-    }
-    if typed_asset_request {
-        // The overlay gives previews an opaque origin. CORS permission lets fonts,
-        // module scripts, and canvas-safe images load after request authorization.
-        response.header("Access-Control-Allow-Origin", "*");
     }
     response.body = body;
     response
@@ -921,52 +1028,49 @@ fn html_preview_scroll_bridge() -> String {
     format!("<script>{HTML_PREVIEW_SCROLL_SCRIPT}</script>")
 }
 
-/// CSP applied to every served file. Served files always come back from
-/// `http://127.0.0.1:<port>` (see `file_url`), so passive subresources are pinned to
-/// that exact origin. Pane-wide tokens let inert documents load sibling resources;
-/// executable reports use exact-file tokens that admit only correctly typed browser
-/// subresources within the pane's roots. `connect-src 'none'` blocks all scripted
-/// network egress. Base URLs may point only to this file-server origin, so reports
-/// can resolve relative assets (including in srcdoc frames) without redirecting them
-/// to external hosts. Inline scripts/styles are permitted because a served report
-/// legitimately carries its own, while the sandbox keeps its opaque origin isolated
-/// from qmux.
-fn file_content_csp(port: u16) -> String {
-    let origin = format!("http://127.0.0.1:{port}");
+/// Artifact code can access HTTPS services, but only its capability origin over
+/// HTTP. This is not a public-internet-only network boundary: HTTPS hosts can
+/// resolve to private addresses. No CORS bypass is provided.
+fn worker_content_csp() -> String {
+    "default-src 'none'; \
+     script-src 'unsafe-inline' 'unsafe-eval' 'self' https:; \
+     style-src 'unsafe-inline' 'self' https:; \
+     img-src 'self' https: data: blob:; \
+     font-src 'self' https: data:; \
+     media-src 'self' https: data: blob:; \
+     connect-src 'self' https: wss:; \
+     worker-src 'self' blob:; \
+     frame-src 'none'; \
+     frame-ancestors 'none'; \
+     object-src 'none'; \
+     base-uri 'self'; \
+     form-action 'none'"
+        .to_string()
+}
+
+fn file_content_csp(_port: u16) -> String {
     format!(
-        "default-src 'none'; \
-         script-src 'unsafe-inline' {origin}; \
-         style-src 'unsafe-inline' {origin}; \
-         img-src data: blob: {origin}; \
-         font-src data: {origin}; \
-         media-src blob: {origin}; \
-         connect-src 'none'; \
-         object-src 'none'; \
-         base-uri {origin}; \
-         form-action 'none'"
+        "{}; sandbox allow-scripts allow-same-origin allow-forms allow-downloads",
+        worker_content_csp()
     )
 }
 
-/// CSP for *rendered Markdown* pages. Identical to [`file_content_csp`] except that
-/// only qmux's exact scroll-restoration script hash is allowed to execute and base
-/// URLs remain disabled. Raw HTML embedded in the source passes through the renderer
-/// verbatim, so excluding `unsafe-inline` keeps any embedded `<script>` inert as a
-/// second line of defense alongside the overlay's opaque-origin sandbox rather than
-/// the sole one.
-fn markdown_page_csp(port: u16) -> String {
-    let origin = format!("http://127.0.0.1:{port}");
+/// Markdown/source previews allow only qmux's bridge, not source-authored code.
+fn markdown_page_csp(_port: u16) -> String {
     let script_hash = STANDARD.encode(Sha256::digest(HTML_PREVIEW_SCROLL_SCRIPT.as_bytes()));
     format!(
         "default-src 'none'; \
          script-src 'sha256-{script_hash}'; \
-         style-src 'unsafe-inline' {origin}; \
-         img-src data: blob: {origin}; \
-         font-src data: {origin}; \
-         media-src blob: {origin}; \
+         style-src 'unsafe-inline' 'self'; \
+         img-src data: blob: 'self'; \
+         font-src data: 'self'; \
+         media-src blob: 'self'; \
          connect-src 'none'; \
          object-src 'none'; \
          base-uri 'none'; \
-         form-action 'none'"
+         form-action 'none'; \
+         frame-ancestors 'none'; \
+         sandbox allow-scripts allow-same-origin"
     )
 }
 
@@ -975,9 +1079,17 @@ fn write_response(stream: &mut TcpStream, response: Response) -> std::io::Result
     for (key, value) in &response.headers {
         head.push_str(&format!("{key}: {value}\r\n"));
     }
-    // Don't let a text file be MIME-sniffed into HTML, and never leak the token-bearing
-    // URL in a Referer when served content fetches something. (The overlay also
-    // sandboxes file content into an opaque origin — see BrowserOverlay.)
+    // Do not let another origin embed protected bytes or sniff text into code.
+    // Capability URLs must not escape in Referer headers or survive revocation
+    // through a shared HTTP cache.
+    head.push_str("Cross-Origin-Resource-Policy: same-origin\r\n");
+    if !response
+        .headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("Cache-Control"))
+    {
+        head.push_str("Cache-Control: no-store\r\n");
+    }
     head.push_str("X-Content-Type-Options: nosniff\r\n");
     head.push_str("Referrer-Policy: no-referrer\r\n");
     // One request per connection keeps the hand-rolled server simple and correct.
@@ -1047,8 +1159,7 @@ fn is_markdown(path: &Path) -> bool {
 // Minimal self-contained host surface for the HTML fragments emitted through
 // `::codex-inline-vis`. Fragment-specific CSS owns the visualization itself;
 // these are the shared theme and utility classes the Codex contract expects.
-// External resources deliberately remain blocked by file_content_csp: unlike
-// Codex's standalone renderer, this page's URL carries a pane capability token.
+// Resource access follows the same explicit artifact scope as standalone reports.
 const CODEX_INLINE_VIS_CSS: &str = "\
 __QMUX_FONT_FACE__\
 :root { color-scheme: light dark; --font-size-base: 14px; --background: #f7f8f7; --foreground: #1d2421; --card: #ffffff; --card-foreground: #1d2421; --popover: #ffffff; --popover-foreground: #1d2421; --primary: #26322d; --primary-foreground: #ffffff; --secondary: #e8eeeb; --secondary-foreground: #1d2421; --muted: #edf1ef; --muted-foreground: #5e6d66; --accent: #e1e9e5; --accent-foreground: #1d2421; --destructive: #a63d40; --border: #ccd6d1; --input: #aebcb5; --ring: #42554c; --viz-series-1: #187a54; --viz-series-2: #8a5d15; --viz-series-3: #496aa0; --viz-series-4: #8a4e86; --viz-series-5: #ad4e35; --viz-series-6: #4f7777; }\
@@ -1142,15 +1253,9 @@ fn render_codex_inline_visualization_page(
     )
 }
 
-/// Inline stylesheet for rendered Markdown. Background and text colors are set
-/// explicitly per scheme (not left to UA defaults): the overlay loads this page in a
-/// sandboxed iframe whose canvas is transparent, so UA-default dark-scheme text would
-/// float over whatever backdrop the app has — white-on-white in practice. Translucent
-/// grays handle the accents in both themes, and the file CSP already allows inline
-/// styles. Paint the root as well as the body so WebKit uses the page background
-/// for the canvas exposed during rubber-band scrolling. These two colors are
-/// `--preview-canvas-bg` in the app: the iframe's own background is what stays
-/// put while the framed document bounces, and it is kept in sync with them.
+/// Inline stylesheet for rendered Markdown. Explicit scheme-aware foreground and
+/// canvas colors avoid UA defaults painting light text over a white native view.
+/// Painting the root also gives rubber-band scrolling the right backdrop.
 const MARKDOWN_PAGE_CSS: &str = "\
 __QMUX_FONT_FACE__\
 :root { color-scheme: light dark; }\
@@ -1214,10 +1319,8 @@ fn markdown_body_font(font_id: Option<&str>) -> &'static str {
     }
 }
 
-/// Renders Markdown source into a complete standalone HTML page. Raw HTML embedded in
-/// the Markdown passes through untouched: the overlay's sandbox + CSP were designed to
-/// contain fully hostile served HTML files, so rendered Markdown gets the same
-/// containment rather than a sanitizer.
+/// Renders Markdown source into a standalone page. Raw HTML may pass through;
+/// markdown_page_csp denies source-authored code and external connections.
 fn render_markdown_page(
     path: &Path,
     source: &str,
@@ -1305,6 +1408,7 @@ fn mime_type(path: &Path) -> String {
         "css" => "text/css; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
         "json" => "application/json; charset=utf-8",
+        "wasm" => "application/wasm",
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -1403,6 +1507,10 @@ fn hex_value(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/nativeArtifactPreview.rs"
+    ));
     use crate::state::{PaneBackend, PaneInfo, PaneKind, PaneRuntime, PaneStatus};
     use crate::workspace::{GroupInfo, WorkspaceScope};
     use portable_pty::{Child, ChildKiller, ExitStatus, PtySize, native_pty_system};
@@ -1444,10 +1552,9 @@ mod tests {
             .map(str::trim)
             .find(|directive| directive.starts_with("base-uri "))
             .unwrap();
-        // Sandboxed reports have opaque origins, so 'self' would not allow their
-        // HTTP base URLs. Pin the explicit loopback origin, including its port.
-        assert_eq!(base_uri, "base-uri http://127.0.0.1:12345");
-        assert!(csp.contains("connect-src 'none'"), "{csp}");
+        // Each native preview retains its own capability origin.
+        assert_eq!(base_uri, "base-uri 'self'");
+        assert!(csp.contains("connect-src 'self' https: wss:"), "{csp}");
         assert!(csp.contains("form-action 'none'"), "{csp}");
         assert!(markdown_page_csp(12345).contains("base-uri 'none'"));
     }
@@ -1556,19 +1663,19 @@ mod tests {
     }
 
     #[test]
-    fn loopback_host_header_accepts_loopback_and_rejects_remote() {
-        assert!(is_loopback_host_header("127.0.0.1:5173"));
-        assert!(is_loopback_host_header("localhost:5173"));
-        assert!(is_loopback_host_header("127.0.0.1"));
-        assert!(is_loopback_host_header("LOCALHOST"));
-        assert!(is_loopback_host_header("[::1]:5173"));
-        assert!(is_loopback_host_header("127.9.9.9"));
-
-        assert!(!is_loopback_host_header("evil.com"));
-        assert!(!is_loopback_host_header("evil.com:5173"));
-        assert!(!is_loopback_host_header("127.0.0.1.evil.com"));
-        assert!(!is_loopback_host_header("0.0.0.0"));
-        assert!(!is_loopback_host_header("192.168.1.5:5173"));
+    fn preview_origins_require_the_matching_capability_hostname() {
+        let token = "a".repeat(64);
+        assert!(is_preview_host(
+            &format!("{}.localhost", "a".repeat(32)),
+            &token
+        ));
+        for host in ["localhost", "127.0.0.1", "a.localhost", "evil.example"] {
+            assert!(!is_preview_host(host, &token));
+        }
+        assert!(!is_preview_host(&preview_hostname(&token), &"b".repeat(64)));
+        let unicode = format!("{}é", "a".repeat(31));
+        assert!(!is_preview_host(&preview_hostname(&unicode), &unicode));
+        assert!(preview_hostname(&token).split('.').next().unwrap().len() <= 63);
     }
 
     #[test]
@@ -1668,7 +1775,11 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         let method_path = path;
-        let mut request = format!("GET {method_path} HTTP/1.1\r\nHost: localhost\r\n");
+        let token = path.trim_start_matches('/').split('/').next().unwrap();
+        let mut request = format!(
+            "GET {method_path} HTTP/1.1\r\nHost: {}:{port}\r\n",
+            preview_hostname(token)
+        );
         if let Some(range) = range {
             request.push_str(&format!("Range: {range}\r\n"));
         }
@@ -1700,7 +1811,7 @@ mod tests {
 
     fn url_path(port: u16, token: &str, abs: &Path) -> String {
         file_url(port, token, abs)
-            .strip_prefix(&format!("http://127.0.0.1:{port}"))
+            .strip_prefix(&format!("http://{}:{port}", preview_hostname(token)))
             .unwrap()
             .to_string()
     }
@@ -1912,7 +2023,7 @@ mod tests {
             correct.strip_prefix(&format!("/{token}")).unwrap()
         );
         let (status, _) = http_get(info.port, &wrong, None);
-        assert!(status.contains("404"), "status: {status}");
+        assert!(status.contains("403"), "status: {status}");
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1926,8 +2037,10 @@ mod tests {
 
         let state = test_state(&root, &base, "pane-html-scroll");
         let info = start_file_server(state.clone()).unwrap();
-        let token = state.pane_file_token("pane-html-scroll").unwrap();
         let page = std::fs::canonicalize(root.join("page.html")).unwrap();
+        let token = state
+            .exact_file_preview_token("pane-html-scroll", &page)
+            .unwrap();
         let (head, body) = http_get_full(info.port, &url_path(info.port, &token, &page), None);
         let body = String::from_utf8(body).unwrap();
 
@@ -1973,7 +2086,8 @@ mod tests {
             method: "GET".into(),
             target: path.clone(),
             range: Some("bytes=0-4".into()),
-            host: None,
+            host: Some(preview_hostname(&token)),
+            service_worker: false,
             fetch_dest: Some("iframe".into()),
         };
         let preview = build_response(&state, &request);
@@ -2022,7 +2136,8 @@ mod tests {
                 method: "GET".into(),
                 target: path.clone(),
                 range: Some("bytes=0-4".into()),
-                host: None,
+                host: Some(preview_hostname(&token)),
+                service_worker: false,
                 fetch_dest: Some("iframe".into()),
             };
             let preview = build_response(&state, &request);
@@ -2264,6 +2379,131 @@ mod tests {
     }
 
     #[test]
+    fn bundles_allow_raw_resources_but_enforce_host_scope_and_worker_policy() {
+        let base = non_temp_test_dir("bundle-policy");
+        let root = base.join("bundle");
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("index.html");
+        fs::write(&source, "<!doctype html><p>bundle</p>").unwrap();
+        fs::write(root.join("data.json"), "{\"ok\":true}").unwrap();
+        fs::write(root.join("worker.js"), "postMessage(1)").unwrap();
+        fs::write(base.join("outside.json"), "private").unwrap();
+        let state = test_state(&root, &base, "bundle-pane");
+        let token = state
+            .bundle_file_preview_token("bundle-pane", &source, &root)
+            .unwrap();
+        state.set_file_server(12345);
+        let root_relative = tauri::Url::parse(&format!(
+            "http://{}:12345/data.json",
+            preview_hostname(&token)
+        ))
+        .unwrap();
+        assert_eq!(
+            resolve_preview_url(&state, &root_relative).unwrap(),
+            fs::canonicalize(root.join("data.json")).unwrap()
+        );
+        let mut wrong_port = root_relative.clone();
+        wrong_port.set_port(Some(54321)).unwrap();
+        assert!(resolve_preview_url(&state, &wrong_port).is_err());
+        let source_url = tauri::Url::parse(&file_url(12345, &token, &source)).unwrap();
+        assert_eq!(
+            resolve_preview_url(&state, &source_url).unwrap(),
+            fs::canonicalize(&source).unwrap()
+        );
+        let mut request = RequestHead {
+            method: "GET".into(),
+            target: "/data.json".into(),
+            range: None,
+            host: Some(preview_hostname(&token)),
+            fetch_dest: Some("empty".into()),
+            service_worker: false,
+        };
+        let response = build_response(&state, &request);
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"{\"ok\":true}");
+        assert!(response.headers.contains(&(
+            "Content-Type".into(),
+            "application/json; charset=utf-8".into()
+        )));
+        request.target = "/worker.js".into();
+        request.fetch_dest = Some("worker".into());
+        let worker = build_response(&state, &request);
+        assert_eq!(worker.status, 200);
+        let csp = &worker
+            .headers
+            .iter()
+            .find(|(name, _)| name == "Content-Security-Policy")
+            .unwrap()
+            .1;
+        assert!(csp.contains("connect-src 'self' https: wss:"));
+        assert!(!csp.contains("sandbox"));
+        request.service_worker = true;
+        assert_eq!(build_response(&state, &request).status, 403);
+        request.service_worker = false;
+        request.target = "/../outside.json".into();
+        assert_eq!(build_response(&state, &request).status, 403);
+        request.target = url_path(0, &token, &source);
+        request.host = Some("127.0.0.1".into());
+        assert_eq!(build_response(&state, &request).status, 403);
+        request.host = Some(preview_hostname(&token));
+        request.target = format!("/{}{}", "f".repeat(64), source.display());
+        assert_eq!(build_response(&state, &request).status, 403);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_open_rejects_replaced_symlinks_and_special_files() {
+        use std::os::unix::fs::symlink;
+        let base = fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("qmux-safe-open-{}", std::process::id()));
+        fs::create_dir_all(base.join("bundle")).unwrap();
+        let source = base.join("bundle/data.txt");
+        fs::write(&source, "allowed").unwrap();
+        fs::write(base.join("outside.txt"), "outside").unwrap();
+        let canonical = fs::canonicalize(&source).unwrap();
+        assert!(open_authorized_file(&canonical).is_ok());
+        fs::remove_file(&source).unwrap();
+        symlink(base.join("outside.txt"), &source).unwrap();
+        assert!(open_authorized_file(&canonical).is_err());
+        fs::remove_file(&source).unwrap();
+        let fifo = std::ffi::CString::new(source.to_str().unwrap()).unwrap();
+        // SAFETY: fifo is a valid C path and the mode is a permission bitmask.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(open_authorized_file(&canonical).is_err());
+        fs::rename(base.join("bundle"), base.join("old-bundle")).unwrap();
+        symlink(&base, base.join("bundle")).unwrap();
+        assert!(open_authorized_file(&base.join("bundle/outside.txt")).is_err());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replaced_bundle_root_cannot_redirect_the_grant() {
+        use std::os::unix::fs::symlink;
+        let base = non_temp_test_dir("bundle-root-swap");
+        let root = base.join("bundle");
+        let outside = base.join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let source = root.join("index.html");
+        fs::write(&source, "allowed").unwrap();
+        fs::write(outside.join("secret.json"), "private").unwrap();
+        let state = test_state(&root, &base, "swap-pane");
+        let token = state
+            .bundle_file_preview_token("swap-pane", &source, &root)
+            .unwrap();
+        fs::rename(&root, base.join("old-bundle")).unwrap();
+        symlink(&outside, &root).unwrap();
+        assert!(
+            resolve_file_request_path(&state, &token, &root.join("secret.json"), Some("empty"))
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn strict_snapshot_token_cannot_inherit_local_pane_roots() {
         let base = non_temp_test_dir("strict-snapshot");
         let root = base.join("ws");
@@ -2281,15 +2521,15 @@ mod tests {
         let ordinary = state
             .exact_file_preview_token("strict-pane", &source)
             .unwrap();
-        assert_ne!(token, ordinary);
-        assert!(resolve_file_request_path(&state, &ordinary, &sibling, Some("script")).is_some());
+        assert_eq!(token, ordinary);
+        assert!(resolve_file_request_path(&state, &ordinary, &sibling, Some("script")).is_none());
         state.revoke_snapshot_preview(&fs::canonicalize(&source).unwrap());
         assert!(resolve_file_request_path(&state, &token, &source, None).is_none());
         let _ = fs::remove_dir_all(base);
     }
 
     #[test]
-    fn exact_preview_token_serves_typed_assets_but_not_sibling_documents() {
+    fn exact_preview_token_cannot_read_sibling_documents_or_typed_assets() {
         let base = non_temp_test_dir("inline-vis");
         let root = base.join("ws");
         let visuals = base.join("private-visuals");
@@ -2329,32 +2569,10 @@ mod tests {
         let (status, _) = http_get(info.port, &url_path(info.port, &token, &sibling), None);
         assert!(status.contains("403"), "status: {status}");
 
-        // An executable preview may load correctly typed subresources from its pane's
-        // roots, but the same paths remain forbidden as document or untyped requests.
-        let (head, body) = http_get_full_with_headers(
-            info.port,
-            &url_path(info.port, &token, &stylesheet),
-            None,
-            &[("Sec-Fetch-Dest", "style")],
-        );
-        assert!(head.starts_with("HTTP/1.1 200"), "head: {head}");
-        assert!(
-            head.contains("Access-Control-Allow-Origin: *"),
-            "head: {head}"
-        );
-        assert_eq!(body, b".card { color: green; }");
-        let (head, body) = http_get_full_with_headers(
-            info.port,
-            &url_path(info.port, &token, &script),
-            None,
-            &[("Sec-Fetch-Dest", "script")],
-        );
-        assert!(head.starts_with("HTTP/1.1 200"), "head: {head}");
-        assert_eq!(body, b"document.body.dataset.ready = 'true';");
         for (path, destination) in [
-            (&stylesheet, "document"),
-            (&stylesheet, "script"),
-            (&text, "style"),
+            (&stylesheet, "style"),
+            (&script, "script"),
+            (&text, "empty"),
         ] {
             let (head, _) = http_get_full_with_headers(
                 info.port,
@@ -2364,8 +2582,6 @@ mod tests {
             );
             assert!(head.starts_with("HTTP/1.1 403"), "head: {head}");
         }
-        let (status, _) = http_get(info.port, &url_path(info.port, &token, &stylesheet), None);
-        assert!(status.contains("403"), "status: {status}");
 
         let _ = std::fs::remove_dir_all(&base);
     }

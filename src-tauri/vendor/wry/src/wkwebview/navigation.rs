@@ -68,6 +68,13 @@ pub(crate) fn navigation_policy(
       return;
     };
 
+    // Downloads must obey the same URL policy as navigations. Otherwise an
+    // anchor with `download` bypasses the embedder's origin boundary.
+    if !(this.ivars().navigation_policy_function)(url.to_string()) {
+      (*handler).call((WKNavigationActionPolicy::Cancel,));
+      return;
+    }
+
     if should_download {
       let has_download_handler = this.ivars().has_download_handler;
       if has_download_handler {
@@ -76,11 +83,7 @@ pub(crate) fn navigation_policy(
         (*handler).call((WKNavigationActionPolicy::Cancel,));
       }
     } else {
-      let function = &this.ivars().navigation_policy_function;
-      match function(url.to_string()) {
-        true => (*handler).call((WKNavigationActionPolicy::Allow,)),
-        false => (*handler).call((WKNavigationActionPolicy::Cancel,)),
-      };
+      (*handler).call((WKNavigationActionPolicy::Allow,));
     }
   }
 }
@@ -93,6 +96,15 @@ pub(crate) fn navigation_policy_response(
   handler: &block2::Block<dyn Fn(WKNavigationResponsePolicy)>,
 ) {
   unsafe {
+    // Recheck the final response URL as well, including redirected downloads.
+    let Some(url) = response.response().URL().and_then(|url| url.absoluteString()) else {
+      (*handler).call((WKNavigationResponsePolicy::Cancel,));
+      return;
+    };
+    if !(this.ivars().navigation_policy_function)(url.to_string()) {
+      (*handler).call((WKNavigationResponsePolicy::Cancel,));
+      return;
+    }
     let can_show_mime_type = response.canShowMIMEType();
 
     if !can_show_mime_type {

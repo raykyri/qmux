@@ -36,7 +36,7 @@ export function browserOverlayUsesNativeHumanChild(
   state: BrowserOverlayState | undefined,
 ): boolean {
   return Boolean(
-    state?.open && !state.sandbox && state.url !== null,
+    state?.open && state.url !== null,
   );
 }
 

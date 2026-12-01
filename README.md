@@ -46,9 +46,9 @@ matching UI adapter on the frontend.
 - (Experimental) git worktree creation for launched agents, with configurable
   global, local `.qmux/`, or local `.claude/` storage, dirty-worktree checks,
   and a delete-or-keep prompt when closing worktree-backed panes.
-- (Experimental) A tab-bound, resizable browser panel. Token-gated local files
-  remain in a sandboxed preview (Markdown renders as styled HTML); normal URLs
-  display in the native browser.
+- (Experimental) A tab-bound, resizable native browser panel. Token-gated local
+  artifacts use isolated origins and sandboxed documents; Markdown renders as
+  styled HTML. Ordinary URLs use a separate browser policy.
 - macOS-only at this time. Linux support is planned for the future.
 
 ## Install
@@ -324,9 +324,16 @@ hosted view can show proposal status without a separate collaboration database.
   notification-only socket path and carry no pane action. Use `qmux send --help`
   for title, tone, sound, timeout, stdin, and delivery overrides. This is separate
   from the internal `qmux notify <event>` hook protocol above.
-- A loopback-only (`127.0.0.1`) HTTP server with per-pane random tokens backs
-  browser-overlay file targets. It serves only the requesting pane's group,
-  current directory, and agent worktree roots.
+- A loopback-only HTTP server backs local artifact previews. Each preview has
+  its own random `.localhost` origin and capability, with isolated browser storage.
+  Loose files grant access only to the opened file. Multi-file artifacts require
+  an explicit bundle root (`qmux open --bundle-root ./report ./report/index.html`);
+  every file in that bundle is readable by its scripts,
+  including external CDN scripts. Keep bundles separate from private project data.
+  Previews permit external HTTPS resources and HTTPS/WSS requests under normal
+  browser CORS rules. This is not a public-internet-only network boundary.
+  Service workers and navigation outside the preview's assigned origin are blocked.
+  Storage is not promised across app restarts.
 - Transcript tailing starts once an adapter binds a transcript path: Claude via
   `SessionStart`, Codex via an explicit `SessionStart` path or session-id lookup,
   OpenCode via qmux-managed JSONL, Pi via its observer extension and native

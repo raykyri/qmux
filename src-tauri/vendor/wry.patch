@@ -1,3 +1,52 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1460,10 +1460,22 @@
+   ///
+   /// - Panics if the provided handle was not supported or invalid.
+   /// - Panics on Linux, if [`gtk::init`] was not called in this thread.
+-  pub fn build<W: HasWindowHandle>(self, window: &'a W) -> Result<WebView> {
++  pub fn build<W: HasWindowHandle>(mut self, window: &'a W) -> Result<WebView> {
++    self.isolate_qmux_browser();
+     self.error?;
+ 
+     InnerWebView::new(window, self.attrs, self.platform_specific).map(|webview| WebView { webview })
++  }
++
++  // qmux's native browser children display untrusted documents. Tauri's
++  // channel-fetch command bypasses its ordinary remote ACL, so these children
++  // must have no native IPC transports at all, before their first document runs.
++  // Tauri-runtime-wry supplies the webview label as this builder's id.
++  fn isolate_qmux_browser(&mut self) {
++    if self.attrs.id.is_some_and(|id| id.starts_with("human-browser-")) {
++      self.attrs.ipc_handler = None;
++      self.attrs.custom_protocols.clear();
++    }
+   }
+ 
+   /// Consume the builder and create the [`WebView`] as a child window inside the provided [`HasWindowHandle`].
+@@ -1488,7 +1500,8 @@
+   ///
+   /// - Panics if the provided handle was not support or invalid.
+   /// - Panics on Linux, if [`gtk::init`] was not called in this thread.
+-  pub fn build_as_child<W: HasWindowHandle>(self, window: &'a W) -> Result<WebView> {
++  pub fn build_as_child<W: HasWindowHandle>(mut self, window: &'a W) -> Result<WebView> {
++    self.isolate_qmux_browser();
+     self.error?;
+ 
+     InnerWebView::new_as_child(window, self.attrs, self.platform_specific)
+@@ -1960,10 +1973,11 @@
+   target_os = "openbsd",
+ ))]
+ impl<'a> WebViewBuilderExtUnix<'a> for WebViewBuilder<'a> {
+-  fn build_gtk<W>(self, widget: &'a W) -> Result<WebView>
++  fn build_gtk<W>(mut self, widget: &'a W) -> Result<WebView>
+   where
+     W: gtk::prelude::IsA<gtk::Container>,
+   {
++    self.isolate_qmux_browser();
+     self.error?;
+ 
+     InnerWebView::new_gtk(widget, self.attrs, self.platform_specific)
 --- a/src/wkwebview/class/url_scheme_handler.rs
 +++ b/src/wkwebview/class/url_scheme_handler.rs
 @@ -5,13 +5,14 @@
@@ -550,7 +599,22 @@
      let suggested_filename = suggested_filename.to_string();
      let mut download_destination =
        dirs::download_dir().unwrap_or_else(|| current_dir().unwrap_or_default());
-@@ -92,8 +98,13 @@
+@@ -73,7 +79,13 @@
+ 
+     let started_fn = &this.ivars().started;
+     if let Some(started_fn) = started_fn {
+-      let mut started_fn = started_fn.borrow_mut();
++      // A native save panel runs a nested event loop. A second download may
++      // arrive while the first callback is still selecting its destination.
++      // Decline it rather than panicking across this Objective-C boundary.
++      let Ok(mut started_fn) = started_fn.try_borrow_mut() else {
++        (*completion_handler).call((null_mut(),));
++        return;
++      };
+       match started_fn(url.to_string(), &mut download_destination) {
+         true => {
+           let path = NSString::from_str(&download_destination.display().to_string());
+@@ -92,8 +104,13 @@
  
  pub(crate) fn download_did_finish(this: &WryDownloadDelegate, download: &WKDownload) {
    unsafe {
@@ -566,7 +630,7 @@
      if let Some(completed_fn) = this.ivars().completed.clone() {
        completed_fn(url.to_string(), None, true);
      }
-@@ -103,18 +114,23 @@
+@@ -103,18 +120,23 @@
  pub(crate) fn download_did_fail(
    this: &WryDownloadDelegate,
    download: &WKDownload,
@@ -615,7 +679,7 @@
  ) {
    if let Some(on_page_load) = &this.ivars().on_page_load_handler {
      on_page_load(PageLoadEvent::Finished);
-@@ -63,7 +63,10 @@
+@@ -63,8 +63,18 @@
        false
      };
      let request = action.request();
@@ -625,8 +689,45 @@
 +      return;
 +    };
  
++    // Downloads must obey the same URL policy as navigations. Otherwise an
++    // anchor with `download` bypasses the embedder's origin boundary.
++    if !(this.ivars().navigation_policy_function)(url.to_string()) {
++      (*handler).call((WKNavigationActionPolicy::Cancel,));
++      return;
++    }
++
      if should_download {
        let has_download_handler = this.ivars().has_download_handler;
+       if has_download_handler {
+@@ -73,11 +83,7 @@
+         (*handler).call((WKNavigationActionPolicy::Cancel,));
+       }
+     } else {
+-      let function = &this.ivars().navigation_policy_function;
+-      match function(url.to_string()) {
+-        true => (*handler).call((WKNavigationActionPolicy::Allow,)),
+-        false => (*handler).call((WKNavigationActionPolicy::Cancel,)),
+-      };
++      (*handler).call((WKNavigationActionPolicy::Allow,));
+     }
+   }
+ }
+@@ -90,6 +96,15 @@
+   handler: &block2::Block<dyn Fn(WKNavigationResponsePolicy)>,
+ ) {
+   unsafe {
++    // Recheck the final response URL as well, including redirected downloads.
++    let Some(url) = response.response().URL().and_then(|url| url.absoluteString()) else {
++      (*handler).call((WKNavigationResponsePolicy::Cancel,));
++      return;
++    };
++    if !(this.ivars().navigation_policy_function)(url.to_string()) {
++      (*handler).call((WKNavigationResponsePolicy::Cancel,));
++      return;
++    }
+     let can_show_mime_type = response.canShowMIMEType();
+ 
+     if !can_show_mime_type {
 --- a/src/wkwebview/drag_drop.rs
 +++ b/src/wkwebview/drag_drop.rs
 @@ -2,31 +2,37 @@

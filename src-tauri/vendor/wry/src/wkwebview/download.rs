@@ -79,7 +79,13 @@ pub(crate) fn download_policy(
 
     let started_fn = &this.ivars().started;
     if let Some(started_fn) = started_fn {
-      let mut started_fn = started_fn.borrow_mut();
+      // A native save panel runs a nested event loop. A second download may
+      // arrive while the first callback is still selecting its destination.
+      // Decline it rather than panicking across this Objective-C boundary.
+      let Ok(mut started_fn) = started_fn.try_borrow_mut() else {
+        (*completion_handler).call((null_mut(),));
+        return;
+      };
       match started_fn(url.to_string(), &mut download_destination) {
         true => {
           let path = NSString::from_str(&download_destination.display().to_string());

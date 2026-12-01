@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>Artifact compatibility fixture</title>
+<script>
+window.fixture = { done: false, errors: [] };
+const check = (condition, label) => { if (!condition) fixture.errors.push(label); };
+const rejected = async action => { try { await action(); return false; } catch { return true; } };
+const workerResult = url => new Promise((resolve, reject) => {
+  const worker = new Worker(url);
+  const timeout = setTimeout(() => { worker.terminate(); reject(new Error('worker timeout')); }, 4000);
+  worker.onmessage = event => { clearTimeout(timeout); worker.terminate(); resolve(event.data); };
+  worker.onerror = event => { clearTimeout(timeout); worker.terminate(); reject(new Error(event.message)); };
+});
+(async () => {
+  const mode = new URL(location.href).searchParams.get('case');
+  if (mode === 'seed') {
+    localStorage.setItem('artifact-secret', 'first');
+    sessionStorage.setItem('artifact-session', 'first');
+    check(localStorage.getItem('artifact-secret') === 'first', 'storage write');
+    document.cookie = 'qmux-wide=first; Domain=localhost; Path=/';
+  } else if (mode === 'isolated') {
+    check(localStorage.getItem('artifact-secret') === null, 'cross-artifact localStorage');
+    check(!document.cookie.includes('qmux-wide='), 'cross-artifact cookie');
+    check(sessionStorage.getItem('artifact-session') === null, 'cross-artifact sessionStorage');
+    check(await rejected(() => { document.domain = 'localhost'; }), 'document.domain relaxation');
+  } else if (mode === 'loose') {
+    const response = await fetch('./private.txt');
+    check(response.status === 403 || response.status === 404, 'loose file exposed sibling');
+  } else if (mode === 'bundle') {
+    check(localStorage.getItem('artifact-secret') === 'first', 'storage survives navigation');
+    check((await (await fetch('./data.json')).json()).answer === 42, 'raw JSON resource');
+    check((await import('./module.mjs')).default === 42, 'ES module resource');
+    check(new Function('return 42')() === 42, 'dynamic compilation');
+    await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]));
+    const blob = URL.createObjectURL(new Blob(['postMessage(42)'], { type: 'text/javascript' }));
+    check(await workerResult(blob) === 42, 'blob worker');
+    URL.revokeObjectURL(blob);
+    check(await workerResult('./worker.js') === 'blocked', 'file worker network CSP');
+    check(await rejected(() => fetch('http://127.0.0.1:' + location.port + '/forbidden', {mode:'no-cors'})), 'document network CSP');
+    check(await rejected(() => navigator.serviceWorker.register('./sw.js')), 'service worker registration');
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.open('artifact-fixture');
+      request.onsuccess = () => { request.result.close(); resolve(); };
+      request.onerror = () => reject(request.error);
+    });
+  } else throw new Error('unknown case');
+})().catch(error => fixture.errors.push(error.stack || String(error))).finally(() => fixture.done = true);
+</script>

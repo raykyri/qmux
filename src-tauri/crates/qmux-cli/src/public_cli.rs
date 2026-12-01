@@ -32,6 +32,9 @@ pub fn run(command: &str, args: Vec<String>) -> Result<bool, String> {
 
 fn group_help(command: &str) -> Option<&'static str> {
     match command {
+        "open" => Some(
+            "usage: qmux open [--bundle-root <directory>] <file|url>\n\nA loose file cannot read sibling files. --bundle-root explicitly grants the artifact read access to that directory; use a dedicated artifact directory. Remote opens support single files only.",
+        ),
         "workspace" => Some(
             "usage: qmux workspace <command>\n\n  list\n  get <workspace-id>\n  create [--name <name>] [--dir <path>]\n  rename <workspace-id> <name>",
         ),

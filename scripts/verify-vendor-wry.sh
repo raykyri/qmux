@@ -21,6 +21,7 @@ UPSTREAM_COMMIT="a5bf203a1c8dbb3583588382538d6521655222a8"
 
 # Source files that are intentionally modified relative to upstream.
 MODIFIED_FILES=(
+  "src/lib.rs"
   "src/wkwebview/class/url_scheme_handler.rs"
   "src/wkwebview/class/wry_web_view_parent.rs"
   "src/wkwebview/class/wry_web_view.rs"

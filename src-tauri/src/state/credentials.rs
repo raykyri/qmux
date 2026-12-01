@@ -34,7 +34,7 @@ impl AppState {
         pane_id: &str,
         path: &std::path::Path,
     ) -> Result<String, String> {
-        self.file_preview_token_with_policy(pane_id, path, true)
+        self.file_preview_token_with_policy(pane_id, path, None)
     }
 
     /// A snapshot capability never inherits the viewing pane's filesystem roots.
@@ -43,19 +43,37 @@ impl AppState {
         pane_id: &str,
         path: &std::path::Path,
     ) -> Result<String, String> {
-        self.file_preview_token_with_policy(pane_id, path, false)
+        self.file_preview_token_with_policy(pane_id, path, None)
+    }
+
+    /// Explicitly grant this artifact access to a bundle directory. The caller
+    /// must obtain the root from an authenticated open request, never page content.
+    pub fn bundle_file_preview_token(
+        &self,
+        pane_id: &str,
+        path: &std::path::Path,
+        root: &std::path::Path,
+    ) -> Result<String, String> {
+        let root = crate::file_server::resolve_under_roots(root, &self.pane_file_roots(pane_id))
+            .filter(|root| root.is_dir())
+            .ok_or("bundle root is outside this pane's preview folders or is not a directory")?;
+        let source = std::fs::canonicalize(path)
+            .ok()
+            .filter(|source| source.starts_with(&root))
+            .ok_or("artifact source is outside the bundle root")?;
+        self.file_preview_token_with_policy(pane_id, &source, Some(root))
     }
 
     fn file_preview_token_with_policy(
         &self,
         pane_id: &str,
         path: &std::path::Path,
-        allow_subresources: bool,
+        bundle_root: Option<std::path::PathBuf>,
     ) -> Result<String, String> {
         if !self.pane_exists(pane_id)? {
             return Err(format!("pane {pane_id} was not found"));
         }
-        self.mint_file_preview_token(pane_id, path, allow_subresources)
+        self.mint_file_preview_token(pane_id, path, bundle_root)
     }
 
     pub fn research_local_file_path(
@@ -88,8 +106,7 @@ impl AppState {
         if let Some(brain_dir) = crate::adapters::antigravity::antigravity_brain_dir() {
             preview_roots.push(brain_dir);
         }
-        if preview
-            && crate::file_server::resolve_under_roots(&canonical, &preview_roots).is_none()
+        if preview && crate::file_server::resolve_under_roots(&canonical, &preview_roots).is_none()
         {
             return Err("file is outside this research node's preview folders; use Reveal or Open with default app".to_string());
         }
@@ -109,7 +126,7 @@ impl AppState {
         let token = self.mint_file_preview_token(
             &format!("__research_node__:{node_id}"),
             &canonical,
-            false,
+            None,
         )?;
         Ok(crate::file_server::file_url(port, &token, &canonical))
     }
@@ -118,12 +135,20 @@ impl AppState {
         &self,
         pane_id: &str,
         path: &std::path::Path,
-        allow_subresources: bool,
+        bundle_root: Option<std::path::PathBuf>,
     ) -> Result<String, String> {
         let canonical = std::fs::canonicalize(path)
             .map_err(|err| format!("failed to resolve {}: {err}", path.display()))?;
         if !canonical.is_file() {
             return Err(format!("{} is not a file", canonical.display()));
+        }
+        // Recheck the final canonical source against the fixed grant, including
+        // when a filesystem writer replaces a component during grant creation.
+        if bundle_root
+            .as_ref()
+            .is_some_and(|root| !canonical.starts_with(root))
+        {
+            return Err("artifact source is outside the bundle root".to_string());
         }
         let mut tokens = self
             .inner
@@ -131,16 +156,13 @@ impl AppState {
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         if let Some(existing) = tokens.iter().find_map(|(token, (owner, source, assets))| {
-            (owner == pane_id && source == &canonical && *assets == allow_subresources)
+            (owner == pane_id && source == &canonical && *assets == bundle_root)
                 .then(|| token.clone())
         }) {
             return Ok(existing);
         }
         let token = random_token()?;
-        tokens.insert(
-            token.clone(),
-            (pane_id.to_string(), canonical, allow_subresources),
-        );
+        tokens.insert(token.clone(), (pane_id.to_string(), canonical, bundle_root));
         Ok(token)
     }
 
@@ -165,13 +187,31 @@ impl AppState {
         entry
     }
 
-    pub fn preview_token_allows_subresources(&self, token: &str) -> bool {
+    /// Returns only an explicitly granted bundle scope, never the pane roots.
+    pub fn preview_resource_scope(&self, token: &str) -> Option<std::path::PathBuf> {
         self.inner
             .exact_file_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(token)
-            .is_some_and(|(_, _, allow)| *allow)
+            .and_then(|(_, _, root)| root.clone())
+    }
+
+    /// Root-relative bundle resources are authorized by the same unguessable host.
+    pub fn preview_token_for_host(&self, host: &str) -> Option<String> {
+        self.inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find_map(|(token, (_, _, root))| {
+                (root.is_some() && crate::file_server::is_preview_host(host, token))
+                    .then(|| token.clone())
+            })
+    }
+
+    pub fn preview_token_allows_subresources(&self, token: &str) -> bool {
+        self.preview_resource_scope(token).is_some()
     }
 
     pub fn revoke_snapshot_preview(&self, path: &std::path::Path) {
@@ -179,7 +219,7 @@ impl AppState {
             .exact_file_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (_, source, allow)| *allow || source != path);
+            .retain(|_, (_, source, root)| root.is_some() || source != path);
     }
 
     /// Add one exact file to a pane's read-only preview capability. The caller

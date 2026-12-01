@@ -81,6 +81,19 @@ The modifications are:
    completion. Disposing a view during response delivery also suppresses
    subsequent callbacks.
 
+10. **Apply navigation policy to downloads and final responses**
+    (`navigation.rs`) — a download action no longer bypasses the embedder's URL
+    policy, and redirected response URLs are checked before display or download.
+    This preserves isolated artifact origin boundaries when exports are enabled.
+    `download.rs` declines reentrant destination callbacks while a native save
+    panel is open instead of panicking on an already-borrowed handler.
+
+11. **Remove native IPC from untrusted browser children** (`lib.rs`) — builders
+    whose Tauri label starts with `human-browser-` discard native message handlers
+    and custom protocol transports before creating the webview. This also blocks
+    Tauri's channel-fetch transport, which bypasses ordinary remote capability ACLs.
+    All supported builder entry points apply the gate.
+
 ## Verification
 
 Run `scripts/verify-vendor-wry.sh` to confirm that the vendored copy matches
