@@ -16,7 +16,7 @@ export type {
   DialogRootProps,
 } from "./Dialog";
 export { Input, NativeSelect, Textarea } from "./FormField";
-export { Menu, MenuItem } from "./Menu";
+export { Menu, MenuDivider, MenuItem, MenuSectionLabel, MenuShortcut } from "./Menu";
 export type { MenuItemProps, MenuProps } from "./Menu";
 export { Popover, PopoverPortal } from "./Popover";
 export type { PopoverProps } from "./Popover";

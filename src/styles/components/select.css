@@ -60,17 +60,14 @@
 
 .custom-select-popover {
   z-index: var(--z-select-popover);
-  gap: 2px;
   max-width: calc(100vw - 16px);
-  padding: 4px;
   overflow: hidden;
-  user-select: none;
 }
 
 .custom-select-options {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -92,7 +89,7 @@
   gap: 7px;
   padding: 4px 4px 7px;
   margin-bottom: 2px;
-  border-bottom: 1px solid var(--surface-divider);
+  border-bottom: 1px solid var(--menu-divider-bg);
   color: var(--text-secondary);
 }
 
@@ -103,33 +100,14 @@
 
 .custom-select-status {
   flex: none;
-  padding: 10px;
+  padding: 8px 10px;
   color: var(--text-secondary);
-  font-size: var(--fs-base);
+  font-size: calc(12.5px + var(--font-ui-size-offset));
   overflow-wrap: anywhere;
 }
 
-.custom-select-group-label {
-  padding: 7px 9px 4px;
-  color: var(--text-faint);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .custom-select-option {
-  min-height: var(--control-h-md);
-  gap: 10px;
   white-space: nowrap;
-}
-
-.custom-select-option.is-highlighted:not(:disabled) {
-  background: var(--popover-item-hover-bg);
-}
-
-.custom-select-option:disabled {
-  color: var(--text-disabled);
 }
 
 .custom-select-option span {
@@ -217,47 +195,25 @@
 
 .launcher-select-popover {
   z-index: var(--z-select-popover);
-  gap: 2px;
   width: max-content;
   max-width: calc(100vw - 24px);
-  padding: 4px;
-  user-select: none;
 }
 
 .launcher-select-item {
   flex-wrap: nowrap;
-  gap: 8px;
-  /* min-height lowered alongside the padding so the tighter top/bottom padding
-     actually shrinks the row instead of being held open by the 30px control height. */
-  min-height: 28px;
-  padding: 5px 10px;
-  border-color: transparent;
-  border-radius: var(--radius-sm);
   white-space: nowrap;
-}
-
-.launcher-select-item:disabled {
-  color: var(--text-secondary);
-  cursor: default;
-  opacity: 0.72;
 }
 
 .launcher-select-item-detail {
   margin-left: auto;
   padding-left: 14px;
-  color: var(--placeholder-color);
+  color: var(--text-muted);
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
 .launcher-select-item:disabled .launcher-select-item-detail {
   color: var(--status-attention-fg);
-}
-
-.launcher-select-separator {
-  height: 1px;
-  margin: 3px 4px;
-  background: var(--menu-divider-strong);
 }
 
 .launcher-select-item-label {
@@ -271,14 +227,14 @@
 }
 
 .launcher-select-submenu-trigger.is-open {
-  background: var(--popover-item-hover-bg);
+  background: var(--menu-item-hover-bg);
+  color: var(--menu-item-hover-fg);
+}
+
+.launcher-select-submenu-trigger.is-open svg {
+  color: var(--menu-item-hover-icon-fg);
 }
 
 .launcher-select-submenu-chevron {
   flex: 0 0 auto;
-  color: var(--text-secondary);
-}
-
-.launcher-select-item.is-danger {
-  color: var(--status-attention-fg);
 }

@@ -349,14 +349,8 @@
      ⋮ trigger, right-aligned (grows toward the pane center), width/height
      clamped to the right pane. left/top/max-height/max-width from inline style. */
   width: 220px;
-  gap: 2px;
   box-sizing: border-box;
-  padding: 4px;
   overflow-y: auto;
-}
-
-.composer-menu-item {
-  gap: 10px;
 }
 
 .composer-menu-item > svg {
@@ -369,7 +363,6 @@
   width: min(320px, calc(100vw - 24px));
   gap: 0;
   box-sizing: border-box;
-  padding: 4px;
   overflow: hidden;
 }
 
@@ -391,38 +384,38 @@
   color: var(--danger-fg-muted);
 }
 
-/* A row reads like a regular app menu item: uniform --control-h-md height, the
-   same hover fill, and a single --fs-base type size shared by the command token
-   and its summary — the token only distinguished by the mono face and accent
-   color, never a larger size. */
+/* A row reads like a regular app menu item: uniform compact height, the
+   same hover fill, and the shared menu type size — the token only
+   distinguished by the mono face and accent color, never a larger size. */
 .composer-slash-option {
   appearance: none;
   display: grid;
   grid-template-columns: auto minmax(76px, 132px) minmax(0, 1fr);
-  gap: 8px;
+  gap: 7px;
   align-items: center;
   width: 100%;
   min-width: 0;
-  min-height: var(--control-h-md);
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  min-height: 26px;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 5px;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--menu-item-fg);
   font-family: var(--font-ui);
-  font-size: var(--fs-base);
+  font-size: calc(12.5px + var(--font-ui-size-offset));
   text-align: left;
   cursor: pointer;
-  transition: background var(--transition-fast);
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .composer-slash-option.is-selected:not(:disabled),
 .composer-slash-option:hover:not(:disabled) {
-  background: var(--control-bg-hover);
+  background: var(--menu-item-hover-bg);
+  color: var(--menu-item-hover-fg);
 }
 
 .composer-slash-option:disabled {
-  color: var(--control-fg-muted);
+  color: var(--text-disabled);
   opacity: 0.55;
   cursor: not-allowed;
 }
@@ -430,7 +423,12 @@
 .composer-slash-icon {
   display: grid;
   place-items: center;
-  color: var(--text-muted);
+  color: var(--menu-item-icon-fg);
+}
+
+.composer-slash-option.is-selected:not(:disabled) .composer-slash-icon,
+.composer-slash-option:hover:not(:disabled) .composer-slash-icon {
+  color: var(--menu-item-hover-icon-fg);
 }
 
 .composer-slash-token {
@@ -457,20 +455,12 @@
   text-overflow: ellipsis;
 }
 
-.composer-menu-label {
-  padding: 4px 10px 2px;
-  color: var(--text-muted);
-  font-size: calc(10px + var(--font-ui-size-offset));
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 /* Recent-message rows truncate to a single line; the full text is in the title. */
 .composer-menu-recent {
   display: block;
   max-width: none;
   min-height: 0;
-  padding: 5px 10px;
+  padding: 4px 7px;
   overflow: hidden;
   color: var(--control-fg-muted);
   text-overflow: ellipsis;
@@ -478,7 +468,7 @@
 }
 
 .composer-menu-recent:hover:not(:disabled) {
-  color: var(--text-strong);
+  color: var(--menu-item-hover-fg);
 }
 
 /* Stack the session title over its gray last-modified subtext as plain block
@@ -488,10 +478,18 @@
 .turn-pane-session-list .turn-pane-session-menu-item.session-menu-item {
   display: block;
   width: 100%;
-  min-height: 48px;
-  padding: 7px 10px;
+  min-height: 44px;
+  padding: 5px 7px;
   overflow: hidden;
   text-align: left;
+}
+
+.session-menu-item.is-active {
+  background: var(--menu-item-selected-bg);
+}
+
+.session-menu-item.is-active:hover:not(:disabled) {
+  background: var(--menu-item-hover-bg);
 }
 
 .session-menu-title {
@@ -499,8 +497,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.35;
-  color: var(--text-primary);
+  line-height: 1.3;
+  color: var(--menu-item-fg);
+}
+
+.session-menu-item:hover:not(:disabled) .session-menu-title,
+.session-menu-item:focus-visible:not(:disabled) .session-menu-title {
+  color: var(--menu-item-hover-fg);
 }
 
 .session-menu-item.is-active .session-menu-title {
@@ -509,7 +512,7 @@
 
 .session-menu-meta {
   display: block;
-  margin-top: 3px;
+  margin-top: 2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -629,17 +632,8 @@
 .wait-target-popover {
   /* Same placement rules as .composer-menu-popover (upward, right-aligned, pane-clamped). */
   width: 260px;
-  gap: 2px;
   box-sizing: border-box;
-  padding: 4px;
   overflow-y: auto;
-}
-
-.wait-target-placeholder {
-  color: var(--control-fg-muted);
-  font-size: var(--fs-sm);
-  letter-spacing: 0;
-  text-transform: none;
 }
 
 .wait-target-item {
@@ -648,9 +642,9 @@
   grid-template-columns: 10px minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-items: center;
-  column-gap: 8px;
+  column-gap: 7px;
   min-height: 0;
-  padding: 7px 10px;
+  padding: 5px 7px;
 }
 
 .wait-target-status-dot {
@@ -670,14 +664,19 @@
 }
 
 .wait-target-title {
-  color: var(--text-primary);
-  font-size: var(--fs-base);
+  color: var(--menu-item-fg);
+  font-size: inherit;
+}
+
+.wait-target-item:hover:not(:disabled) .wait-target-title,
+.wait-target-item:focus-visible:not(:disabled) .wait-target-title {
+  color: var(--menu-item-hover-fg);
 }
 
 .wait-target-status {
   margin-top: 2px;
   color: var(--text-muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
 }
 
 /* Nudge the enter (↵) glyph down 1px so it sits optically centered next to ⌘. */

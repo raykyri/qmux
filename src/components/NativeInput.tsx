@@ -1628,7 +1628,7 @@ export default function NativeInput({
               ? createPortal(
                   <Menu
                     ref={menuPopoverRef}
-                    className="popover-surface composer-menu-popover"
+                    className="composer-menu-popover"
                     role="menu"
                     style={menuPos ?? { left: -9999, top: -9999 }}
                   >

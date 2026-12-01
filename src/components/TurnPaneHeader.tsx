@@ -2,7 +2,7 @@ import {
   Globe,
   Maximize2,
   Minimize2,
-  ChevronDown,
+  History,
   Paperclip,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -211,7 +211,7 @@ export default function TurnPaneHeader({
             }
           }}
         >
-          <ChevronDown size={14} aria-hidden="true" />
+          <History size={14} aria-hidden="true" />
         </Button>
       ) : null}
       {sessionMenuOpen

@@ -144,7 +144,9 @@ export default function ResearchFolderSwitcher({
                       <span className="research-folder-item-name">{folderName(folder)}</span>
                       <span className="research-folder-path">{folder.dir}</span>
                     </span>
-                    {scope === folder.id ? <Check size={13} aria-hidden="true" /> : null}
+                    {scope === folder.id ? (
+                      <Check size={13} className="menu-item-check" aria-hidden="true" />
+                    ) : null}
                     <span className="research-folder-count">{treeCounts.get(folder.id) ?? 0}</span>
                   </MenuItem>
                 ))
@@ -212,7 +214,8 @@ export default function ResearchFolderSwitcher({
                 <MenuItem
                   type="button"
                   role="menuitem"
-                  className="research-folder-item is-remove"
+                  tone="danger"
+                  className="research-folder-item"
                   onClick={() => {
                     close();
                     onRemoveFolder(scopedFolder);

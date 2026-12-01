@@ -5125,7 +5125,9 @@ function ResearchDocument({
                         type="button"
                         role="menuitemradio"
                         aria-checked={followupMode === option.mode}
-                        className="menu-item menu-item--compact research-followup-mode-item"
+                        className={`menu-item research-followup-mode-item${
+                          followupMode === option.mode ? " is-selected" : ""
+                        }`}
                         onClick={() => {
                           setFollowupMode(option.mode);
                           setModeMenuOpen(false);
@@ -5133,7 +5135,9 @@ function ResearchDocument({
                         }}
                       >
                         <span className="research-followup-mode-check" aria-hidden="true">
-                          {followupMode === option.mode ? <Check size={12} /> : null}
+                          {followupMode === option.mode ? (
+                            <Check size={12} className="menu-item-check" />
+                          ) : null}
                         </span>
                         <span className="research-followup-mode-label">{option.label}</span>
                         {option.shortcut ? (

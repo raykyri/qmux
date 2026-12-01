@@ -472,47 +472,6 @@
   overflow-y: auto;
 }
 
-.research-folder-menu-separator {
-  height: 1px;
-  margin: 4px 4px;
-  background: var(--surface-border-subtle);
-}
-
-.research-folder-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 28px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--radius-md);
-  color: var(--control-fg-muted);
-  font-size: calc(13px + var(--turn-font-delta, 0px) + var(--font-ui-size-offset));
-  text-align: left;
-  background: transparent;
-}
-
-.research-folder-item:hover:not(:disabled) {
-  color: var(--text-interactive);
-  background: var(--surface-fill-hover);
-}
-
-.research-folder-item:disabled {
-  color: var(--text-dim);
-  opacity: 1;
-}
-
-.research-folder-item svg {
-  flex: none;
-  color: var(--text-subtle);
-}
-
-.research-folder-item.is-selected,
-.research-folder-item.is-selected svg {
-  color: var(--text-interactive);
-}
-
 .research-folder-item-name {
   flex: 1;
   min-width: 0;
@@ -537,7 +496,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--placeholder-color);
-  font-size: calc(12px + var(--turn-font-delta, 0px) + var(--font-ui-size-offset));
+  font-size: calc(11.5px + var(--turn-font-delta, 0px) + var(--font-ui-size-offset));
   font-weight: 400;
   line-height: 1;
   padding-block: 0.1em;
@@ -550,11 +509,6 @@
 .research-folder-trigger:hover .research-folder-path,
 .research-folder-trigger[aria-expanded="true"] .research-folder-path {
   color: var(--text-subtle);
-}
-
-.research-folder-item.is-remove:hover,
-.research-folder-item.is-remove:hover svg {
-  color: var(--status-failed-fg);
 }
 
 .research-placeholder {
@@ -1556,22 +1510,15 @@
 
 .research-followup-mode-menu {
   width: 240px;
-  gap: 2px;
   box-sizing: border-box;
-  padding: 4px;
-}
-
-.research-followup-mode-item {
-  gap: 6px;
-  font-size: var(--fs-sm);
 }
 
 /* Fixed gutter so both labels align whether or not the row is the current
    mode. */
 .research-followup-mode-check {
   display: inline-flex;
-  width: 12px;
-  min-width: 12px;
+  width: 14px;
+  min-width: 14px;
   align-items: center;
   justify-content: center;
   color: var(--accent-color);

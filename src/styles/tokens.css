@@ -320,9 +320,32 @@
 
   --popover-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
   --dialog-shadow: 0 22px 70px rgba(0, 0, 0, 0.5);
-  --context-menu-shadow:
-    0 0 0 0.5px rgba(0, 0, 0, 0.45),
-    0 12px 32px rgba(0, 0, 0, 0.3);
+
+  /* Unified menu system (Precision Recessed / native macOS). */
+  --menu-surface-bg: color-mix(in srgb, var(--popover-bg) 90%, transparent);
+  --menu-surface-border: rgba(255, 255, 255, 0.11);
+  --menu-surface-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.6),
+    0 14px 36px rgba(0, 0, 0, 0.48);
+  --menu-item-fg: var(--text-body-soft);
+  --menu-item-icon-fg: var(--text-subtle);
+  --menu-item-hover-bg: rgba(255, 255, 255, 0.1);
+  --menu-item-hover-fg: var(--text-max);
+  --menu-item-hover-icon-fg: var(--text-max);
+  --menu-item-selected-bg: rgba(255, 255, 255, 0.055);
+  --menu-item-selected-fg: var(--text-max);
+  --menu-item-danger-fg: var(--danger-fg-muted);
+  --menu-item-danger-icon-fg: var(--danger-fg-muted);
+  --menu-item-danger-hover-bg: rgba(224, 121, 109, 0.18);
+  --menu-item-danger-hover-fg: var(--danger-fg-strong);
+  --menu-divider-bg: rgba(255, 255, 255, 0.09);
+  --menu-section-fg: var(--text-subtle);
+  --menu-keycap-fg: var(--text-tertiary);
+  --menu-keycap-border: rgba(255, 255, 255, 0.14);
+  --menu-keycap-bg: rgba(255, 255, 255, 0.04);
+  --menu-keycap-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.25);
+  --context-menu-shadow: var(--menu-surface-shadow);
   /* Generic elevation steps for floating chrome that is not a popover/dialog. */
   --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
@@ -384,8 +407,8 @@
   --popover-bg: #1d2224;
   --content-card-bg: #1d2224;
   --content-inset-bg: #15191b;
-  --context-menu-bg: var(--pane-hover-bg);
-  --popover-item-hover-bg: var(--pane-tab-hover-bg);
+  --context-menu-bg: var(--menu-surface-bg);
+  --popover-item-hover-bg: var(--menu-item-hover-bg);
   --chrome-header-bg: #14171a;
   --pane-hover-bg: #1b1f21;
   --pane-tab-hover-bg: var(--pane-hover-bg);
@@ -460,8 +483,8 @@
   --popover-bg: var(--field-bg);
   --content-card-bg: #222120;
   --content-inset-bg: #1d1c19;
-  --context-menu-bg: #23221f;
-  --popover-item-hover-bg: var(--pane-tab-hover-bg);
+  --context-menu-bg: var(--menu-surface-bg);
+  --popover-item-hover-bg: var(--menu-item-hover-bg);
   --chrome-header-bg: #171716;
   --pane-hover-bg: #23211f;
   --pane-tab-hover-bg: var(--right-pane-bg);
@@ -657,9 +680,32 @@
 
   --popover-shadow: 0 10px 28px rgba(20, 24, 26, 0.16);
   --dialog-shadow: 0 22px 70px rgba(20, 24, 26, 0.22);
-  --context-menu-shadow:
-    0 0 0 0.5px rgba(20, 24, 26, 0.14),
-    0 12px 32px rgba(20, 24, 26, 0.14);
+
+  /* Unified menu system (Precision Recessed / native macOS — light). */
+  --menu-surface-bg: color-mix(in srgb, var(--popover-bg) 92%, transparent);
+  --menu-surface-border: rgba(20, 24, 26, 0.12);
+  --menu-surface-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.8),
+    0 4px 10px rgba(20, 24, 26, 0.08),
+    0 14px 32px rgba(20, 24, 26, 0.14);
+  --menu-item-fg: var(--text-body-soft);
+  --menu-item-icon-fg: var(--text-subtle);
+  --menu-item-hover-bg: rgba(0, 0, 0, 0.07);
+  --menu-item-hover-fg: var(--text-max);
+  --menu-item-hover-icon-fg: var(--text-max);
+  --menu-item-selected-bg: rgba(0, 0, 0, 0.04);
+  --menu-item-selected-fg: var(--text-max);
+  --menu-item-danger-fg: var(--danger-fg-muted);
+  --menu-item-danger-icon-fg: var(--danger-fg-muted);
+  --menu-item-danger-hover-bg: rgba(181, 72, 74, 0.12);
+  --menu-item-danger-hover-fg: var(--danger-fg-strong);
+  --menu-divider-bg: rgba(0, 0, 0, 0.08);
+  --menu-section-fg: var(--text-subtle);
+  --menu-keycap-fg: var(--text-tertiary);
+  --menu-keycap-border: rgba(0, 0, 0, 0.14);
+  --menu-keycap-bg: rgba(0, 0, 0, 0.03);
+  --menu-keycap-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.08);
+  --context-menu-shadow: var(--menu-surface-shadow);
   --shadow-sm: 0 4px 12px rgba(20, 24, 26, 0.12);
   --shadow-md: 0 8px 24px rgba(20, 24, 26, 0.16);
   --shadow-lg: 0 18px 48px rgba(20, 24, 26, 0.18);
@@ -687,8 +733,8 @@
   --popover-bg: #ffffff;
   --content-card-bg: #ffffff;
   --content-inset-bg: #f1f3f2;
-  --context-menu-bg: var(--popover-bg);
-  --popover-item-hover-bg: var(--pane-tab-hover-bg);
+  --context-menu-bg: var(--menu-surface-bg);
+  --popover-item-hover-bg: var(--menu-item-hover-bg);
   --chrome-header-bg: #f1f3f2;
   --pane-hover-bg: #eaedec;
   --pane-tab-hover-bg: var(--pane-hover-bg);
@@ -760,8 +806,8 @@
   --popover-bg: var(--field-bg);
   --content-card-bg: #ffffff;
   --content-inset-bg: #f2efeb;
-  --context-menu-bg: #f1ede8;
-  --popover-item-hover-bg: var(--pane-tab-hover-bg);
+  --context-menu-bg: var(--menu-surface-bg);
+  --popover-item-hover-bg: var(--menu-item-hover-bg);
   --chrome-header-bg: #f4f2ef;
   --pane-hover-bg: #ece8e3;
   --pane-tab-hover-bg: var(--right-pane-bg);

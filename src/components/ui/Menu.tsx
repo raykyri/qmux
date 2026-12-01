@@ -112,3 +112,21 @@ export const MenuItem = forwardRef<HTMLButtonElement, MenuItemProps>(function Me
     />
   );
 });
+
+export function MenuDivider({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return <div {...props} role="separator" className={classNames("menu-divider", className)} />;
+}
+
+export function MenuSectionLabel({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      {...props}
+      role={props.role ?? "presentation"}
+      className={classNames("menu-section-label", className)}
+    />
+  );
+}
+
+export function MenuShortcut({ className, ...props }: HTMLAttributes<HTMLElement>) {
+  return <kbd {...props} className={classNames("menu-shortcut", className)} />;
+}

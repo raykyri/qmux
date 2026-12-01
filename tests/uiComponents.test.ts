@@ -11,7 +11,10 @@ import {
   DialogBackdrop,
   Input,
   Menu,
+  MenuDivider,
   MenuItem,
+  MenuSectionLabel,
+  MenuShortcut,
   NativeSelect,
   Select,
   Textarea,
@@ -90,11 +93,27 @@ test("dialog and menu composition applies accessible shared structure", () => {
   assert.match(dialog, /class="confirm-dialog-actions"/);
 
   const menu = renderToStaticMarkup(
-    createElement(Menu, null, createElement(MenuItem, { selected: true }, "Selected")),
+    createElement(
+      Menu,
+      null,
+      createElement(MenuSectionLabel, null, "Actions"),
+      createElement(
+        MenuItem,
+        { selected: true },
+        "Selected",
+        createElement(MenuShortcut, null, "⌘O"),
+      ),
+      createElement(MenuDivider, null),
+      createElement(MenuItem, { tone: "danger" }, "Delete"),
+    ),
   );
   assert.match(menu, /class="popover-surface popover-surface--context"/);
   assert.match(menu, /role="menu"/);
+  assert.match(menu, /class="menu-section-label"/);
   assert.match(menu, /class="menu-item is-selected"/);
+  assert.match(menu, /<kbd class="menu-shortcut">⌘O<\/kbd>/);
+  assert.match(menu, /role="separator" class="menu-divider"/);
+  assert.match(menu, /class="menu-item is-danger"/);
 });
 
 test("listbox navigation skips disabled options and wraps", () => {
@@ -254,4 +273,44 @@ test("the checkbox box recipe lives in primitives, not in the feature sheets", (
   assert.match(taskList[1], /--checkbox-size: 13px/);
   assert.match(taskList[1], /vertical-align: -2px/);
   assert.match(taskList[1], /cursor: default/);
+});
+
+test("the unified Precision Recessed menu system lives in tokens and primitives", () => {
+  const stylesDirectory = join(import.meta.dirname, "..", "src", "styles");
+  const tokens = readFileSync(join(stylesDirectory, "tokens.css"), "utf8");
+  const primitives = readFileSync(join(stylesDirectory, "primitives.css"), "utf8");
+  const selectCss = readFileSync(join(stylesDirectory, "components", "select.css"), "utf8");
+  const shellCss = readFileSync(join(stylesDirectory, "features", "shell.css"), "utf8");
+  const researchCss = readFileSync(join(stylesDirectory, "features", "research.css"), "utf8");
+  const turnPaneCss = readFileSync(join(stylesDirectory, "features", "turn-pane.css"), "utf8");
+
+  // Surface, item, divider, section label, and tactile keycap tokens are defined once.
+  for (const token of [
+    "--menu-surface-bg",
+    "--menu-surface-border",
+    "--menu-surface-shadow",
+    "--menu-item-hover-bg",
+    "--menu-item-selected-bg",
+    "--menu-item-danger-hover-bg",
+    "--menu-divider-bg",
+    "--menu-keycap-border",
+  ]) {
+    assert.ok(tokens.includes(`${token}:`), `tokens.css must declare ${token}`);
+  }
+
+  // Primitives declare the single Option B surface, compact 26px row, inset dividers,
+  // uppercase section labels, and tactile keycaps.
+  assert.match(primitives, /\.popover-surface\s*\{[^}]*backdrop-filter:\s*blur\(18px\)/s);
+  assert.match(primitives, /\.menu-item\s*\{[^}]*min-height:\s*26px[^}]*border-radius:\s*5px/s);
+  assert.match(primitives, /\.menu-divider,\s*\.context-menu-divider,\s*\.composer-menu-divider,\s*\.launcher-select-separator,\s*\.research-folder-menu-separator/s);
+  assert.match(primitives, /\.menu-section-label,\s*\.custom-select-group-label,\s*\.turn-pane-session-menu-label,\s*\.composer-menu-label,\s*\.settings-remote-add-menu-label/s);
+  assert.match(primitives, /\.menu-shortcut,\s*\.context-menu-shortcut,\s*\.menu-item \.shortcut-hint/s);
+
+  // Feature and component sheets do not re-declare drifted dividers or section labels.
+  assert.doesNotMatch(selectCss, /\.launcher-select-separator\s*\{/);
+  assert.doesNotMatch(selectCss, /\.custom-select-group-label\s*\{/);
+  assert.doesNotMatch(shellCss, /\.context-menu-divider\s*\{/);
+  assert.doesNotMatch(shellCss, /\.settings-remote-add-menu-label\s*\{/);
+  assert.doesNotMatch(researchCss, /\.research-folder-menu-separator\s*\{/);
+  assert.doesNotMatch(turnPaneCss, /\.turn-pane-session-menu-label\s*\{/);
 });

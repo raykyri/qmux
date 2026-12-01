@@ -206,6 +206,7 @@ export default function Select({
                       disabled={option.disabled}
                       className={classNames(
                         "custom-select-option",
+                        selected && "is-selected",
                         index === listbox.activeIndex && "is-highlighted",
                       )}
                       onMouseDown={(event) => event.preventDefault()}
@@ -216,7 +217,9 @@ export default function Select({
                       onClick={() => listbox.chooseIndex(index)}
                     >
                       <span>{option.label}</span>
-                      {selected ? <Check size={15} aria-hidden="true" /> : null}
+                      {selected ? (
+                        <Check size={14} className="menu-item-check" aria-hidden="true" />
+                      ) : null}
                     </Button>
                   );
                 });

@@ -1,3 +1,4 @@
+import { Check, Copy, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import RemotePreviewStatus from "../RemotePreviewStatus";
 import LinkContextMenu from "../LinkContextMenu";
 import { useLayoutEffect, useState } from "react";
@@ -9,7 +10,10 @@ import {
   DialogTitle,
   Input,
   Menu,
+  MenuDivider,
   MenuItem,
+  MenuSectionLabel,
+  MenuShortcut,
   Keycaps,
   NativeSelect,
   SegmentedControl,
@@ -313,11 +317,33 @@ export default function ComponentCatalog() {
         </section>
         <section style={sectionStyle}>
           <h2 style={{ margin: 0 }}>Menu</h2>
-          <Menu autoFocusFirst={false} style={{ position: "relative" }}>
-            <MenuItem>Open</MenuItem>
-            <MenuItem selected>Selected</MenuItem>
-            <MenuItem tone="danger">Delete</MenuItem>
-            <MenuItem disabled>Disabled</MenuItem>
+          <Menu autoFocusFirst={false} style={{ position: "relative", width: 248 }}>
+            <MenuSectionLabel>Actions</MenuSectionLabel>
+            <MenuItem>
+              <FolderOpen size={14} aria-hidden="true" />
+              <span>Open</span>
+              <MenuShortcut>⌘O</MenuShortcut>
+            </MenuItem>
+            <MenuItem selected>
+              <Check size={14} className="menu-item-check" aria-hidden="true" />
+              <span>Selected</span>
+              <MenuShortcut>⌘S</MenuShortcut>
+            </MenuItem>
+            <MenuItem>
+              <Pencil size={14} aria-hidden="true" />
+              <span>Rename</span>
+              <MenuShortcut>R</MenuShortcut>
+            </MenuItem>
+            <MenuItem disabled>
+              <Copy size={14} aria-hidden="true" />
+              <span>Disabled</span>
+            </MenuItem>
+            <MenuDivider />
+            <MenuItem tone="danger">
+              <Trash2 size={14} aria-hidden="true" />
+              <span>Delete</span>
+              <MenuShortcut>⌘W</MenuShortcut>
+            </MenuItem>
           </Menu>
         </section>
         <section style={sectionStyle}>

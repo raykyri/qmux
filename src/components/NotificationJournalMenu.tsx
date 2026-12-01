@@ -1,4 +1,4 @@
-import { Bell } from "lucide-react";
+import { Bell, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
@@ -206,12 +206,13 @@ export default function NotificationJournalMenu({
                           {formatShortRelativeTime(entry.createdAt, now)}
                         </time>
                         <Button
-                          variant="link"
+                          variant="icon"
                           className="notification-journal-clear"
                           aria-label={`Clear ${entry.title}`}
+                          title="Clear notification"
                           onClick={() => void clearEntry(entry)}
                         >
-                          Clear
+                          <X size={13} aria-hidden="true" />
                         </Button>
                       </div>
                       <p className="notification-journal-item-body">{entry.body}</p>

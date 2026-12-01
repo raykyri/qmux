@@ -443,9 +443,7 @@
 }
 
 .sidebar-new-menu {
-  padding: 4px;
   overflow-y: auto;
-  font-size: calc(13.5px + var(--font-ui-size-offset));
 }
 
 /* Reopens the collapsed left sidebar. Sits just right of the macOS traffic
@@ -1317,9 +1315,6 @@
   width: min(320px, calc(100vw - 16px));
   max-height: calc(100vh - 16px);
   overflow: auto;
-  padding: 6px;
-  color: var(--text-body-soft);
-  font-size: calc(13.5px + var(--font-ui-size-offset));
   user-select: text;
 }
 
@@ -1391,9 +1386,9 @@
 }
 
 .pane-context-actions {
-  margin-top: 6px;
+  margin-top: 4px;
   padding-top: 4px;
-  border-top: 0.5px solid var(--surface-border-default);
+  border-top: 1px solid var(--menu-divider-bg);
   user-select: none;
 }
 
@@ -1409,19 +1404,20 @@
   grid-template-columns: 16px minmax(0, 1fr);
   align-items: center;
   justify-content: start;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
-  min-height: 28px;
+  min-height: 26px;
   min-width: 0;
-  padding: 5px 8px;
+  padding: 3px 7px;
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--text-body-soft);
+  color: var(--menu-item-fg);
   font-size: inherit;
-  line-height: 1.2;
+  line-height: 1.25;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
 }
 
 .pane-context-actions button.context-menu-has-shortcut,
@@ -1433,27 +1429,37 @@
 .pane-context-actions button:focus-visible:not(:disabled),
 .group-context-actions button:hover:not(:disabled),
 .group-context-actions button:focus-visible:not(:disabled) {
-  background: var(--surface-fill-medium);
-  color: var(--text-max);
+  background: var(--menu-item-hover-bg);
+  color: var(--menu-item-hover-fg);
   outline: none;
   box-shadow: none;
 }
 
+.pane-context-actions button:focus-visible:not(:disabled),
+.group-context-actions button:focus-visible:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
 .pane-context-actions button:disabled,
 .group-context-actions button:disabled {
-  opacity: 0.4;
+  color: var(--text-disabled);
+  opacity: 0.55;
   cursor: default;
 }
 
+.pane-context-actions button:disabled svg,
+.group-context-actions button:disabled svg {
+  color: var(--text-disabled);
+}
+
 /* Action menus reuse the .pane-context-menu chrome but hold buttons rather
-   than copyable details, so they tighten the padding and drop text selection.
-   They tie with .pane-context-menu on specificity and must stay after it in
-   this file to win the cascade. */
+   than copyable details, so they drop text selection. They tie with
+   .pane-context-menu on specificity and must stay after it in this file to
+   win the cascade. */
 .group-context-menu,
 .research-sidebar-menu,
 .research-followup-menu,
 .settings-context-menu {
-  padding: 4px;
   user-select: none;
 }
 
@@ -1484,17 +1490,27 @@
   padding: 0;
 }
 
-.context-menu-divider {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--surface-border-default);
+.pane-context-actions .context-menu-danger,
+.group-context-actions .context-menu-danger {
+  color: var(--menu-item-danger-fg);
+}
+
+.pane-context-actions .context-menu-danger svg,
+.group-context-actions .context-menu-danger svg {
+  color: var(--menu-item-danger-icon-fg);
 }
 
 .pane-context-actions .context-menu-danger:hover:not(:disabled),
 .pane-context-actions .context-menu-danger:focus-visible:not(:disabled),
 .group-context-actions .context-menu-danger:hover:not(:disabled),
 .group-context-actions .context-menu-danger:focus-visible:not(:disabled) {
-  background: var(--surface-fill-medium);
+  background: var(--menu-item-danger-hover-bg);
+  color: var(--menu-item-danger-hover-fg);
+}
+
+.pane-context-actions .context-menu-danger:focus-visible:not(:disabled),
+.group-context-actions .context-menu-danger:focus-visible:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--danger-focus-ring);
 }
 
 .pane-context-actions .context-menu-danger:hover:not(:disabled) span,
@@ -1505,12 +1521,21 @@
 .pane-context-actions .context-menu-danger:focus-visible:not(:disabled) svg,
 .group-context-actions .context-menu-danger:hover:not(:disabled) svg,
 .group-context-actions .context-menu-danger:focus-visible:not(:disabled) svg {
-  color: var(--danger-fg-strong);
+  color: var(--menu-item-danger-hover-fg);
 }
 
 .pane-context-actions svg,
 .group-context-actions svg {
   justify-self: center;
+  color: var(--menu-item-icon-fg);
+  transition: color var(--transition-fast);
+}
+
+.pane-context-actions button:hover:not(:disabled) svg,
+.pane-context-actions button:focus-visible:not(:disabled) svg,
+.group-context-actions button:hover:not(:disabled) svg,
+.group-context-actions button:focus-visible:not(:disabled) svg {
+  color: var(--menu-item-hover-icon-fg);
 }
 
 .pane-context-actions span,
@@ -1519,30 +1544,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.context-menu-shortcut {
-  min-width: 0;
-  color: var(--text-muted);
-  font: inherit;
-  white-space: nowrap;
-}
-
-.context-menu-shortcut.is-keycap {
-  display: inline-grid;
-  min-width: 17px;
-  height: 17px;
-  place-items: center;
-  justify-self: end;
-  padding: 0 4px;
-  border: 1px solid var(--control-border-hover);
-  border-radius: var(--radius-sm);
-  color: var(--text-tertiary);
-  font-size: calc(10px + var(--font-ui-size-offset));
-  font-weight: 600;
-  line-height: 1;
-  background: var(--surface-fill-faint);
-  box-shadow: inset 0 -1px 0 var(--surface-border-faint);
 }
 
 .context-menu-shortcut-options {
@@ -2074,9 +2075,7 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
   flex-direction: column;
   width: 300px;
   max-height: 210px;
-  padding: 6px;
   overflow-y: auto;
-  box-shadow: var(--popover-shadow);
 }
 
 .global-task-launcher-queue-menu .menu-item {
@@ -2592,17 +2591,6 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
   right: 0;
   z-index: var(--z-context-menu);
   width: min(280px, calc(100vw - 32px));
-  padding: 4px;
-  /* Buttons inherit this; without it they take the 16px UA default. */
-  color: var(--text-body-soft);
-  font-size: calc(13.5px + var(--font-ui-size-offset));
-  user-select: none;
-}
-
-.settings-remote-add-menu-label {
-  padding: 5px 8px 3px;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
 }
 
 .settings-remote-add-menu-aliases {

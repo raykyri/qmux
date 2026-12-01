@@ -229,6 +229,7 @@ export function LauncherSelect({
                     className={classNames(
                       "launcher-select-item",
                       option.tone && `is-${option.tone}`,
+                      selectedOption && "is-selected",
                       index === listbox.activeIndex && "is-highlighted",
                     )}
                     onMouseDown={(event) => event.preventDefault()}
@@ -412,6 +413,7 @@ export function LauncherSelectSubmenuRow({
                   className={classNames(
                     "launcher-select-item",
                     option.tone && `is-${option.tone}`,
+                    selectedOption && "is-selected",
                     index === listbox.activeIndex && "is-highlighted",
                   )}
                   onMouseDown={(event) => event.preventDefault()}
