@@ -1534,23 +1534,23 @@ export interface MockResearchDoc {
   title: string;
   /** Drives the item's icon, exactly as the app's tree kinds do. */
   kind: "run" | "document" | "conversation";
-  /** Model or kind label shown in the Editorial Stream metadata row. */
+  /** Model or kind label shown in the meta line under each answer. */
   model: string;
-  /** Workspace tag shown in the Editorial Stream and Right Pinned Rail. */
+  /** Agent whose mark leads the meta line; documents have none. */
+  adapter?: "claude" | "codex";
+  /** Folder name in the meta line under each answer. */
   workspace: string;
   /** Chronological day group label ("Today", "Yesterday", "Aug 24"). */
   day: string;
-  /** Relative timestamp shown in the Editorial Stream and Pinned Rail. */
+  /** Relative time in the meta line under each answer. */
   time: string;
-  /** 1-2 line response preview shown beneath the question in the Editorial Stream. */
+  /** Two-line answer preview under the question in the feed. */
   preview: string;
-  /** Saved highlight count shown in the card footer when > 0. */
-  highlights?: number;
   /** A run still streaming: bare spinner in the feed and top-center pill. */
   running?: boolean;
   /** Answers that landed unseen carry a subtle blue dot in the feed. */
   unseen?: boolean;
-  /** Documents have no question bubble; runs and conversations do. */
+  /** The page title for runs and conversations; documents have none. */
   question?: string;
   /** The passage a targeted follow-up was asked about, above its question. */
   quote?: string;
@@ -1558,7 +1558,7 @@ export interface MockResearchDoc {
   /** The answer meta line: word count, then the run's wall time. */
   words?: string;
   duration?: string;
-  /** Header chip. Rail cards are branches, so a root plus branch cards is "N follow-ups". */
+  /** The page's titlebar chip. Rail cards count as branches, so a root with branch cards reads "N follow-ups". */
   thread?: string;
   followups?: MockResearchFollowup[];
 }
@@ -1575,12 +1575,12 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "How libghostty reflows scrollback when a pane is resized",
     kind: "run",
     model: "Opus",
+    adapter: "claude",
     workspace: "qmux",
     day: "Today",
     time: "18m ago",
     preview:
       "Reflow happens on the terminal's own page list rather than a flat line array. A 50k-line buffer reflows in roughly 8–11ms on an M-series machine, well under one 60Hz frame.",
-    highlights: 2,
     question:
       "When a qmux pane is resized, how does libghostty reflow its scrollback without losing the cursor or an active selection — and what does a reflow cost on a 50k-line buffer?",
     answer: [
@@ -1631,6 +1631,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "Which Muon momentum ramps survive the five-minute budget",
     kind: "run",
     model: "Opus",
+    adapter: "claude",
     workspace: "autoresearch",
     day: "Today",
     time: "3m ago",
@@ -1650,6 +1651,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "Which test262 failures went stale after the replaceAll fix",
     kind: "run",
     model: "Sonnet",
+    adapter: "claude",
     workspace: "porffor",
     day: "Today",
     time: "42m ago",
@@ -1682,6 +1684,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "replaceAll: empty search advances a code unit",
     kind: "conversation",
     model: "GPT-5.4",
+    adapter: "codex",
     workspace: "porffor",
     day: "Today",
     time: "2h ago",
@@ -1704,6 +1707,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "QK norm: keep it only if val_bpb drops",
     kind: "run",
     model: "Opus",
+    adapter: "claude",
     workspace: "autoresearch",
     day: "Yesterday",
     time: "Yesterday",
@@ -1731,7 +1735,6 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     time: "Yesterday",
     preview:
       "Three rules that keep the live replica honest: nothing in the markup requires JS, every control is either inert or real, and copy is either true or clearly a fixture.",
-    highlights: 1,
     answer: [
       run(
         "The replica is not a screenshot, so every claim it makes is a claim the app has to be able to keep. Three rules have held up so far:",
@@ -1751,6 +1754,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "Terminal map: one column per pane, or one per group?",
     kind: "run",
     model: "Sonnet",
+    adapter: "claude",
     workspace: "qmux",
     day: "Aug 24",
     time: "Aug 24",
@@ -1773,6 +1777,7 @@ export const MOCK_RESEARCH_DOCS: Record<string, MockResearchDoc> = {
     title: "Which webfont subsets does the replica actually need?",
     kind: "run",
     model: "Sonnet",
+    adapter: "claude",
     workspace: "qmux",
     day: "Aug 24",
     time: "Aug 24",
@@ -1793,8 +1798,8 @@ export type MockResearchUnit =
   | { kind: "doc"; id: string }
   | { kind: "folder"; name: string; collapsed: boolean; ids: string[] };
 
-/** Pinned research sits in the sticky Right Pinned Rail on wide layouts (and
- * collapses to a horizontal top dock on narrow layouts). */
+/** The feed's rail lists these questions under "Pinned". On narrow replicas
+ * the rail folds and hides the list. */
 export const MOCK_RESEARCH_STARRED = ["scrollback-reflow", "landing-replica-notes"];
 
 export const MOCK_RESEARCH_FEED_ORDER = [

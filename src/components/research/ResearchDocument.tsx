@@ -36,6 +36,9 @@ import {
 } from "../../lib/researchHistory";
 import { researchBranchInfo } from "../../lib/researchBranches";
 import { listenToResearchFollowupsFocus } from "../../lib/researchShortcuts";
+import { ResearchTitlebarPortal } from "./ResearchTitlebarSlots";
+import ResearchModelLabel, { type ResearchAdapterIconLookup } from "./ResearchModelLabel";
+import { formatResearchRelativeTime } from "../../lib/researchFeed";
 import {
   conversationActivityToolCalls,
   conversationToolCallLabel,
@@ -172,6 +175,10 @@ interface ResearchDocumentProps {
   onTogglePin?: () => void;
   /** Returns directly to the Research feed. */
   onBackToFeed?: () => void;
+  /** Display name of the tree's research folder, for the answer meta line. */
+  workspaceName?: string | null;
+  /** Adapter mark lookup for the answer meta line's model label. */
+  adapterIconFor?: ResearchAdapterIconLookup;
 }
 
 // The backend caps snapshots at 64MB, which is still far beyond what markdown
@@ -895,6 +902,9 @@ type SegmentDomKind = "anchor" | "grid" | "root" | "aside";
 
 interface ThreadSegmentProps {
   view: SegmentView;
+  /** Research folder name shown in the answer's meta line. */
+  workspaceName: string | null;
+  adapterIconFor: ResearchAdapterIconLookup | undefined;
   /** Fresh node metadata (status, error, timestamps, pane). The comparator
    * field-compares this, so detail replacements that change nothing the
    * segment renders bail out of reconciliation. */
@@ -968,7 +978,11 @@ function sameSegmentNode(a: ResearchNode, b: ResearchNode) {
     a.error === b.error &&
     a.paneId === b.paneId &&
     a.parentNodeId === b.parentNodeId &&
-    a.prompt === b.prompt
+    a.prompt === b.prompt &&
+    a.adapter === b.adapter &&
+    a.model === b.model &&
+    a.kind === b.kind &&
+    a.createdAt === b.createdAt
   );
 }
 
@@ -1045,6 +1059,8 @@ function threadSegmentPropsEqual(prev: ThreadSegmentProps, next: ThreadSegmentPr
 
 interface ResearchAnswerPaneProps {
   view: SegmentView;
+  workspaceName: string | null;
+  adapterIconFor: ResearchAdapterIconLookup | undefined;
   node: ResearchNode;
   contentError: string | null;
   segmentActive: boolean;
@@ -1090,6 +1106,8 @@ function answerPanePropsEqual(prev: ResearchAnswerPaneProps, next: ResearchAnswe
  * answer's timeline element tree or walking its Markdown renderers. */
 const ResearchAnswerPane = memo(function ResearchAnswerPane({
   view,
+  workspaceName,
+  adapterIconFor,
   node,
   contentError,
   segmentActive,
@@ -1238,6 +1256,18 @@ const ResearchAnswerPane = memo(function ResearchAnswerPane({
             </>
           )}
           <footer className="research-answer-meta">
+            <ResearchModelLabel
+              kind={node.kind}
+              adapter={node.adapter}
+              model={node.model}
+              iconFor={adapterIconFor}
+            />
+            {workspaceName ? (
+              <span className="research-answer-folder" title={workspaceName}>
+                {workspaceName}
+              </span>
+            ) : null}
+            <span>{formatResearchRelativeTime(node.createdAt)}</span>
             <span>
               {view.answerWordCount.toLocaleString()} {view.answerWordCount === 1 ? "word" : "words"}
             </span>
@@ -1510,7 +1540,9 @@ export const ResearchSegmentPrompt = memo(function ResearchSegmentPrompt({
     return null;
   }
   return (
-    <div className="research-prompt">
+    // The first prompt serves as the page title and matches the feed
+    // headline; later thread prompts keep the card.
+    <div className={`research-prompt${index === 0 ? " is-title" : ""}`}>
       {index === 0 && parentNodeId ? (
         <button
           type="button"
@@ -1534,6 +1566,8 @@ export const ResearchSegmentPrompt = memo(function ResearchSegmentPrompt({
  * answer, connector, and rail subtrees own independent memo boundaries. */
 const ThreadSegment = memo(function ThreadSegment({
   view,
+  workspaceName,
+  adapterIconFor,
   node,
   index,
   isSelected,
@@ -1600,6 +1634,8 @@ const ThreadSegment = memo(function ThreadSegment({
         />
         <ResearchAnswerPane
           view={view}
+          workspaceName={workspaceName}
+          adapterIconFor={adapterIconFor}
           node={node}
           contentError={contentError}
           segmentActive={segmentActive}
@@ -1675,6 +1711,8 @@ function ResearchDocument({
   pinned = false,
   onTogglePin,
   onBackToFeed,
+  workspaceName = null,
+  adapterIconFor,
 }: ResearchDocumentProps) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   // Browser-style visit history for the header's back/forward controls, reset
@@ -5311,6 +5349,8 @@ function ResearchDocument({
       <ThreadSegment
         key={node.id}
         view={view}
+        workspaceName={workspaceName}
+        adapterIconFor={adapterIconFor}
         node={node}
         index={index}
         isSelected={node.id === selectedNodeId}
@@ -5362,7 +5402,7 @@ function ResearchDocument({
       <>
         <div className="research-workspace">
         <main className="research-document">
-          <header className="research-document-header">
+          <ResearchTitlebarPortal side="left">
             <ResearchHistoryNav
               canGoBack={canGoBack}
               canGoForward={canGoForward}
@@ -5373,7 +5413,7 @@ function ResearchDocument({
             />
             <div className="research-breadcrumb" aria-label="Research path">
               {onBackToFeed ? (
-                <span key="research-feed-root">
+                <span key="research-feed-root" className="research-breadcrumb-root">
                   <button
                     className="control-button"
                     type="button"
@@ -5412,6 +5452,8 @@ function ResearchDocument({
                 ),
               )}
             </div>
+          </ResearchTitlebarPortal>
+          <ResearchTitlebarPortal side="right">
             {displayNode.origin === "terminalExport" ? (
               <span
                 className="research-provenance-badge"
@@ -5505,7 +5547,7 @@ function ResearchDocument({
                     : "Cancel"}
               </button>
             ) : null}
-          </header>
+          </ResearchTitlebarPortal>
 
           <DomSearchBar
             active

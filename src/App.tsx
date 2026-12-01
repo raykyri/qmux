@@ -94,7 +94,7 @@ import {
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getAgentUiAdapter } from "./adapters";
-import { ADAPTER_ICON_BY_ID, adapterIconClassName } from "./lib/adapterIcons";
+import { ADAPTER_ICON_BY_ID, adapterIconClassName, adapterIconFor } from "./lib/adapterIcons";
 import { writeClipboardText } from "./lib/clipboard";
 import {
   adapterCanLaunchResearch,
@@ -203,6 +203,7 @@ import RecoveredQueuePanel from "./components/RecoveredQueuePanel";
 import type { ResearchVisibilityFilter } from "./components/research/ResearchSidebarSection";
 import ResearchFeed from "./components/research/ResearchFeed";
 import ResearchFolderSwitcher from "./components/research/ResearchFolderSwitcher";
+import { ResearchTitlebarSlotsProvider } from "./components/research/ResearchTitlebarSlots";
 import ResearchFolderDialog from "./components/research/ResearchFolderDialog";
 import {
   nextTreeInResearchScope,
@@ -2283,6 +2284,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     ),
   );
   const [researchFeedSearch, setResearchFeedSearch] = useState("");
+  // Titlebar hosts for the research page header (see ResearchTitlebarSlots).
+  const [researchTitlebarLeftSlot, setResearchTitlebarLeftSlot] =
+    useState<HTMLDivElement | null>(null);
+  const [researchTitlebarRightSlot, setResearchTitlebarRightSlot] =
+    useState<HTMLDivElement | null>(null);
+  const researchTitlebarSlots = useMemo(
+    () => ({ left: researchTitlebarLeftSlot, right: researchTitlebarRightSlot }),
+    [researchTitlebarLeftSlot, researchTitlebarRightSlot],
+  );
   const researchSearchInputRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     const handleSlashSearch = (event: KeyboardEvent) => {
@@ -16677,6 +16687,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   return (
+    <ResearchTitlebarSlotsProvider value={researchTitlebarSlots}>
     <main
       ref={appRef}
       className={`app-shell${sidebarMode === "research" ? " is-research-mode" : ""} ${
@@ -16718,6 +16729,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         onChangeMode={changeSidebarMode}
         leftExtra={
           sidebarMode === "research" ? (
+            <>
             <ResearchFolderSwitcher
               variant="titlebar"
               folders={researchGroups}
@@ -16770,6 +16782,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 setCloseDialog({ kind: "researchFolderRemove", workspace });
               }}
             />
+            {/* Research pages portal their back/forward and breadcrumb into
+                this slot; the feed leaves the slot empty. */}
+            {researchSurfaceActive ? (
+              <div
+                ref={setResearchTitlebarLeftSlot}
+                className="app-titlebar-research-slot is-left"
+              />
+            ) : null}
+            </>
           ) : null
         }
         rightSlot={
@@ -16829,6 +16850,16 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 </span>
               )}
             </div>
+          ) : sidebarMode === "research" && researchSurfaceActive ? (
+            <>
+              <div
+                ref={setResearchTitlebarRightSlot}
+                className="app-titlebar-research-slot is-right"
+              />
+              {titlebarHostsRightPaneControls && activeTurnPaneSurface
+                ? renderTitlebarRightPaneControls(activeTurnPaneSurface)
+                : null}
+            </>
           ) : titlebarHostsRightPaneControls && activeTurnPaneSurface ? (
             renderTitlebarRightPaneControls(activeTurnPaneSurface)
           ) : null
@@ -18098,6 +18129,16 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               workspaceCanGoForward={canGoWorkspaceForward(researchWorkspaceHistory)}
               onWorkspaceBack={goResearchWorkspaceBack}
               onWorkspaceForward={goResearchWorkspaceForward}
+              workspaceName={(() => {
+                const workspaceId =
+                  activeResearchDetail?.tree.workspaceId ??
+                  [...researchTrees, ...archivedResearchTrees].find(
+                    (tree) => tree.id === activeResearchTreeId,
+                  )?.workspaceId;
+                const folder = researchGroups.find((group) => group.id === workspaceId);
+                return folder ? folder.nameOverride || folder.name : null;
+              })()}
+              adapterIconFor={adapterIconFor}
               pinned={researchFolderState.starred.includes(activeResearchTreeId)}
               onTogglePin={() => toggleResearchStarFromSidebar(activeResearchTreeId)}
               onBackToFeed={() => {
@@ -18631,6 +18672,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       <ImageLightbox />
       <DiagramLightbox />
     </main>
+    </ResearchTitlebarSlotsProvider>
   );
 }
 

@@ -39,7 +39,6 @@ import {
   FolderIcon,
   GitBranchIcon,
   GlobeIcon,
-  HighlighterIcon,
   LoaderCircleIcon,
   MessageSquareTextIcon,
   MinusIcon,
@@ -64,7 +63,6 @@ import {
   SquareCenterlineDashedVerticalIcon,
   SquareTerminalIcon,
   SunIcon,
-  TerminalIcon,
   Trash2Icon,
   Undo2Icon,
   XIcon,
@@ -104,6 +102,7 @@ import {
   type TerminalLine,
 } from "./mockupData";
 import { transcriptDisclosureLabel } from "../../src/lib/transcriptDisclosures";
+import { AgentMark } from "./agentIcons";
 
 const MOCKUP_LABEL =
   "The qmux desktop window: a unified top bar with the Terminal and Agents switcher, " +
@@ -112,8 +111,8 @@ const MOCKUP_LABEL =
 
 const RESEARCH_MOCKUP_LABEL =
   "The qmux desktop window in agents mode: a unified top bar with the Terminal and Agents " +
-  "pill and folder switcher, a sidebar-free editorial stream of research questions with concise " +
-  "response previews, and pinned research cards in a sticky right rail.";
+  "pill and folder switcher, a stream of research questions with two-line answer previews, " +
+  "and a right rail with filters and pinned questions.";
 
 // The blocking replay bootstrap activates these hints before the mockup's body
 // is parsed. Without that bootstrap they are inert data attributes, so a failed
@@ -230,10 +229,9 @@ function PaneGroup({ group }: { group: MockGroup }) {
 
 // ------------------------------------------------------------------ research
 //
-// Agents mode is a sidebar-free full-canvas editorial stream of questions
-// with a responsive Right Pinned Rail (collapsing to a horizontal top dock on
-// narrow widths). Both Terminal and Agents stages ship inside the same
-// window behind the unified top titlebar so switching modes is instant.
+// Agents mode puts the feed and each page on one spine: a centered 640px
+// column with a 240px rail. The feed's rail holds filters and pins; a page's
+// rail holds follow-ups.
 export type SidebarMode = "terminal" | "research";
 
 function researchFeedQuestion(doc: MockResearchDoc): string {
@@ -241,6 +239,21 @@ function researchFeedQuestion(doc: MockResearchDoc): string {
     return doc.title;
   }
   return doc.question ?? doc.title;
+}
+
+// Agent mark and model name, leading the meta line under every answer in the
+// feed and on pages.
+function ResearchModelLabel({ doc }: { doc: MockResearchDoc }) {
+  return (
+    <span className="research-model-label">
+      {doc.kind === "document" ? (
+        <FileTextIcon className="lucide research-model-kind-icon" size={13} />
+      ) : doc.adapter ? (
+        <AgentMark id={doc.adapter} size={13} className="research-model-icon" />
+      ) : null}
+      <span>{doc.model}</span>
+    </span>
+  );
 }
 
 function ResearchFeedView({ visible }: { visible: boolean }) {
@@ -267,10 +280,7 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
       data-mock-research-feed
       hidden={!visible}
     >
-      <div
-        className={`research-feed-column${pinnedIds.length > 0 ? " has-pinned-rail" : ""}`}
-        data-mock-research-feed-column
-      >
+      <div className="research-feed-column">
         <div className="research-feed-composer-wrap">
           <div className="command-launcher new-research-launcher" data-mock-feed-composer>
             <div className="new-research-composer">
@@ -302,58 +312,7 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
           </div>
         </div>
 
-        <section
-          className="research-pinned-dock"
-          aria-label="Pinned questions"
-          data-mock-research-pinned-dock
-          hidden={pinnedIds.length === 0}
-        >
-          <div className="research-pinned-dock-heading">
-            <PinIcon size={12} />
-            <span>Pinned</span>
-          </div>
-          <div className="research-pinned-dock-grid" data-mock-research-pinned-grid>
-            {pinnedIds.map((id) => {
-              const doc = MOCK_RESEARCH_DOCS[id];
-              return (
-                <article
-                  key={id}
-                  className="research-pinned-card"
-                  data-mock-pinned-card={id}
-                >
-                  <span
-                    className="research-pinned-card-main"
-                    data-mock-research-open={id}
-                    data-mock-research-title={doc.title}
-                    data-mock-research-thread={doc.thread ?? ""}
-                  >
-                    <span className="research-pinned-card-question">
-                      {researchFeedQuestion(doc)}
-                    </span>
-                    <span className="research-pinned-card-preview">{doc.preview}</span>
-                    <span className="research-pinned-card-meta">
-                      {doc.kind === "document" ? (
-                        <FileTextIcon className="lucide research-feed-kind-icon" size={11} />
-                      ) : null}
-                      <span className="research-pinned-card-workspace">{doc.workspace}</span>
-                      <span className="research-pinned-card-time">{doc.time}</span>
-                    </span>
-                  </span>
-                  <span
-                    className="icon-button research-pinned-card-unpin"
-                    data-mock-research-pin={id}
-                    title="Unpin"
-                    aria-label="Unpin"
-                  >
-                    <PinIcon size={12} />
-                  </span>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-
-        <div className="research-feed-stream">
+        <aside className="research-feed-rail" aria-label="Agents filters">
           <div className="research-feed-toolbar">
             <div className="research-feed-filters" role="tablist" aria-label="Filter agents" data-mock-research-filters>
               {(
@@ -386,7 +345,30 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
               <span>Activity</span>
             </span>
           </div>
+          <section
+            className="research-feed-pins"
+            aria-label="Pinned"
+            data-mock-research-pins
+            hidden={pinnedIds.length === 0}
+          >
+            <h2 className="research-feed-rail-heading">Pinned</h2>
+            <ul data-mock-research-pin-list>
+              {pinnedIds.map((id) => (
+                <li key={id}>
+                  <span
+                    className="research-feed-pin"
+                    data-mock-research-open={id}
+                    data-mock-research-pin-entry={id}
+                  >
+                    {MOCK_RESEARCH_DOCS[id].title}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </aside>
 
+        <div className="research-feed-stream">
           <div className="research-feed-groups" data-mock-research-groups>
             {dayGroups.map(([day, ids]) => {
               const allArchived = ids.every((id) => MOCK_RESEARCH_ARCHIVED.includes(id));
@@ -403,8 +385,6 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
                       const doc = MOCK_RESEARCH_DOCS[id];
                       const isPinned = pinnedSet.has(id);
                       const isArchived = MOCK_RESEARCH_ARCHIVED.includes(id);
-                      const followupCount = doc.followups?.length ?? 0;
-                      const highlightCount = doc.highlights ?? 0;
                       const question = researchFeedQuestion(doc);
                       return (
                         <article
@@ -421,91 +401,46 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
                           data-mock-research-search-text={`${question} ${doc.title} ${doc.preview} ${doc.model} ${doc.workspace}`.toLowerCase()}
                           hidden={isArchived}
                         >
-                          <div className="research-feed-item-top">
-                            <div className="research-feed-item-meta">
-                              {!isArchived && doc.running ? (
-                                <span
-                                  className="research-inline-spinner"
-                                  role="status"
-                                  aria-label="Running"
-                                >
-                                  <LoaderCircleIcon size={12} />
-                                </span>
-                              ) : null}
-                              {!isArchived && doc.unseen ? (
-                                <span
-                                  className="research-feed-status-dot is-unseen"
-                                  role="img"
-                                  title="Unread"
-                                  aria-label="Unread"
-                                />
-                              ) : null}
-                              <span className="research-feed-model">
-                                {doc.kind === "document" ? (
-                                  <FileTextIcon className="lucide research-feed-kind-icon" size={12} />
-                                ) : null}
-                                <span>{doc.model}</span>
-                              </span>
-                              <span className="research-feed-workspace-tag">{doc.workspace}</span>
-                              {doc.kind === "conversation" ? (
-                                <span className="research-feed-kind-pill">From terminal</span>
-                              ) : null}
-                              <span className="research-feed-time">{doc.time}</span>
-                            </div>
-
-                            <div className="research-feed-item-actions">
-                              {!isArchived ? (
-                                <span
-                                  className={`icon-button research-feed-action-btn${isPinned ? " is-pinned" : ""}`}
-                                  data-mock-research-pin={id}
-                                  title={isPinned ? "Unpin question" : "Pin question"}
-                                  aria-label={isPinned ? "Unpin question" : "Pin question"}
-                                >
-                                  <PinIcon size={13} />
-                                </span>
-                              ) : null}
+                          <span className="research-feed-item-status">
+                            {!isArchived && doc.running ? (
                               <span
-                                className="icon-button research-feed-action-btn"
-                                data-mock-research-menu-trigger={id}
-                                title="More options"
-                                aria-label="More options"
+                                className="research-inline-spinner"
+                                role="status"
+                                aria-label="Running"
                               >
-                                <EllipsisIcon size={13} />
+                                <LoaderCircleIcon size={12} />
                               </span>
-                            </div>
+                            ) : null}
+                            {!isArchived && doc.unseen ? (
+                              <span
+                                className="research-feed-status-dot is-unseen"
+                                role="img"
+                                title="Unread"
+                                aria-label="Unread"
+                              />
+                            ) : null}
+                          </span>
+                          <div className="research-feed-item-actions">
+                            <span
+                              className="icon-button research-feed-action-btn"
+                              data-mock-research-menu-trigger={id}
+                              title="More options"
+                              aria-label="More options"
+                            >
+                              <EllipsisIcon size={13} />
+                            </span>
                           </div>
 
                           <div className="research-feed-question-row">
-                            {doc.kind === "document" ? (
-                              <FileTextIcon className="lucide research-feed-question-icon" size={14} />
-                            ) : doc.kind === "conversation" ? (
-                              <TerminalIcon className="lucide research-feed-question-icon" size={14} />
-                            ) : null}
                             <h2 className="research-feed-question">{question}</h2>
                           </div>
 
                           <p className="research-feed-preview">{doc.preview}</p>
 
-                          <div className="research-feed-item-footer">
-                            <div className="research-feed-stats">
-                              {followupCount > 0 ? (
-                                <span className="research-feed-stat">
-                                  <GitBranchIcon size={12} />
-                                  <span>
-                                    {followupCount} follow-up{followupCount === 1 ? "" : "s"}
-                                  </span>
-                                </span>
-                              ) : null}
-                              {highlightCount > 0 ? (
-                                <span className="research-feed-stat">
-                                  <HighlighterIcon size={12} />
-                                  <span>
-                                    {highlightCount} highlight{highlightCount === 1 ? "" : "s"}
-                                  </span>
-                                </span>
-                              ) : null}
-                            </div>
-                            <span className="research-feed-read-cue">Read answer →</span>
+                          <div className="research-feed-item-meta">
+                            <ResearchModelLabel doc={doc} />
+                            <span className="research-feed-workspace-tag">{doc.workspace}</span>
+                            <span className="research-feed-time">{doc.time}</span>
                           </div>
                         </article>
                       );
@@ -599,7 +534,7 @@ function ResearchDocumentView({ id, selected }: { id: string; selected: boolean 
       <div className="research-document-content">
         <div className="research-thread-segment is-selected">
           {doc.question ? (
-            <div className="research-prompt">
+            <div className="research-prompt is-title">
               {doc.quote ? (
                 <blockquote className="research-prompt-quote">{doc.quote}</blockquote>
               ) : null}
@@ -612,6 +547,9 @@ function ResearchDocumentView({ id, selected }: { id: string; selected: boolean 
             <section className="research-response" aria-label="Agents response">
               <ResearchAnswer blocks={doc.answer} />
               <footer className="research-answer-meta">
+                <ResearchModelLabel doc={doc} />
+                <span className="research-answer-folder">{doc.workspace}</span>
+                <span>{doc.time}</span>
                 {doc.words ? <span>{doc.words}</span> : null}
                 {doc.duration ? <span>{doc.duration}</span> : null}
                 {doc.running ? null : (
@@ -873,59 +811,10 @@ function ResearchStage({
   initialView?: string;
 }) {
   const isFeed = initialView === FEED_VIEW_ID;
-  const selectedDoc = !isFeed ? MOCK_RESEARCH_DOCS[initialView] : undefined;
-  const selectedPinned = !isFeed && MOCK_RESEARCH_STARRED.includes(initialView);
   return (
     <div className="research-workspace">
       <ResearchFeedView visible={isFeed} />
       <main className="research-document" data-mock-research-reader hidden={isFeed}>
-        <header className="research-document-header">
-          <div className="research-history-nav" aria-label="Agents history">
-            <span
-              className="control-button research-history-button is-disabled"
-              data-mock-research-back
-              title="Back (⌘[)"
-              aria-label="Back"
-            >
-              <ArrowLeftIcon size={16} />
-            </span>
-            <span
-              className="control-button research-history-button is-disabled"
-              data-mock-research-forward
-              title="Forward (⌘])"
-              aria-label="Forward"
-            >
-              <ArrowRightIcon size={16} />
-            </span>
-          </div>
-          <div className="research-breadcrumb" aria-label="Agents path">
-            <span>
-              <span className="control-button" data-mock-research-back-feed>
-                Agents
-              </span>
-              <span className="research-breadcrumb-separator" aria-hidden="true">
-                /
-              </span>
-            </span>
-            <span>
-              <span className="control-button" data-mock-research-crumb>
-                {selectedDoc ? selectedDoc.title : "Recent Activity"}
-              </span>
-            </span>
-          </div>
-          <span className="research-document-followup-count" data-mock-research-thread-count>
-            {selectedDoc?.thread ?? ""}
-          </span>
-          <span
-            className={`icon-button research-document-pin-btn${selectedPinned ? " is-pinned" : ""}`}
-            data-mock-research-doc-pin
-            title={selectedPinned ? "Unpin" : "Pin"}
-            aria-label={selectedPinned ? "Unpin" : "Pin"}
-            hidden={initialView === JOURNAL_VIEW_ID}
-          >
-            <PinIcon size={14} />
-          </span>
-        </header>
         {Object.keys(MOCK_RESEARCH_DOCS).map((id) => (
           <ResearchDocumentView key={id} id={id} selected={!isFeed && id === initialView} />
         ))}
@@ -965,7 +854,7 @@ function ResearchRowMenu({ id }: { id: string }) {
               data-mock-context-item
             >
               <PinIcon size={13} />
-              <span>{pinned ? "Unpin" : "Pin to top"}</span>
+              <span>{pinned ? "Unpin" : "Pin"}</span>
             </button>
             <button type="button" role="menuitem" className="control-button" data-mock-context-item>
               <PencilIcon size={13} />
@@ -1142,6 +1031,47 @@ function AppTitlebar({
             </span>
           </div>
         ) : null}
+        {research ? (
+          // Page back/forward and breadcrumb. The app portals these into the
+          // titlebar; mockup.js shows the slot on pages and hides it on the feed.
+          <div
+            className="app-titlebar-research-slot is-left"
+            data-mock-titlebar-for="research-page"
+            hidden
+          >
+            <div className="research-history-nav" aria-label="Agents history">
+              <span
+                className="control-button research-history-button is-disabled"
+                data-mock-research-back
+                title="Back (⌘[)"
+                aria-label="Back"
+              >
+                <ArrowLeftIcon size={16} />
+              </span>
+              <span
+                className="control-button research-history-button is-disabled"
+                data-mock-research-forward
+                title="Forward (⌘])"
+                aria-label="Forward"
+              >
+                <ArrowRightIcon size={16} />
+              </span>
+            </div>
+            <div className="research-breadcrumb" aria-label="Agents path">
+              <span className="research-breadcrumb-root">
+                <span className="control-button" data-mock-research-back-feed>
+                  Agents
+                </span>
+                <span className="research-breadcrumb-separator" aria-hidden="true">
+                  /
+                </span>
+              </span>
+              <span>
+                <span className="control-button" data-mock-research-crumb />
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="app-titlebar-center">
@@ -1183,6 +1113,23 @@ function AppTitlebar({
             </span>
             <span className="app-titlebar-search-kbd" aria-hidden="true">
               /
+            </span>
+          </div>
+        ) : null}
+        {research ? (
+          <div
+            className="app-titlebar-research-slot is-right"
+            data-mock-titlebar-for="research-page"
+            hidden
+          >
+            <span className="research-document-followup-count" data-mock-research-thread-count />
+            <span
+              className="icon-button research-trace-toggle"
+              data-mock-research-doc-pin
+              title="Pin question"
+              aria-label="Pin question"
+            >
+              <PinIcon size={14} />
             </span>
           </div>
         ) : null}

@@ -31,23 +31,15 @@ export function researchFeedDisplayQuestion(tree: ResearchTreeSummary): string {
   return tree.rootPrompt?.trim() || tree.title.trim() || "Untitled query";
 }
 
-export function researchFeedCardTitleTag(tree: ResearchTreeSummary): string | null {
-  if (tree.kind !== "run") {
-    return null;
-  }
-  const title = tree.title.trim();
-  const question = researchFeedDisplayQuestion(tree);
-  if (!title || title.toLowerCase() === question.toLowerCase()) {
-    return null;
-  }
-  return title;
-}
-
 export function researchFeedTimestamp(tree: ResearchTreeSummary): number {
   return tree.createdAt ?? tree.updatedAt;
 }
 
-export function researchFeedModelLabel(tree: ResearchTreeSummary): string {
+/** The model line's label for a feed item or a page answer: "Document" for
+ * documents, a display name for a recorded model, else the adapter name. */
+export function researchFeedModelLabel(
+  tree: Pick<ResearchTreeSummary, "model" | "adapter"> & { kind?: ResearchTreeSummary["kind"] },
+): string {
   if (tree.kind === "document") {
     return "Document";
   }

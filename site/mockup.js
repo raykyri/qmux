@@ -1913,20 +1913,11 @@ function enhanceQmuxMockup(mockup, replayBoot) {
 
   // --------------------------------------------------------------- research
 
-  const PIN_ICON_12 =
-    '<svg class="lucide" xmlns="http://www.w3.org/2000/svg" width="12" height="12" ' +
-    'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
-    '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>';
-
-  const PIN_ICON_13 = PIN_ICON_12.replace(/width="12" height="12"/, 'width="13" height="13"');
-
   /**
-   * Agents mode. Both Terminal and Agents stages ship inside the same
-   * window behind the unified top titlebar. Agents opens on the sidebar-free
-   * Editorial Stream Feed with a responsive Right Pinned Rail, live filtering
-   * & search, live pin/unpin, inline question composer, and clickable cards
-   * opening the full document or Recent Activity view with Back/Forward history.
+   * Agents mode. Filters and searches the feed, pins and unpins questions
+   * (updating the rail's Pinned list), runs the demo composer, and opens
+   * pages and Recent Activity with back/forward history. As in the app, page
+   * navigation sits in the titlebar.
    */
   function createResearch() {
     const shellNode = mockup.querySelector(".app-shell");
@@ -1948,9 +1939,8 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     const shell = shellNode;
     const feed = feedNode;
     const reader = readerNode;
-    const feedColumn = mockup.querySelector("[data-mock-research-feed-column]");
-    const pinnedDock = mockup.querySelector("[data-mock-research-pinned-dock]");
-    const pinnedGrid = mockup.querySelector("[data-mock-research-pinned-grid]");
+    const pinsSection = mockup.querySelector("[data-mock-research-pins]");
+    const pinList = mockup.querySelector("[data-mock-research-pin-list]");
     const searchWrap = mockup.querySelector("[data-mock-research-search-wrap]");
     const emptyState = mockup.querySelector("[data-mock-research-empty]");
     const crumb = mockup.querySelector("[data-mock-research-crumb]");
@@ -1992,6 +1982,8 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         const owner = slot.dataset.mockTitlebarFor;
         if (slot === searchWrap) {
           slot.hidden = !isResearch || activeView !== "feed";
+        } else if (owner === "research-page") {
+          slot.hidden = !isResearch || activeView === "feed";
         } else {
           slot.hidden = owner !== (isResearch ? "research" : "terminal");
         }
@@ -2030,11 +2022,12 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       const item = findFeedItem(activeView);
       const archived = item?.dataset.mockResearchArchived === "true";
       const pinned = item?.dataset.mockResearchPinned === "true";
+      const label = pinned ? "Unpin question" : "Pin question";
       docPinButton.hidden = archived;
-      docPinButton.classList.toggle("is-pinned", pinned);
+      docPinButton.classList.toggle("is-active", pinned);
       docPinButton.setAttribute("aria-pressed", String(pinned));
-      docPinButton.setAttribute("aria-label", pinned ? "Unpin" : "Pin");
-      docPinButton.setAttribute("title", pinned ? "Unpin" : "Pin");
+      docPinButton.setAttribute("aria-label", label);
+      docPinButton.setAttribute("title", label);
     }
 
     /**
@@ -2138,75 +2131,26 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       tabs.push(tab);
     }
 
-    /** @param {HTMLElement} card */
-    function wirePinnedCard(card) {
-      const id = card.dataset.mockPinnedCard ?? "";
-      const main = promote(card.querySelector(".research-pinned-card-main"), "button");
-      if (main && id) {
-        const title = main.dataset.mockResearchTitle || id;
-        main.setAttribute("aria-label", `Open ${title}`);
-        main.addEventListener("click", () => navigateTo(id));
-      }
-      const unpin = promote(card.querySelector("[data-mock-research-pin]"), "button");
-      if (unpin && id) {
-        unpin.setAttribute("aria-label", "Unpin");
-        unpin.setAttribute("title", "Unpin");
-        unpin.addEventListener("click", (event) => {
-          event.stopPropagation();
-          togglePin(id);
-        });
+    /** @param {Element} node */
+    function wirePinEntry(node) {
+      const id = node instanceof HTMLElement ? node.dataset.mockResearchPinEntry ?? "" : "";
+      const button = promote(node, "button");
+      if (button && id) {
+        button.addEventListener("click", () => navigateTo(id));
       }
     }
 
     /** @param {HTMLElement} item */
-    function buildPinnedCardFor(item) {
+    function buildPinEntryFor(item) {
       const id = item.dataset.mockResearchItem ?? "";
-      const title = item.dataset.mockResearchTitle || id;
-      const thread = item.dataset.mockResearchThread || "";
-      const question = item.querySelector(".research-feed-question")?.textContent?.trim() || title;
-      const preview = item.querySelector(".research-feed-preview")?.textContent?.trim() || "";
-      const workspace =
-        item.querySelector(".research-feed-workspace-tag")?.textContent?.trim() || "qmux";
-      const time = item.querySelector(".research-feed-time")?.textContent?.trim() || "just now";
-
-      const article = document.createElement("article");
-      article.className = "research-pinned-card";
-      article.dataset.mockPinnedCard = id;
-
-      const main = document.createElement("span");
-      main.className = "research-pinned-card-main";
-      main.dataset.mockResearchOpen = id;
-      main.dataset.mockResearchTitle = title;
-      main.dataset.mockResearchThread = thread;
-
-      const qSpan = document.createElement("span");
-      qSpan.className = "research-pinned-card-question";
-      qSpan.textContent = question;
-
-      const pSpan = document.createElement("span");
-      pSpan.className = "research-pinned-card-preview";
-      pSpan.textContent = preview;
-
-      const meta = document.createElement("span");
-      meta.className = "research-pinned-card-meta";
-      const ws = document.createElement("span");
-      ws.className = "research-pinned-card-workspace";
-      ws.textContent = workspace;
-      const tm = document.createElement("span");
-      tm.className = "research-pinned-card-time";
-      tm.textContent = time;
-      meta.append(ws, tm);
-
-      main.append(qSpan, pSpan, meta);
-
-      const unpin = document.createElement("span");
-      unpin.className = "icon-button research-pinned-card-unpin";
-      unpin.dataset.mockResearchPin = id;
-      unpin.innerHTML = PIN_ICON_12;
-
-      article.append(main, unpin);
-      wirePinnedCard(article);
-      return article;
+      const entry = document.createElement("li");
+      const label = document.createElement("span");
+      label.className = "research-feed-pin";
+      label.dataset.mockResearchPinEntry = id;
+      label.textContent = item.dataset.mockResearchTitle || id;
+      entry.append(label);
+      wirePinEntry(label);
+      return entry;
     }
 
     function syncCountsAndVisibility() {
@@ -2233,17 +2177,8 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       }
 
       const needle = searchQuery.trim().toLowerCase();
-      const showPinnedDock =
-        pinnedItems.length > 0 &&
-        activeFilter !== "pinned" &&
-        activeFilter !== "archived" &&
-        needle === "";
-
-      if (pinnedDock instanceof HTMLElement) {
-        pinnedDock.hidden = !showPinnedDock;
-      }
-      if (feedColumn instanceof HTMLElement) {
-        feedColumn.classList.toggle("has-pinned-rail", showPinnedDock);
+      if (pinsSection instanceof HTMLElement) {
+        pinsSection.hidden = pinnedItems.length === 0;
       }
 
       let visibleCount = 0;
@@ -2299,33 +2234,23 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       const nextPinned = item.dataset.mockResearchPinned !== "true";
       item.dataset.mockResearchPinned = String(nextPinned);
 
-      const itemPinBtn = [...item.querySelectorAll("[data-mock-research-pin]")].find(
-        (node) => node instanceof HTMLElement && node.dataset.mockResearchPin === id,
-      );
-      if (itemPinBtn instanceof HTMLElement) {
-        itemPinBtn.classList.toggle("is-pinned", nextPinned);
-        itemPinBtn.setAttribute("aria-pressed", String(nextPinned));
-        itemPinBtn.setAttribute("aria-label", nextPinned ? "Unpin question" : "Pin question");
-        itemPinBtn.setAttribute("title", nextPinned ? "Unpin question" : "Pin question");
-      }
-
       const menuNode = [...mockup.querySelectorAll("[data-mock-research-menu]")].find(
         (node) => node instanceof HTMLElement && node.dataset.mockResearchMenu === id,
       );
       const menuPinBtn = menuNode?.querySelector("[data-mock-research-pin]");
       const menuLabel = menuPinBtn?.querySelector("span");
       if (menuLabel) {
-        menuLabel.textContent = nextPinned ? "Unpin" : "Pin to top";
+        menuLabel.textContent = nextPinned ? "Unpin" : "Pin";
       }
 
-      if (pinnedGrid instanceof HTMLElement) {
-        const existingCard = [...pinnedGrid.querySelectorAll("[data-mock-pinned-card]")].find(
-          (node) => node instanceof HTMLElement && node.dataset.mockPinnedCard === id,
+      if (pinList instanceof HTMLElement) {
+        const existing = [...pinList.querySelectorAll("[data-mock-research-pin-entry]")].find(
+          (node) => node instanceof HTMLElement && node.dataset.mockResearchPinEntry === id,
         );
-        if (nextPinned && !existingCard) {
-          pinnedGrid.prepend(buildPinnedCardFor(item));
-        } else if (!nextPinned && existingCard) {
-          existingCard.remove();
+        if (nextPinned && !existing) {
+          pinList.prepend(buildPinEntryFor(item));
+        } else if (!nextPinned && existing) {
+          existing.closest("li")?.remove();
         }
       }
 
@@ -2335,16 +2260,12 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       announce(nextPinned ? `Pinned ${title}.` : `Unpinned ${title}.`);
     }
 
-    // Wire initial pinned rail cards.
-    if (pinnedGrid instanceof HTMLElement) {
-      for (const card of [...pinnedGrid.querySelectorAll("[data-mock-pinned-card]")]) {
-        if (card instanceof HTMLElement) {
-          wirePinnedCard(card);
-        }
+    if (pinList instanceof HTMLElement) {
+      for (const node of [...pinList.querySelectorAll("[data-mock-research-pin-entry]")]) {
+        wirePinEntry(node);
       }
     }
 
-    // Wire feed items & their inline pin buttons.
     /** @param {HTMLElement} item */
     function wireFeedItem(item) {
       const id = item.dataset.mockResearchItem ?? "";
@@ -2352,22 +2273,9 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         return;
       }
       item.tabIndex = 0;
-      const pinNode = item.querySelector("[data-mock-research-pin]");
-      const pinBtn = promote(pinNode, "button");
-      if (pinBtn) {
-        const pinned = item.dataset.mockResearchPinned === "true";
-        pinBtn.setAttribute("aria-pressed", String(pinned));
-        pinBtn.addEventListener("click", (event) => {
-          event.stopPropagation();
-          togglePin(id);
-        });
-      }
       item.addEventListener("click", (event) => {
         const target = event.target;
-        if (
-          target instanceof Element &&
-          target.closest("[data-mock-research-pin], [data-mock-research-menu-trigger]")
-        ) {
+        if (target instanceof Element && target.closest("[data-mock-research-menu-trigger]")) {
           return;
         }
         navigateTo(id);
@@ -2552,20 +2460,15 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         article.dataset.mockResearchArchived = "false";
         article.dataset.mockResearchSearchText = `${text} ${preview} claude opus qmux`.toLowerCase();
 
-        article.innerHTML =
-          '<div class="research-feed-item-top">' +
-          '<div class="research-feed-item-meta">' +
-          '<span class="research-feed-model"><span>Claude Opus</span></span>' +
+        const meta =
+          '<span class="research-model-label"><span>Opus</span></span>' +
           '<span class="research-feed-workspace-tag">qmux</span>' +
-          '<span class="research-feed-time">just now</span>' +
-          "</div>" +
-          '<div class="research-feed-item-actions">' +
-          `<span class="icon-button research-feed-action-btn" data-mock-research-pin="${id}" title="Pin question" aria-label="Pin question">${PIN_ICON_13}</span>` +
-          "</div>" +
-          "</div>" +
+          '<span class="research-feed-time">Just now</span>';
+        article.innerHTML =
+          '<span class="research-feed-item-status"></span>' +
           '<div class="research-feed-question-row"><h2 class="research-feed-question"></h2></div>' +
           `<p class="research-feed-preview">${preview}</p>` +
-          '<div class="research-feed-item-footer"><div class="research-feed-stats"></div><span class="research-feed-read-cue">Read answer →</span></div>';
+          `<div class="research-feed-item-meta">${meta}</div>`;
 
         const heading = article.querySelector(".research-feed-question");
         if (heading) {
@@ -2580,13 +2483,14 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         docView.innerHTML =
           '<div class="research-document-content">' +
           '<div class="research-thread-segment is-selected">' +
-          '<div class="research-prompt"><div class="turn-markdown"><p></p></div></div>' +
+          '<div class="research-prompt is-title"><div class="turn-markdown"><p></p></div></div>' +
           '<div class="research-response-grid">' +
           '<section class="research-response" aria-label="Agents response">' +
           '<div class="research-response-content-root"><div class="research-response-item role-assistant"><div class="research-response-message"><div class="turn-markdown">' +
           `<p>${preview}</p>` +
           "</div></div></div></div>" +
-          '<footer class="research-answer-meta"><span>Claude Opus</span><span>just now</span></footer>' +
+          '<footer class="research-answer-meta"><span class="research-model-label"><span>Opus</span></span>' +
+          '<span class="research-answer-folder">qmux</span><span>Just now</span></footer>' +
           "</section>" +
           '<aside class="research-followups" aria-label="Follow-ups"></aside>' +
           "</div></div></div>";

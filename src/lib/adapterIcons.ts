@@ -38,3 +38,13 @@ export function adapterIconClassName(adapterId: string): string | undefined {
   }
   return undefined;
 }
+
+/** Icon source and class for an adapter's mark, or undefined when the adapter
+ * has none. App passes this lookup to research pages as a prop, keeping image
+ * imports out of the modules that unit tests load. */
+export function adapterIconFor(
+  adapterId: string,
+): { src: string; className?: string } | undefined {
+  const src = ADAPTER_ICON_BY_ID[adapterId];
+  return src ? { src, className: adapterIconClassName(adapterId) } : undefined;
+}

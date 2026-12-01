@@ -162,7 +162,7 @@
 .app-titlebar.is-mac .app-titlebar-left {
   /* Clears macOS Overlay traffic-light buttons (~12..70px) inside the left
      grid track so the center pill stays at true horizontal window center. */
-  padding-left: 64px;
+  padding-left: 67px;
 }
 
 .app-titlebar-left {
@@ -556,8 +556,9 @@
 
 .sidebar-mode-toggle.is-titlebar {
   margin: 0;
-  padding: 2.5px;
-  border-color: transparent;
+  padding: 3.5px;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--sidebar-switcher-outline);
 }
 
 .app-titlebar .sidebar-mode-toggle button > svg {

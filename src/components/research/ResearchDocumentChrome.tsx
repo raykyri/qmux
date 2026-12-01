@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { ResearchTitlebarPortal } from "./ResearchTitlebarSlots";
 
 interface ResearchHistoryNavProps {
   canGoBack?: boolean;
@@ -62,11 +63,11 @@ interface ResearchDocumentFrameProps {
   onBackToFeed?: () => void;
 }
 
-/** The research-surface page chrome shared by states that are not a live
- * document: the standard header with inert history controls and a one-entry
- * breadcrumb, wrapping whatever body the state renders. The live document
- * view keeps its own header (interactive breadcrumb and run controls) but
- * shares the nav component above. */
+/** Page chrome for research states other than a live document (loading,
+ * Recent Activity, the new-document composer). The frame portals inert
+ * history controls and a one-entry breadcrumb into the titlebar and wraps the
+ * state's body. ResearchDocument portals its own interactive breadcrumb and
+ * run controls but reuses ResearchHistoryNav. */
 export function ResearchDocumentFrame({
   title,
   hidden = false,
@@ -82,41 +83,43 @@ export function ResearchDocumentFrame({
 }: ResearchDocumentFrameProps) {
   return (
     <div className="research-workspace" hidden={hidden}>
-      <main className="research-document">
-        <header className="research-document-header">
-          <ResearchHistoryNav
-            canGoBack={canGoBack}
-            canGoForward={canGoForward}
-            backTitle={backTitle}
-            forwardTitle={forwardTitle}
-            onBack={onBack}
-            onForward={onForward}
-          />
-          <div className="research-breadcrumb" aria-label="Research path">
-            {onBackToFeed ? (
-              <span>
-                <button
-                  className="control-button"
-                  type="button"
-                  onClick={onBackToFeed}
-                >
-                  Research
-                </button>
-                <span className="research-breadcrumb-separator" aria-hidden="true">
-                  /
-                </span>
-              </span>
-            ) : null}
-            <span>
-              <button className="control-button" type="button" disabled>
-                {title}
+      <ResearchTitlebarPortal side="left" hidden={hidden}>
+        <ResearchHistoryNav
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          backTitle={backTitle}
+          forwardTitle={forwardTitle}
+          onBack={onBack}
+          onForward={onForward}
+        />
+        <div className="research-breadcrumb" aria-label="Research path">
+          {onBackToFeed ? (
+            <span className="research-breadcrumb-root">
+              <button
+                className="control-button"
+                type="button"
+                onClick={onBackToFeed}
+              >
+                Research
               </button>
+              <span className="research-breadcrumb-separator" aria-hidden="true">
+                /
+              </span>
             </span>
-          </div>
+          ) : null}
+          <span>
+            <button className="control-button" type="button" disabled>
+              {title}
+            </button>
+          </span>
+        </div>
+      </ResearchTitlebarPortal>
+      {headerActions ? (
+        <ResearchTitlebarPortal side="right" hidden={hidden}>
           {headerActions}
-        </header>
-        {children}
-      </main>
+        </ResearchTitlebarPortal>
+      ) : null}
+      <main className="research-document">{children}</main>
     </div>
   );
 }

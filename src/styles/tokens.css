@@ -286,6 +286,7 @@
   --sidebar-switcher-bg: rgba(0, 0, 0, 0.18);
   --sidebar-switcher-hover-bg: rgba(255, 255, 255, 0.045);
   --sidebar-switcher-active-bg: rgba(255, 255, 255, 0.105);
+  --sidebar-switcher-outline: rgba(255, 255, 255, 0.055);
   --sidebar-group-bg: rgba(255, 255, 255, 0.013);
   --surface-fill-faint: rgba(255, 255, 255, 0.03);
   --surface-fill-medium: rgba(255, 255, 255, 0.09);
@@ -655,6 +656,7 @@
   --sidebar-switcher-bg: rgba(0, 0, 0, 0.05);
   --sidebar-switcher-hover-bg: rgba(0, 0, 0, 0.045);
   --sidebar-switcher-active-bg: rgba(0, 0, 0, 0.09);
+  --sidebar-switcher-outline: rgba(0, 0, 0, 0.06);
   --sidebar-group-bg: rgba(0, 0, 0, 0.015);
   --surface-fill-faint: rgba(0, 0, 0, 0.025);
   --surface-fill-medium: rgba(0, 0, 0, 0.08);

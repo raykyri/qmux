@@ -8,7 +8,6 @@ import {
   matchesResearchFeedSearch,
   nextResearchFeedFocusIndex,
   pinnedResearchFeedTrees,
-  researchFeedCardTitleTag,
   researchFeedDisplayQuestion,
   researchFeedFilterCounts,
   researchFeedModelLabel,
@@ -189,21 +188,13 @@ test("nextResearchFeedFocusIndex navigates and clamps safely", () => {
   assert.equal(nextResearchFeedFocusIndex(5, 2, "prev"), 1);
 });
 
-test("researchFeedDisplayQuestion, title tags, model labels, and cross-year dates handle edge cases", () => {
+test("researchFeedDisplayQuestion, model labels, and cross-year dates handle edge cases", () => {
   assert.equal(
     researchFeedDisplayQuestion(
       summary({ kind: "conversation", title: "Terminal export", rootPrompt: "Raw prompt" }),
     ),
     "Terminal export",
   );
-  assert.equal(researchFeedCardTitleTag(summary({ kind: "run", title: "Ghostty shortcuts" })), "Ghostty shortcuts");
-  assert.equal(
-    researchFeedCardTitleTag(
-      summary({ kind: "run", title: "How does Ghostty handle Cmd shortcuts?" }),
-    ),
-    null,
-  );
-  assert.equal(researchFeedCardTitleTag(summary({ kind: "document", title: "Spec" })), null);
 
   assert.equal(researchFeedModelLabel(summary({ model: "haiku" })), "Haiku");
   assert.equal(researchFeedModelLabel(summary({ model: "fable" })), "Fable");

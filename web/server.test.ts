@@ -186,41 +186,61 @@ test("landing demo unified titlebar, appearance toggle, and research editorial s
   appearanceToggle.click();
   assert.equal(hero.dataset.appearance, undefined);
 
-  // Research replica: sidebar-free Editorial Stream + Right Pinned Rail + live pin/filter/nav.
+  // Research replica: the feed and its pages share one spine, and the feed's
+  // rail lists pinned questions.
   const research = mockups[1];
   const researchShell = research.querySelector<HTMLElement>(".app-shell")!;
   const feed = research.querySelector<HTMLElement>("[data-mock-research-feed]")!;
-  const feedColumn = research.querySelector<HTMLElement>("[data-mock-research-feed-column]")!;
-  const pinnedDock = research.querySelector<HTMLElement>("[data-mock-research-pinned-dock]")!;
+  const pins = research.querySelector<HTMLElement>("[data-mock-research-pins]")!;
   const reader = research.querySelector<HTMLElement>("[data-mock-research-reader]")!;
+  const pinEntries = () =>
+    [...research.querySelectorAll<HTMLElement>("[data-mock-research-pin-entry]")].map(
+      (entry) => entry.dataset.mockResearchPinEntry,
+    );
+  const pageSlots = [
+    ...research.querySelectorAll<HTMLElement>('[data-mock-titlebar-for="research-page"]'),
+  ];
+  const pagePin = research.querySelector<HTMLButtonElement>("[data-mock-research-doc-pin]")!;
+  const backToFeed = research.querySelector<HTMLButtonElement>("[data-mock-research-back-feed]")!;
   assert.equal(researchShell.classList.contains("is-research-mode"), true);
   assert.equal(feed.hidden, false);
   assert.equal(reader.hidden, true);
-  assert.equal(feedColumn.classList.contains("has-pinned-rail"), true);
-  assert.equal(pinnedDock.hidden, false);
-  assert.equal(research.querySelectorAll("[data-mock-pinned-card]").length, 2);
+  assert.equal(pins.hidden, false);
+  assert.deepEqual(pinEntries(), ["scrollback-reflow", "landing-replica-notes"]);
+  assert.equal(pageSlots.length, 2);
+  assert.ok(pageSlots.every((slot) => slot.hidden), "page navigation stays out of the feed's titlebar");
 
-  // Unpin both pinned cards -> pinned rail hides and stream recenters.
-  for (const unpinBtn of [...pinnedDock.querySelectorAll<HTMLButtonElement>("[data-mock-research-pin]")]) {
-    unpinBtn.click();
+  // Unpinning both questions from their pages shows page navigation in the
+  // titlebar, then empties and hides the rail's Pinned list.
+  for (const id of ["scrollback-reflow", "landing-replica-notes"]) {
+    research.querySelector<HTMLElement>(`[data-mock-research-item="${id}"]`)!.click();
+    assert.ok(pageSlots.every((slot) => !slot.hidden));
+    assert.equal(pagePin.getAttribute("aria-pressed"), "true");
+    pagePin.click();
+    assert.equal(pagePin.getAttribute("aria-pressed"), "false");
+    backToFeed.click();
   }
-  assert.equal(pinnedDock.hidden, true);
-  assert.equal(feedColumn.classList.contains("has-pinned-rail"), false);
+  assert.equal(pins.hidden, true);
+  assert.deepEqual(pinEntries(), []);
   assert.equal(research.querySelector('[data-mock-filter-count="pinned"]')?.textContent, "0");
 
-  // Re-pin from feed card -> pinned rail reappears.
-  const firstFeedPin = research.querySelector<HTMLButtonElement>(
-    '[data-mock-research-item="scrollback-reflow"] [data-mock-research-pin]',
-  )!;
-  firstFeedPin.click();
-  assert.equal(pinnedDock.hidden, false);
-  assert.equal(feedColumn.classList.contains("has-pinned-rail"), true);
-  assert.equal(research.querySelectorAll("[data-mock-pinned-card]").length, 1);
+  // Re-pinning from the page restores the rail entry; clicking the entry
+  // opens the page.
+  research.querySelector<HTMLElement>('[data-mock-research-item="scrollback-reflow"]')!.click();
+  pagePin.click();
+  backToFeed.click();
+  assert.equal(pins.hidden, false);
+  assert.deepEqual(pinEntries(), ["scrollback-reflow"]);
+  research.querySelector<HTMLButtonElement>('[data-mock-research-pin-entry="scrollback-reflow"]')!.click();
+  assert.equal(
+    research.querySelector<HTMLElement>('[data-mock-research-doc="scrollback-reflow"]')!.hidden,
+    false,
+  );
+  backToFeed.click();
 
   // Filter pills + titlebar search.
   const archivedPill = research.querySelector<HTMLButtonElement>('[data-mock-research-filter="archived"]')!;
   archivedPill.click();
-  assert.equal(pinnedDock.hidden, true);
   assert.equal(
     research.querySelector<HTMLElement>('[data-mock-research-item="mockup-fonts"]')?.hidden,
     false,
@@ -1437,18 +1457,18 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /<span>Detach from split<\/span>/);
   assert.match(body, /<span>Branches and worktrees…<\/span>/);
   assert.doesNotMatch(body, /<span>Split terminal<\/span>/);
-  // The second replica opens in research mode: a sidebar-free full-canvas
-  // Editorial Stream feed with a responsive Right Pinned Rail, inline composer,
-  // filter pills, and all full document + Recent Activity views behind it.
+  // The second replica opens in research mode on the feed: an inline
+  // composer, the question stream, a rail with filters and pins, and hidden
+  // page and Recent Activity views.
   assert.match(body, /data-mock-features="research journal research-menus disclosures"/);
   assert.match(body, /class="app-shell has-turn-sidebar is-research-mode"/);
   assert.match(body, /class="sidebar-mode-toggle is-titlebar"/);
   assert.match(body, /data-mock-mode="terminal"/);
   assert.match(body, /data-mock-mode="research"/);
   assert.match(body, /data-mock-research-feed/);
-  assert.match(body, /class="research-feed-column has-pinned-rail"/);
-  assert.match(body, /class="research-pinned-dock"/);
-  assert.equal((body.match(/data-mock-pinned-card=/g) ?? []).length, 2);
+  assert.match(body, /class="research-feed-column"/);
+  assert.match(body, /class="research-feed-rail"/);
+  assert.equal((body.match(/data-mock-research-pin-entry=/g) ?? []).length, 2);
   assert.equal((body.match(/data-mock-research-item=/g) ?? []).length, 8);
   assert.equal((body.match(/data-mock-research-doc=/g) ?? []).length, 9);
   assert.match(body, /data-mock-research-open="journal" data-mock-research-title="Recent Activity"/);
@@ -1459,15 +1479,15 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /aria-label="Conversation history"/);
   assert.match(body, /aria-label="Clear artifacts"/);
   assert.match(body, /class="pane-tab-gitmeta"/);
-  // The full document views ship inside the hidden reader, ready to open from
-  // the Editorial Stream feed with breadcrumb, question bubble, marked passages,
-  // anchored follow-up card, and thread composer.
+  // The hidden reader ships every page, ready to open from the feed: a title,
+  // marked passages, an anchored follow-up card, and the thread composer.
   assert.match(body, /data-mock-research-reader="true" hidden/);
   assert.match(body, /data-mock-research-doc="scrollback-reflow" hidden/);
   assert.match(body, /data-mock-research-doc="journal" hidden/);
   assert.match(body, /class="research-breadcrumb" aria-label="Agents path"/);
   assert.match(body, /data-mock-research-back-feed/);
-  assert.match(body, /class="research-prompt"/);
+  assert.match(body, /class="research-prompt is-title"/);
+  assert.match(body, /class="research-model-label"/);
   assert.match(body, /class="mock-research-mark is-saved"/);
   assert.match(body, /class="mock-research-mark is-anchor"/);
   assert.match(body, /class="control-button research-followup-card is-anchored" style="top:96px"/);

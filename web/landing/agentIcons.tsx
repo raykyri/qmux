@@ -118,6 +118,15 @@ const MARK_BY_ID = {
   antigravity: AntigravityMark,
 } as const satisfies Record<(typeof SUPPORTED_AGENTS)[number]["id"], typeof ClaudeMark>;
 
+/** One agent's brand mark, for the replica's model labels. */
+export function AgentMark({
+  id,
+  ...rest
+}: MarkProps & { id: keyof typeof MARK_BY_ID }) {
+  const MarkIcon = MARK_BY_ID[id];
+  return <MarkIcon {...rest} />;
+}
+
 export function HeroAgents() {
   return (
     <ul className="hero-agents" aria-label="Supported agents">

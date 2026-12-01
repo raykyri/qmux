@@ -610,7 +610,9 @@
 .research-document {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  /* One row: ResearchTitlebarSlots moves the page header into the app
+     titlebar, leaving the scroller as the only in-flow child. */
+  grid-template-rows: minmax(0, 1fr);
   /* The implicit column is an auto track, and auto tracks never shrink below
      an item's min-content contribution — so a breadcrumb carrying a long
      untitled prompt widened the track far past the viewport and shoved the
@@ -625,18 +627,52 @@
 }
 
 .research-document > .pane-search {
-  top: 58px;
+  top: 10px;
   --pane-search-right: 16px;
 }
 
-.research-document-header {
+/* Research pages portal their chrome into these titlebar slots: back/forward
+   and the breadcrumb on the left, page actions on the right. */
+.app-titlebar-research-slot {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 8px 18px;
-  border-bottom: 1px solid var(--surface-border-subtle);
-  background: var(--chrome-header-bg);
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-titlebar-research-slot.is-left {
+  container: research-titlebar-crumbs / inline-size;
+  flex: 1 1 auto;
+  font-size: var(--fs-sm);
+}
+
+.app-titlebar-research-slot.is-right {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+}
+
+.app-titlebar-research-slot:empty {
+  display: none;
+}
+
+/* The "Research" crumb keeps its full label while the page title ellipsizes.
+   Below 260px the crumb hides and leaves the room to the title; the back
+   arrow and the Research toggle still return to the feed. */
+.app-titlebar-research-slot .research-breadcrumb-root {
+  flex: none;
+}
+
+@container research-titlebar-crumbs (max-width: 260px) {
+  .app-titlebar-research-slot .research-breadcrumb-root {
+    display: none;
+  }
+
+  .app-titlebar-research-slot
+    .research-breadcrumb-root
+    + span
+    > .research-breadcrumb-separator:first-child {
+    display: none;
+  }
 }
 
 /* Browser-style back/forward, left of the breadcrumbs. Link styling — no
@@ -753,8 +789,9 @@
   align-items: center;
   gap: 10px;
   flex: 0 0 auto;
+  margin-right: 4px;
   color: var(--text-subtle);
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
   line-height: 1.3;
   white-space: nowrap;
 }
@@ -762,7 +799,7 @@
 .research-open-terminal,
 .research-cancel-run,
 .research-trace-toggle {
-  height: 28px;
+  height: 26px;
   min-height: 0;
   padding: 0 8px;
   border: 1px solid var(--control-border);
@@ -789,25 +826,31 @@
   opacity: 1;
 }
 
-/* Icon-only toggles: square them up and center the glyphs. */
+/* Icon-only toggles match the titlebar's borderless 26px icon links. */
 .research-trace-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
+  width: 26px;
   padding: 0;
+  border-color: transparent;
+  color: var(--text-subtle);
+  background: transparent;
+}
+
+.research-trace-toggle:hover:not(:disabled) {
+  background: var(--sidebar-switcher-hover-bg);
+  color: var(--text-interactive);
 }
 
 .research-trace-toggle.is-active {
-  border-color: var(--accent-color);
-  background: var(--accent-shadow);
-  color: var(--text-strong);
-  box-shadow: var(--shadow-inset);
+  color: var(--accent-color);
+  background: var(--accent-soft);
 }
 
 .research-trace-toggle.is-active:hover {
-  background: var(--accent-shadow);
-  color: var(--text-strong);
+  color: var(--accent-color);
+  background: var(--accent-soft);
 }
 
 .research-open-terminal:focus-visible,
@@ -824,7 +867,9 @@
 .research-document-scroll {
   width: 100%;
   min-height: 0;
-  padding: 44px clamp(24px, 5vw, 72px) 40px;
+  /* The feed's scroller uses the same inline padding and 928px content box,
+     so a question keeps its left edge when the user opens its page. */
+  padding: 40px clamp(24px, 5vw, 72px);
   /* Vertical only. Wide content (tables, code blocks) scrolls inside its own
      inner scrollers, so this container never scrolls sideways legitimately.
      With plain `auto`, transient horizontal overflow — the WebKit var()-drop
@@ -841,7 +886,8 @@
 }
 
 .research-document-content {
-  width: min(100%, 1160px);
+  /* 640 answer + 48 gap + 240 rail, centered: the shared spine. */
+  width: min(100%, 928px);
   min-width: 0;
   margin: 0 auto;
   /* The answer-column cap is spelled literally (640px) at every use below
@@ -850,8 +896,10 @@
      most visibly while an answer was still streaming, where every content
      update re-lays the grid out — and a dropped cap lets the answer column
      take its content width and push the follow-up rail off the right edge. */
-  --research-content-column-gap: clamp(28px, 4vw, 52px);
-  --research-answer-font-delta: 0.5px;
+  --research-content-column-gap: 48px;
+  /* With DM Sans, answers render at 15.5px (14 + 1 + offset), the feed
+     preview's size. */
+  --research-answer-font-delta: 1px;
   /* Shared scale for secondary document text. The question and answer use the
      matching answer delta above. */
   --transcript-font-delta: 1px;
@@ -871,6 +919,31 @@
 .research-prompt > * {
   max-width: 100%;
 }
+
+/* Spaces each follow-up's prompt card away from the previous answer's meta
+   line. */
+.research-thread-segment + .research-thread-segment {
+  margin-top: 28px;
+}
+
+/* The first prompt serves as the page title and matches the feed headline:
+   no card, on the text edge, 16.5px. */
+.research-prompt.is-title {
+  width: auto;
+  margin: 0 0 12px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.research-prompt.is-title .turn-markdown {
+  color: var(--text-heading);
+  font-size: calc(16px + var(--font-ui-size-offset));
+  font-weight: 560;
+  line-height: 1.4;
+  letter-spacing: -0.012em;
+}
+
 
 /* The quoted passage a targeted follow-up was asked about, shown above the
    question on the follow-up's own page. */
@@ -899,7 +972,7 @@
      (WIP) answers even with direct var() — each dropped cap let the response
      wrap full width and shoved the follow-up composer off screen. A literal
      length cannot fail to resolve. */
-  grid-template-columns: minmax(0, 640px) minmax(220px, 260px);
+  grid-template-columns: minmax(0, 640px) 240px;
   align-items: start;
   gap: var(--research-content-column-gap);
   min-width: 0;
@@ -930,6 +1003,22 @@
      specificity. */
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+/* Cap answer headings below the 16.5px page title. The transcript scale
+   would render an h1 at 22.5px. */
+.research-response-content-root .turn-markdown h1 {
+  font-size: calc(16px + var(--font-ui-size-offset));
+  line-height: 1.35;
+}
+
+.research-response-content-root .turn-markdown h2 {
+  font-size: calc(15.5px + var(--font-ui-size-offset));
+}
+
+.research-response-content-root .turn-markdown h3,
+.research-response-content-root .turn-markdown h4 {
+  font-size: calc(15px + var(--font-ui-size-offset));
 }
 
 .research-response-content-root.is-highlight-hovered {
@@ -1260,15 +1349,67 @@
   cursor: pointer;
 }
 
+/* The meta line under an answer lists model, folder, and time, as the feed
+   item's line does, then the page-only word count and duration. */
 .research-answer-meta {
   display: flex;
   min-height: 24px;
   align-items: center;
-  gap: 6px 12px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   margin-top: 20px;
-  color: var(--placeholder-color);
-  font-size: var(--research-meta-font-size);
+  color: var(--text-subtle);
+  /* Uses the feed's meta size directly: --research-meta-font-size resolves on
+     .research-workspace, before .research-document-content adds its 1px. */
+  font-size: calc(14px + var(--font-ui-size-offset));
   line-height: 1.3;
+}
+
+.research-answer-folder {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ResearchModelLabel: adapter icon and model name. */
+.research-model-label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.research-model-label > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-model-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  object-fit: contain;
+}
+
+.research-model-icon.is-mono-light {
+  filter: brightness(0) invert(1);
+  opacity: 0.9;
+}
+
+:root[data-appearance="light"] .research-model-icon.is-mono-light {
+  filter: none;
+  opacity: 0.85;
+}
+
+.research-model-kind-icon {
+  color: var(--text-activity);
+  flex: none;
 }
 
 .research-hidden-highlights-reveal {
@@ -2169,19 +2310,28 @@
   width: 100%;
   height: 100%;
   min-height: 0;
+  /* Matches .research-document-scroll's inline padding so the feed and the
+     page share a text edge. */
+  padding: 0 clamp(24px, 5vw, 72px);
   overflow: hidden auto;
   overscroll-behavior: contain;
 }
 
+/* The shared spine: the page's 640px answer column and 240px rail in a
+   centered 928px box. The stream fills the answer column; filters and pins
+   fill the rail where pages put follow-ups. The track sizes stay literal for
+   the WebKit var() bug noted on .research-response-grid. */
 .research-feed-column {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 640px) 240px;
+  grid-template-rows: auto 1fr;
   grid-template-areas:
-    "composer"
-    "stream";
-  width: min(100%, 720px);
+    "composer rail"
+    "stream rail";
+  column-gap: 48px;
+  width: min(100%, 928px);
   margin: 0 auto;
-  padding: 28px 28px 80px;
+  padding: 40px 0 80px;
 }
 
 .research-feed-stream {
@@ -2194,7 +2344,7 @@
 .research-feed-composer-wrap {
   grid-area: composer;
   min-width: 0;
-  margin-bottom: 24px;
+  margin-bottom: 28px;
 }
 
 .research-feed-composer-wrap .new-research-launcher {
@@ -2206,30 +2356,40 @@
   min-height: 106px;
 }
 
-/* Filter bar */
+/* The rail holds filters, Activity, and pins, and sticks beside the stream. */
+.research-feed-rail {
+  grid-area: rail;
+  position: sticky;
+  top: 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  align-self: start;
+  min-width: 0;
+}
+
 .research-feed-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 24px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .research-feed-filters {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .research-feed-filter-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   background: transparent;
   font-size: calc(14px + var(--font-ui-size-offset));
@@ -2252,11 +2412,57 @@
 }
 
 .research-feed-filter-count {
-  display: none;
+  color: var(--text-subtle);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .research-feed-filter-pill.is-active .research-feed-filter-count {
   color: var(--text-secondary);
+}
+
+.research-feed-rail-heading {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  color: var(--text-subtle);
+  font-size: calc(14px + var(--font-ui-size-offset));
+  font-weight: 400;
+}
+
+.research-feed-pins ul {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.research-feed-pin {
+  display: -webkit-box;
+  width: 100%;
+  padding: 5px 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-body-soft);
+  background: transparent;
+  font-size: calc(14px + var(--font-ui-size-offset));
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.research-feed-pin:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-subtle);
+}
+
+.research-feed-pin.is-more {
+  margin-top: 2px;
+  color: var(--text-subtle);
 }
 
 /* Day-grouped editorial stream */
@@ -2273,21 +2479,19 @@
   font-weight: 400;
 }
 
-.research-feed-day-label::after {
-  display: none;
-}
-
 .research-feed-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
+/* Each item previews the top of its page in the page's type: the 16.5px
+   question, two lines of the 15.5px answer, and the 14.5px meta line. */
 .research-feed-item {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 12px;
   margin: 0;
   padding: 22px 0;
   cursor: pointer;
@@ -2313,24 +2517,20 @@
   opacity: 0.78;
 }
 
-.research-feed-item-top {
+/* Status markers hang in the left gutter beside the question's first line,
+   keeping the question on the spine. */
+.research-feed-item-status {
+  position: absolute;
+  top: 22px;
+  right: calc(100% + 8px);
   display: flex;
+  height: calc((16px + var(--font-ui-size-offset)) * 1.4);
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  order: 2;
+  gap: 4px;
 }
 
-.research-feed-item-meta {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  color: var(--text-subtle);
-  font-size: calc(14px + var(--font-ui-size-offset));
+.research-feed-item-status:empty {
+  display: none;
 }
 
 .research-feed-status-dot {
@@ -2348,63 +2548,12 @@
   background: var(--status-failed-fg);
 }
 
-.research-feed-model {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.research-feed-model > span,
-.research-feed-workspace-tag {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.research-feed-adapter-icon {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  object-fit: contain;
-}
-
-.research-feed-adapter-icon.is-mono-light {
-  filter: brightness(0) invert(1);
-  opacity: 0.9;
-}
-
-:root[data-appearance="light"] .research-feed-adapter-icon.is-mono-light {
-  filter: none;
-  opacity: 0.85;
-}
-
-.research-feed-kind-icon {
-  color: var(--text-activity);
-  flex: none;
-}
-
-.research-feed-workspace-tag {
-  color: var(--text-muted);
-  font-size: inherit;
-}
-
-.research-feed-kind-pill {
-  display: none;
-}
-
-.research-feed-time {
-  flex: none;
-  white-space: nowrap;
-}
-
+/* The item menu sits in the gap left of the rail, so the question wraps at
+   the page title's width. */
 .research-feed-item-actions {
   position: absolute;
   top: 22px;
-  right: 0;
+  right: -36px;
   display: inline-flex;
 }
 
@@ -2422,13 +2571,10 @@
   background: var(--surface-fill-hover);
 }
 
-
-
 .research-feed-question-row {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding-right: 34px;
 }
 
 .research-feed-question-icon {
@@ -2440,24 +2586,25 @@
   min-width: 0;
   margin: 0;
   color: var(--text-heading);
-  font-size: calc(15.5px + var(--font-ui-size-offset));
-  font-weight: 500;
+  font-size: calc(16px + var(--font-ui-size-offset));
+  font-weight: 560;
   font-variant-ligatures: no-common-ligatures;
-  line-height: 1.5;
-  letter-spacing: -0.01em;
+  line-height: 1.4;
+  letter-spacing: -0.012em;
   overflow-wrap: anywhere;
 }
 
-/* Strictly 1–2 lines of AI response underneath each question. */
+/* Two lines of the answer under each question, in the answer's size and
+   line height. */
 .research-feed-item .research-feed-preview {
   display: -webkit-box;
-  order: 1;
   margin: 0;
   padding: 0;
   border: 0;
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: calc(15.5px + var(--font-ui-size-offset));
+  font-size: calc(15px + var(--font-ui-size-offset));
+  /* Matches the answer, whose line height .research-response-message sets. */
   line-height: 1.5;
   overflow-wrap: anywhere;
   pointer-events: none;
@@ -2465,12 +2612,32 @@
   -webkit-line-clamp: 2;
 }
 
-.research-feed-title-tag {
-  max-width: 220px;
+.research-feed-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
   overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
+  white-space: nowrap;
+  color: var(--text-subtle);
+  font-size: calc(14px + var(--font-ui-size-offset));
+  line-height: 1.3;
+}
+
+.research-feed-workspace-tag {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-subtle);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.research-feed-kind-pill {
+  display: none;
+}
+
+.research-feed-time {
+  flex: none;
   white-space: nowrap;
 }
 
@@ -2489,8 +2656,56 @@
 }
 
 @media (max-width: 900px) {
-  .research-document-scroll {
+  .research-document-scroll,
+  .research-feed-scroll {
     padding-inline: 28px;
+  }
+
+  /* The feed folds its rail at the same width as the page, keeping the
+     stream on the 640px answer column. Filters become a row; pins hide. */
+  .research-feed-column {
+    grid-template-columns: minmax(0, 640px);
+    grid-template-rows: none;
+    grid-template-areas:
+      "composer"
+      "rail"
+      "stream";
+  }
+
+  .research-feed-rail {
+    position: static;
+    margin-bottom: 24px;
+  }
+
+  .research-feed-toolbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .research-feed-filters {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .research-feed-filter-pill {
+    height: 26px;
+    padding: 0 10px;
+  }
+
+  .research-feed-filter-count,
+  .research-feed-pins {
+    display: none;
+  }
+
+  .research-feed-item-actions {
+    right: 0;
+  }
+
+  .research-feed-question-row {
+    padding-right: 34px;
   }
 
   .research-response-grid {

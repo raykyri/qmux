@@ -95,6 +95,7 @@ export const MOCKUP_CSS = `
   --chrome-control-bg-hover: rgba(32, 38, 40, 0.95);
   --accent-color: #8fd6c7;
   --accent-shadow: rgba(143, 214, 199, 0.35);
+  --accent-soft: rgba(143, 214, 199, 0.13);
   --accent-strong: #6cae9d;
   --content-inset-bg: #15191b;
   --queued-turn-border: #384246;
@@ -246,6 +247,7 @@ export const MOCKUP_CSS = `
   --chrome-control-bg-hover: rgba(228, 232, 230, 0.95);
   --accent-color: #1f8a6f;
   --accent-shadow: rgba(31, 138, 111, 0.3);
+  --accent-soft: rgba(31, 138, 111, 0.12);
   --accent-strong: #176e58;
   --content-inset-bg: #f1f3f2;
   --queued-turn-border: #c2ccc8;
@@ -3060,12 +3062,13 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 .app-mockup .research-feed-scroll {
-  container-type: inline-size;
-  container-name: research-feed;
   width: 100%;
   height: 100%;
   min-width: 0;
   min-height: 0;
+  /* Matches .research-document-scroll's inline padding and content box, so a
+     question keeps its left edge when the visitor opens its page. */
+  padding: 0 clamp(24px, 5vw, 72px);
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -3075,22 +3078,24 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   display: none;
 }
 
+/* The shared spine: the page's 640px answer column and 240px rail. */
 .app-mockup .research-feed-column {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 640px) 240px;
+  grid-template-rows: auto 1fr;
   grid-template-areas:
-    "composer"
-    "pinned"
-    "stream";
-  width: min(100%, 720px);
+    "composer rail"
+    "stream rail";
+  column-gap: 48px;
+  width: min(100%, 928px);
   margin: 0 auto;
-  padding: 24px 28px 64px;
+  padding: 32px 0 64px;
 }
 
 .app-mockup .research-feed-composer-wrap {
   grid-area: composer;
   min-width: 0;
-  margin-bottom: 22px;
+  margin-bottom: 28px;
 }
 
 .app-mockup .command-launcher.new-research-launcher {
@@ -3188,158 +3193,16 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   white-space: nowrap;
 }
 
-/* Pinned questions dock: top grid on compact widths, sticky right rail on wide layouts. */
-.app-mockup .research-pinned-dock {
-  grid-area: pinned;
-  min-width: 0;
-  margin-bottom: 22px;
-}
-
-.app-mockup .research-pinned-dock[hidden] {
-  display: none;
-}
-
-.app-mockup .research-pinned-dock-heading {
+/* The rail holds filters, Activity, and pins, and sticks beside the stream. */
+.app-mockup .research-feed-rail {
+  grid-area: rail;
+  position: sticky;
+  top: 32px;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 9px;
-  color: var(--text-subtle);
-  font-size: var(--fs-xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-
-.app-mockup .research-pinned-dock-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
-  gap: 10px;
-}
-
-.app-mockup .research-pinned-card {
-  position: relative;
-  display: flex;
-  border: 1px solid var(--surface-border-subtle);
-  border-radius: 10px;
-  background: var(--content-card-bg);
-  transition:
-    border-color var(--transition-fast),
-    background-color var(--transition-fast),
-    transform var(--transition-fast);
-}
-
-.app-mockup .research-pinned-card-main {
-  display: flex;
-  flex: 1;
-  min-width: 0;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 7px;
-  padding: 11px 34px 11px 13px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.app-mockup .research-pinned-card-question {
-  display: -webkit-box;
+  gap: 26px;
+  align-self: start;
   min-width: 0;
-  overflow: hidden;
-  color: var(--text-heading);
-  font-size: calc(13.5px + var(--font-ui-size-offset));
-  font-weight: 540;
-  font-variant-ligatures: no-common-ligatures;
-  line-height: 1.38;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.app-mockup .research-pinned-card .research-pinned-card-preview {
-  display: none;
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  line-height: 1.44;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-@container research-feed (min-width: 960px) {
-  .app-mockup .research-feed-column.has-pinned-rail {
-    width: min(100%, 1044px);
-    grid-template-columns: minmax(0, 680px) 272px;
-    grid-template-rows: auto 1fr;
-    grid-template-areas:
-      "composer pinned"
-      "stream pinned";
-    justify-content: center;
-    column-gap: 32px;
-    align-items: start;
-  }
-
-  .app-mockup .research-feed-column.has-pinned-rail .research-pinned-dock {
-    position: sticky;
-    top: 24px;
-    margin-bottom: 0;
-    max-height: calc(100% - 24px);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
-  .app-mockup .research-feed-column.has-pinned-rail .research-pinned-dock-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 9px;
-  }
-
-  .app-mockup .research-feed-column.has-pinned-rail .research-pinned-card .research-pinned-card-preview {
-    display: -webkit-box;
-  }
-}
-
-.app-mockup .research-pinned-card-unpin {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: inline-flex;
-  width: 22px;
-  height: 22px;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  border-radius: 5px;
-  color: var(--accent-color);
-  background: transparent;
-  opacity: 0.78;
-}
-
-.app-mockup .research-pinned-card-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  color: var(--text-subtle);
-  font-size: var(--fs-xs);
-}
-
-.app-mockup .research-pinned-card-workspace {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.app-mockup .research-pinned-card-time {
-  flex: none;
-  white-space: nowrap;
 }
 
 .app-mockup .research-feed-stream {
@@ -3349,46 +3212,49 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 
 .app-mockup .research-feed-toolbar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 16px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
 }
 
 .app-mockup .research-feed-filters {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .app-mockup .research-feed-filter-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 999px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
   color: var(--text-muted);
   background: transparent;
-  font-size: var(--fs-sm);
+  font-size: calc(14px + var(--font-ui-size-offset));
   font-weight: 500;
+  cursor: pointer;
   transition:
     background-color var(--transition-fast),
-    color var(--transition-fast),
-    border-color var(--transition-fast);
+    color var(--transition-fast);
+}
+
+.app-mockup .research-feed-filter-pill:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-subtle);
 }
 
 .app-mockup .research-feed-filter-pill.is-active {
   color: var(--text-strong);
   background: var(--surface-fill-medium);
-  border-color: var(--surface-border-subtle);
 }
 
 .app-mockup .research-feed-filter-count {
-  color: var(--text-faint);
-  font-size: var(--fs-xs);
+  color: var(--text-subtle);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3396,10 +3262,54 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   color: var(--text-secondary);
 }
 
+.app-mockup .research-feed-pins[hidden] {
+  display: none;
+}
+
+.app-mockup .research-feed-rail-heading {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  color: var(--text-subtle);
+  font-size: calc(14px + var(--font-ui-size-offset));
+  font-weight: 400;
+}
+
+.app-mockup .research-feed-pins ul {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app-mockup .research-feed-pin {
+  display: -webkit-box;
+  width: 100%;
+  padding: 5px 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-body-soft);
+  background: transparent;
+  font: inherit;
+  font-size: calc(14px + var(--font-ui-size-offset));
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.app-mockup .research-feed-pin:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-subtle);
+}
+
 .app-mockup .research-feed-groups {
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 24px;
 }
 
 .app-mockup .research-feed-day-group[hidden] {
@@ -3407,22 +3317,9 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 .app-mockup .research-feed-day-label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   margin: 0 0 8px;
   color: var(--text-subtle);
-  font-size: var(--fs-xs);
-  font-weight: 650;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-}
-
-.app-mockup .research-feed-day-label::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--surface-border-faint);
+  font-size: calc(14px + var(--font-ui-size-offset));
 }
 
 .app-mockup .research-feed-list {
@@ -3431,18 +3328,15 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   gap: 2px;
 }
 
+/* Each item previews the top of its page in the page's type: the 16.5px
+   question, two lines of the 15.5px answer, and the 14.5px meta line. */
 .app-mockup .research-feed-item {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 -14px;
-  padding: 13px 14px 12px;
-  border: 1px solid transparent;
-  border-radius: 11px;
-  transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast);
+  gap: 12px;
+  padding: 22px 0;
+  cursor: pointer;
 }
 
 .app-mockup .research-feed-item[hidden] {
@@ -3453,32 +3347,34 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   content: "";
   position: absolute;
   top: -1px;
-  right: 14px;
-  left: 14px;
+  right: 0;
+  left: 0;
   height: 1px;
   background: var(--surface-border-faint);
-  transition: opacity var(--transition-fast);
+}
+
+.app-mockup .research-feed-item:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 6px;
 }
 
 .app-mockup .research-feed-item.is-archived {
   opacity: 0.78;
 }
 
-.app-mockup .research-feed-item-top {
+/* Status markers hang in the left gutter beside the question's first line. */
+.app-mockup .research-feed-item-status {
+  position: absolute;
+  top: 22px;
+  right: calc(100% + 8px);
   display: flex;
+  height: calc((16px + var(--font-ui-size-offset)) * 1.4);
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  gap: 4px;
 }
 
-.app-mockup .research-feed-item-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex-wrap: wrap;
-  color: var(--text-subtle);
-  font-size: var(--fs-xs);
+.app-mockup .research-feed-item-status:empty {
+  display: none;
 }
 
 .app-mockup .research-feed-status-dot {
@@ -3492,47 +3388,12 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   background: var(--status-info-fg);
 }
 
-.app-mockup .research-feed-model {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-
-.app-mockup .research-feed-kind-icon {
-  color: var(--text-activity);
-  flex: none;
-}
-
-.app-mockup .research-feed-workspace-tag {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--surface-fill-subtle);
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-}
-
-.app-mockup .research-feed-kind-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border: 1px solid var(--surface-border-subtle);
-  border-radius: 999px;
-  color: var(--text-subtle);
-  font-size: calc(10.5px + var(--font-ui-size-offset));
-}
-
-.app-mockup .research-feed-time {
-  white-space: nowrap;
-}
-
+/* The item menu sits in the gap between stream and rail. */
 .app-mockup .research-feed-item-actions {
+  position: absolute;
+  top: 22px;
+  right: -36px;
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
 }
 
 .app-mockup .research-feed-action-btn {
@@ -3545,39 +3406,19 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   border-radius: 6px;
   color: var(--text-subtle);
   background: transparent;
-  opacity: 0;
-  transition:
-    opacity var(--transition-fast),
-    color var(--transition-fast),
-    background-color var(--transition-fast);
 }
 
-.app-mockup .research-feed-action-btn.is-pinned {
-  opacity: 1;
-  color: var(--accent-color);
-}
-
-.app-mockup .research-feed-question-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.app-mockup .research-feed-question-icon {
-  flex: none;
-  margin-top: 4px;
-  color: var(--text-activity);
+.app-mockup .research-feed-action-btn:hover {
+  color: var(--text-interactive);
+  background: var(--surface-fill-hover);
 }
 
 .app-mockup .research-feed-question {
-  flex: 1;
-  min-width: 0;
   margin: 0;
   color: var(--text-heading);
-  font-size: calc(15.5px + var(--font-ui-size-offset));
-  font-weight: 540;
-  font-variant-ligatures: no-common-ligatures;
-  line-height: 1.38;
+  font-size: calc(16px + var(--font-ui-size-offset));
+  font-weight: 560;
+  line-height: 1.4;
   letter-spacing: -0.012em;
   overflow-wrap: anywhere;
 }
@@ -3585,50 +3426,54 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup .research-feed-item .research-feed-preview {
   display: -webkit-box;
   margin: 0;
-  padding-left: 12px;
-  border-left: 2px solid var(--surface-border-subtle);
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: calc(13.5px + var(--font-ui-size-offset));
+  font-size: calc(15px + var(--font-ui-size-offset));
   line-height: 1.5;
   overflow-wrap: anywhere;
-  pointer-events: none;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  transition: border-color var(--transition-fast);
 }
 
-.app-mockup .research-feed-item-footer {
+.app-mockup .research-feed-item-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 2px;
-}
-
-.app-mockup .research-feed-stats {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
+  gap: 10px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   color: var(--text-subtle);
-  font-size: var(--fs-sm);
+  font-size: calc(14px + var(--font-ui-size-offset));
+  line-height: 1.3;
 }
 
-.app-mockup .research-feed-stat {
+.app-mockup .research-feed-workspace-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-mockup .research-feed-time {
+  flex: none;
+}
+
+/* Agent mark and model name, leading the meta line in the feed and on pages. */
+.app-mockup .research-model-label {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 5px;
+  color: var(--text-muted);
+  font-weight: 500;
 }
 
-.app-mockup .research-feed-read-cue {
-  color: var(--accent-color);
-  font-size: var(--fs-sm);
-  font-weight: 500;
-  opacity: 0;
-  transform: translateX(-3px);
-  transition:
-    opacity var(--transition-fast),
-    transform var(--transition-fast);
+.app-mockup .research-model-icon {
+  flex: none;
+}
+
+.app-mockup .research-model-kind-icon {
+  color: var(--text-activity);
+  flex: none;
 }
 
 .app-mockup .research-feed-empty {
@@ -3648,7 +3493,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup .research-document {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
   width: 100%;
   height: 100%;
@@ -3660,14 +3505,26 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   display: none;
 }
 
-.app-mockup .research-document-header {
+/* Page navigation and actions. The app portals both into the titlebar. */
+.app-mockup .app-titlebar-research-slot {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 7px 18px;
-  border-bottom: 1px solid var(--surface-border-subtle);
-  background: var(--chrome-header-bg);
+  gap: 6px;
+  min-width: 0;
+}
+
+.app-mockup .app-titlebar-research-slot[hidden] {
+  display: none;
+}
+
+.app-mockup .app-titlebar-research-slot.is-left {
+  /* A zero basis keeps the breadcrumb from squeezing the folder switcher. */
+  flex: 1 1 0;
+  font-size: var(--fs-sm);
+}
+
+.app-mockup .app-titlebar-research-slot .research-breadcrumb-root {
+  flex: none;
 }
 
 /* Browser-style back/forward, left of the breadcrumb. Link styling rather than
@@ -3732,13 +3589,14 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 
 .app-mockup .research-document-followup-count {
   flex: 0 0 auto;
+  margin-right: 4px;
   color: var(--text-subtle);
-  font-size: var(--fs-base);
+  font-size: var(--fs-sm);
   line-height: 1.3;
   white-space: nowrap;
 }
 
-.app-mockup .research-document-pin-btn {
+.app-mockup .research-trace-toggle {
   display: inline-flex;
   flex: none;
   width: 26px;
@@ -3747,22 +3605,23 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   justify-content: center;
   border: 0;
   border-radius: var(--radius-md);
-  color: var(--text-muted);
+  color: var(--text-subtle);
   background: transparent;
 }
 
-.app-mockup .research-document-pin-btn[hidden] {
+.app-mockup .research-trace-toggle[hidden] {
   display: none;
 }
 
-.app-mockup .research-document-pin-btn.is-pinned {
+.app-mockup .research-trace-toggle.is-active {
   color: var(--accent-color);
+  background: var(--accent-soft);
 }
 
 .app-mockup .research-document-scroll {
   width: 100%;
   min-height: 0;
-  padding: 44px clamp(24px, 5vw, 72px) 40px;
+  padding: 32px clamp(24px, 5vw, 72px) 40px;
   /* Vertical only: wide content scrolls inside its own container, so this one
      never scrolls sideways legitimately. */
   overflow: hidden auto;
@@ -3774,10 +3633,11 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 .app-mockup .research-document-content {
-  width: min(100%, 1160px);
+  /* 640 answer + 48 gap + 240 rail, centered: the shared spine. */
+  width: min(100%, 928px);
   min-width: 0;
   margin: 0 auto;
-  --research-content-column-gap: clamp(28px, 4vw, 52px);
+  --research-content-column-gap: 48px;
 }
 
 /* The question, kept visually distinct from the answer below it. */
@@ -3792,6 +3652,23 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 
 .app-mockup .research-prompt > * {
   max-width: 100%;
+}
+
+/* The first question serves as the page title and matches the feed headline. */
+.app-mockup .research-prompt.is-title {
+  width: auto;
+  margin: 0 0 12px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.app-mockup .research-prompt.is-title .turn-markdown {
+  color: var(--text-heading);
+  font-size: calc(16px + var(--font-ui-size-offset));
+  font-weight: 560;
+  line-height: 1.4;
+  letter-spacing: -0.012em;
 }
 
 .app-mockup .research-prompt .turn-markdown {
@@ -3817,7 +3694,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup .research-response-grid {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 640px) minmax(220px, 260px);
+  grid-template-columns: minmax(0, 640px) 240px;
   align-items: start;
   gap: var(--research-content-column-gap);
   min-width: 0;
@@ -3849,7 +3726,9 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup .research-response-content-root .turn-markdown {
   display: grid;
   gap: 12px;
-  font-size: 14.5px;
+  font-size: calc(15px + var(--font-ui-size-offset));
+  /* In the app, .research-response-message overrides the root's 1.62 with 1.5. */
+  line-height: 1.5;
 }
 
 .app-mockup .research-response-content-root ul {
@@ -3872,14 +3751,16 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   background: rgba(216, 196, 95, 0.17);
 }
 
+/* The meta line under an answer lists model, folder, time, words, and duration. */
 .app-mockup .research-answer-meta {
   display: flex;
   min-height: 24px;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px 10px;
   margin-top: 20px;
-  color: #69716d;
-  font-size: var(--research-meta-font-size);
+  color: var(--text-subtle);
+  font-size: calc(14px + var(--font-ui-size-offset));
   line-height: 1.3;
 }
 
@@ -4691,11 +4572,16 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   color: var(--hover-fg);
 }
 
-/* Interactive titlebar, Editorial Stream feed, and Research document affordances. */
+/* Interactive titlebar, feed, and page affordances. */
 .app-mockup.is-interactive button.app-titlebar-icon-link:hover,
-.app-mockup.is-interactive button.research-document-pin-btn:hover {
+.app-mockup.is-interactive button.research-trace-toggle:hover {
   color: var(--text-interactive);
   background: var(--sidebar-switcher-hover-bg);
+}
+
+.app-mockup.is-interactive button.research-trace-toggle.is-active:hover {
+  color: var(--accent-color);
+  background: var(--accent-soft);
 }
 
 .app-mockup.is-interactive .app-titlebar-search-clear:hover {
@@ -4710,72 +4596,6 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup.is-interactive button.command-launcher-send.new-research-send:hover {
   background: var(--control-bg-hover);
   border-color: var(--control-border-hover-accent);
-}
-
-.app-mockup.is-interactive .research-pinned-card:hover {
-  border-color: var(--surface-border-overlay-strong);
-  transform: translateY(-1px);
-}
-
-.app-mockup.is-interactive .research-pinned-card-main {
-  cursor: pointer;
-}
-
-.app-mockup.is-interactive .research-pinned-card-unpin:hover {
-  opacity: 1;
-  background: var(--surface-fill-hover);
-}
-
-.app-mockup.is-interactive .research-feed-filter-pill:hover {
-  color: var(--text-interactive);
-  background: var(--surface-fill-subtle);
-}
-
-.app-mockup.is-interactive .research-feed-item {
-  cursor: pointer;
-}
-
-.app-mockup.is-interactive .research-feed-item:hover {
-  background: var(--surface-fill-faint);
-  border-color: var(--surface-border-faint);
-}
-
-.app-mockup.is-interactive .research-feed-item:hover::before,
-.app-mockup.is-interactive .research-feed-item:hover + .research-feed-item::before,
-.app-mockup.is-interactive .research-feed-item:focus-visible::before,
-.app-mockup.is-interactive .research-feed-item:focus-visible + .research-feed-item::before {
-  opacity: 0;
-}
-
-.app-mockup.is-interactive .research-feed-item:focus-visible {
-  outline: none;
-  border-color: var(--focus-ring);
-  background: var(--surface-fill-subtle);
-}
-
-.app-mockup.is-interactive .research-feed-item:hover .research-feed-action-btn,
-.app-mockup.is-interactive .research-feed-item:focus-within .research-feed-action-btn,
-.app-mockup.is-interactive .research-feed-item.has-open-menu .research-feed-action-btn {
-  opacity: 1;
-}
-
-.app-mockup.is-interactive .research-feed-action-btn:hover {
-  color: var(--text-interactive);
-  background: var(--surface-fill-hover);
-}
-
-.app-mockup.is-interactive .research-feed-action-btn.is-pinned:hover {
-  color: var(--accent-color);
-}
-
-.app-mockup.is-interactive .research-feed-item:hover .research-feed-preview {
-  border-left-color: color-mix(in srgb, var(--accent-color) 50%, transparent);
-}
-
-.app-mockup.is-interactive .research-feed-item:hover .research-feed-read-cue,
-.app-mockup.is-interactive .research-feed-item:focus-visible .research-feed-read-cue {
-  opacity: 1;
-  transform: translateX(0);
 }
 
 .app-mockup.is-interactive .sidebar-mode-toggle > button:hover:not(.is-selected) {
@@ -4953,6 +4773,52 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 @container mockup (max-width: 60rem) {
   .app-mockup .research-response-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The feed folds its rail at the same width as the page. Filters become a
+     row above the stream, and the Pinned list hides. */
+  .app-mockup .research-feed-column {
+    grid-template-columns: minmax(0, 640px);
+    grid-template-rows: none;
+    grid-template-areas:
+      "composer"
+      "rail"
+      "stream";
+  }
+
+  .app-mockup .research-feed-rail {
+    position: static;
+    margin-bottom: 24px;
+  }
+
+  .app-mockup .research-feed-toolbar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .app-mockup .research-feed-filters {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .app-mockup .research-feed-filter-pill {
+    height: 26px;
+    padding: 0 10px;
+  }
+
+  .app-mockup .research-feed-filter-count,
+  .app-mockup .research-feed-pins {
+    display: none;
+  }
+
+  .app-mockup .research-feed-item-actions {
+    right: 0;
+  }
+
+  .app-mockup .research-feed-question-row {
+    padding-right: 34px;
   }
 
   .app-mockup .research-followups {
