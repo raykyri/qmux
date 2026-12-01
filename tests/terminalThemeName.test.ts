@@ -4,7 +4,11 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { DEFAULT_THEME_ID, type Appearance, type ColorTheme } from "../src/lib/settings";
-import { terminalThemeNameFor } from "../src/lib/terminalThemeName";
+import {
+  builtInTerminalThemePreview,
+  terminalPreviewLineHeight,
+  terminalThemeNameFor,
+} from "../src/lib/terminalThemeName";
 
 /**
  * The one table three surfaces must agree on: the Ghostty theme qmux runs in
@@ -196,4 +200,24 @@ test("--terminal-pane-fg matches the foreground of the theme the panes run", () 
     assert.ok(definitionBody, `no Swift foreground for ${testCase.themeName}`);
     assert.equal(`#${definitionBody[1]}`, testCase.foregroundHex, testCase.themeName);
   }
+});
+
+test("builtInTerminalThemePreview matches all four built-in variants", () => {
+  for (const testCase of CASES) {
+    const preview = builtInTerminalThemePreview({
+      colorTheme: testCase.colorTheme,
+      appearance: testCase.appearance,
+    });
+    assert.equal(preview.name, testCase.themeName);
+    assert.equal(preview.background, testCase.backgroundHex);
+    assert.equal(preview.foreground, testCase.foregroundHex);
+    assert.equal(preview.isDark, testCase.appearance === "dark");
+    assert.ok(preview.palette[1] && preview.palette[2] && preview.palette[4] && preview.palette[6]);
+  }
+});
+
+test("terminalPreviewLineHeight scales Ghostty cell-height multipliers for CSS", () => {
+  assert.equal(terminalPreviewLineHeight(0.7), 0.98);
+  assert.equal(terminalPreviewLineHeight(1), 1.4);
+  assert.equal(terminalPreviewLineHeight(1.3), 1.82);
 });

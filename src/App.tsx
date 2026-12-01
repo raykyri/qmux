@@ -174,7 +174,11 @@ import {
   type UserNotificationItem,
   type UserNotificationTone,
 } from "./components/UserNotificationStack";
-import { terminalThemeNameFor } from "./lib/terminalThemeName";
+import {
+  builtInTerminalThemePreview,
+  terminalPreviewLineHeight,
+  terminalThemeNameFor,
+} from "./lib/terminalThemeName";
 import TurnOverlay, {
   formatTurnsTranscript,
   type ConversationHistorySegment,
@@ -548,6 +552,7 @@ import {
   TAB_TITLE_PROVIDER_OPTIONS,
   themeIdForAppearance,
   WORKTREE_LOCATION_OPTIONS,
+  type Appearance,
   type AppSettings,
   type BodyFontOption,
 } from "./lib/settings";
@@ -2458,14 +2463,23 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [themePickerOpen, setThemePickerOpen] = useState(false);
-  const [previewThemeId, setPreviewThemeId] = useState<string | null>(null);
-  const themePickerRef = useRef<HTMLDivElement | null>(null);
-  const themePickerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [openThemePicker, setOpenThemePicker] = useState<Appearance | null>(null);
+  const [previewTheme, setPreviewTheme] = useState<{
+    appearance: Appearance;
+    themeId: string;
+  } | null>(null);
+  const themePickerFieldRefs = useRef<Record<Appearance, HTMLDivElement | null>>({
+    dark: null,
+    light: null,
+  });
+  const themePickerTriggerRefs = useRef<Record<Appearance, HTMLButtonElement | null>>({
+    dark: null,
+    light: null,
+  });
   const themeOptionRefs = useRef(new Map<string, HTMLButtonElement>());
   const closeThemePicker = useCallback(() => {
-    setThemePickerOpen(false);
-    setPreviewThemeId(null);
+    setOpenThemePicker(null);
+    setPreviewTheme(null);
   }, []);
   const [newResearchOpen, setNewResearchOpen] = useState(
     () => readSessionDraftJson(SESSION_DRAFT_KEYS.newResearchModal) !== null,
@@ -2715,7 +2729,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // qmux's built-in terminal palette; explicitly selected Ghostty themes keep
   // their authored backgrounds.
   const activeThemeId = themeIdForAppearance(settings);
-  const effectiveThemeId = previewThemeId ?? activeThemeId;
+  const effectiveThemeId =
+    previewTheme && previewTheme.appearance === settings.appearance
+      ? previewTheme.themeId
+      : activeThemeId;
   const terminalThemeName = terminalThemeNameFor({
     themeId: effectiveThemeId,
     colorTheme: settings.colorTheme,
@@ -2894,10 +2911,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       cancelled = true;
     };
   }, []);
-  const selectedTheme = useMemo(
-    () => themeCatalog?.find((theme) => theme.name === activeThemeId) ?? null,
-    [activeThemeId, themeCatalog],
-  );
   const effectiveTheme = useMemo(
     () => themeCatalog?.find((theme) => theme.name === effectiveThemeId) ?? null,
     [effectiveThemeId, themeCatalog],
@@ -2909,77 +2922,101 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       light: named.filter((theme) => !theme.isDark),
     };
   }, [themeCatalog]);
-  const themeOptionNames = useMemo(() => {
-    const names = [DEFAULT_THEME_ID];
-    if (selectedTheme === null && activeThemeId !== DEFAULT_THEME_ID) {
-      names.push(activeThemeId);
-    }
-    names.push(...themeGroups.dark.map((theme) => theme.name));
-    names.push(...themeGroups.light.map((theme) => theme.name));
-    return names;
-  }, [selectedTheme, activeThemeId, themeGroups]);
+  const themeOptionNamesFor = useCallback(
+    (pickerAppearance: Appearance) => {
+      const selectedId =
+        pickerAppearance === "light" ? settings.lightThemeId : settings.darkThemeId;
+      const inCatalog = themeCatalog?.some((theme) => theme.name === selectedId) ?? false;
+      const names = [DEFAULT_THEME_ID];
+      if (!inCatalog && selectedId !== DEFAULT_THEME_ID) {
+        names.push(selectedId);
+      }
+      const primary = pickerAppearance === "light" ? themeGroups.light : themeGroups.dark;
+      const secondary = pickerAppearance === "light" ? themeGroups.dark : themeGroups.light;
+      names.push(...primary.map((theme) => theme.name));
+      names.push(...secondary.map((theme) => theme.name));
+      return names;
+    },
+    [settings.darkThemeId, settings.lightThemeId, themeCatalog, themeGroups],
+  );
 
   const focusThemeOption = useCallback((themeId: string) => {
     themeOptionRefs.current.get(themeId)?.focus();
   }, []);
 
-  const openThemePicker = useCallback(() => {
-    setThemePickerOpen(true);
-    setPreviewThemeId(null);
-    requestAnimationFrame(() =>
-      focusThemeOption(themeIdForAppearance(settingsRef.current)),
-    );
-  }, [focusThemeOption]);
+  const openThemePickerFor = useCallback(
+    (pickerAppearance: Appearance) => {
+      setOpenThemePicker(pickerAppearance);
+      setPreviewTheme(null);
+      const selectedId =
+        pickerAppearance === "light"
+          ? settingsRef.current.lightThemeId
+          : settingsRef.current.darkThemeId;
+      requestAnimationFrame(() => focusThemeOption(selectedId));
+    },
+    [focusThemeOption],
+  );
 
-  const chooseTheme = useCallback((themeId: string) => {
+  const chooseTheme = useCallback((pickerAppearance: Appearance, themeId: string) => {
     setSettings((current) =>
-      current.appearance === "light"
+      pickerAppearance === "light"
         ? { ...current, lightThemeId: themeId }
         : { ...current, darkThemeId: themeId },
     );
-    setThemePickerOpen(false);
-    setPreviewThemeId(null);
-    requestAnimationFrame(() => themePickerTriggerRef.current?.focus());
+    setOpenThemePicker(null);
+    setPreviewTheme(null);
+    requestAnimationFrame(() => themePickerTriggerRefs.current[pickerAppearance]?.focus());
   }, []);
 
   const handleThemeOptionKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLButtonElement>, themeId: string) => {
+    (
+      event: ReactKeyboardEvent<HTMLButtonElement>,
+      pickerAppearance: Appearance,
+      themeId: string,
+    ) => {
+      const optionNames = themeOptionNamesFor(pickerAppearance);
       let nextIndex: number | null = null;
-      const currentIndex = themeOptionNames.indexOf(themeId);
+      const currentIndex = optionNames.indexOf(themeId);
       if (event.key === "ArrowDown") {
-        nextIndex = Math.min(currentIndex + 1, themeOptionNames.length - 1);
+        nextIndex = Math.min(currentIndex + 1, optionNames.length - 1);
       } else if (event.key === "ArrowUp") {
         nextIndex = Math.max(currentIndex - 1, 0);
       } else if (event.key === "Home") {
         nextIndex = 0;
       } else if (event.key === "End") {
-        nextIndex = themeOptionNames.length - 1;
+        nextIndex = optionNames.length - 1;
       } else if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         closeThemePicker();
-        requestAnimationFrame(() => themePickerTriggerRef.current?.focus());
+        requestAnimationFrame(() => themePickerTriggerRefs.current[pickerAppearance]?.focus());
         return;
       } else {
         return;
       }
 
       event.preventDefault();
-      const nextThemeId = themeOptionNames[nextIndex];
+      const nextThemeId = optionNames[nextIndex];
       if (nextThemeId) {
         focusThemeOption(nextThemeId);
       }
     },
-    [closeThemePicker, focusThemeOption, themeOptionNames],
+    [closeThemePicker, focusThemeOption, themeOptionNamesFor],
   );
 
   function renderThemeOption(
+    pickerAppearance: Appearance,
     themeId: string,
     label: string,
     theme: NativeTerminalTheme | null,
   ) {
-    const selected = activeThemeId === themeId;
-    const previewed = effectiveThemeId === themeId;
+    const selectedId =
+      pickerAppearance === "light" ? settings.lightThemeId : settings.darkThemeId;
+    const selected = selectedId === themeId;
+    const previewed =
+      previewTheme?.appearance === pickerAppearance
+        ? previewTheme.themeId === themeId
+        : selected;
     return (
       <button
         key={themeId}
@@ -2994,14 +3031,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         role="option"
         aria-selected={selected}
         className={`settings-theme-option${previewed ? " is-previewed" : ""}`}
-        onMouseEnter={() => setPreviewThemeId(themeId)}
-        onFocus={() => setPreviewThemeId(themeId)}
+        onMouseEnter={() => setPreviewTheme({ appearance: pickerAppearance, themeId })}
+        onFocus={() => setPreviewTheme({ appearance: pickerAppearance, themeId })}
         // macOS WebKit does not focus buttons on mouse-down. Without keeping
         // focus on the trigger, the field's blur handler sees relatedTarget as
         // null and unmounts this list before the ensuing click can select it.
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => chooseTheme(themeId)}
-        onKeyDown={(event) => handleThemeOptionKeyDown(event, themeId)}
+        onClick={() => chooseTheme(pickerAppearance, themeId)}
+        onKeyDown={(event) => handleThemeOptionKeyDown(event, pickerAppearance, themeId)}
       >
         <span className="settings-theme-option-name">{label}</span>
         {theme ? (
@@ -3021,17 +3058,18 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   useEffect(() => {
-    if (!themePickerOpen) {
+    if (!openThemePicker) {
       return;
     }
     const handlePointerDown = (event: MouseEvent) => {
-      if (!themePickerRef.current?.contains(event.target as Node)) {
+      const field = themePickerFieldRefs.current[openThemePicker];
+      if (!field?.contains(event.target as Node)) {
         closeThemePicker();
       }
     };
     window.addEventListener("mousedown", handlePointerDown, true);
     return () => window.removeEventListener("mousedown", handlePointerDown, true);
-  }, [closeThemePicker, themePickerOpen]);
+  }, [closeThemePicker, openThemePicker]);
   // Chrome that sits flush against terminal pixels (the stage, split gutters,
   // the empty state) follows a selected Ghostty theme. The built-in qmux theme
   // removes the inline override so the application surface token can tint it.
@@ -12797,7 +12835,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     quitting,
     settingsOpen,
     settingsQuery,
-    themePickerOpen,
+    openThemePicker,
     error,
   });
   useEffect(() => {
@@ -12818,7 +12856,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       quitting,
       settingsOpen,
       settingsQuery,
-      themePickerOpen,
+      openThemePicker,
       error,
     };
   });
@@ -12838,9 +12876,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       closeDiagramLightbox();
       return "exclusive";
     }
-    if (themePickerOpen) {
+    if (openThemePicker !== null) {
+      const closingPicker = openThemePicker;
       closeThemePicker();
-      requestAnimationFrame(() => themePickerTriggerRef.current?.focus());
+      requestAnimationFrame(() => themePickerTriggerRefs.current[closingPicker]?.focus());
       return "theme";
     }
     if (!activeBrowserOwnerId || !browserOverlayByPane[activeBrowserOwnerId]?.open) {
@@ -15098,16 +15137,28 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   function renderSettingsTerminalPreview() {
+    const previewAppearance = previewTheme?.appearance ?? openThemePicker ?? settings.appearance;
+    const previewSelectedId =
+      previewTheme?.themeId ??
+      (previewAppearance === "light" ? settings.lightThemeId : settings.darkThemeId);
+    const builtInFallback = builtInTerminalThemePreview({
+      colorTheme: settings.colorTheme,
+      appearance: previewAppearance,
+    });
     const theme =
-      themeCatalog?.find((candidate) => candidate.name === terminalThemeName) ?? effectiveTheme;
+      previewSelectedId === DEFAULT_THEME_ID
+        ? builtInFallback
+        : (themeCatalog?.find((candidate) => candidate.name === previewSelectedId) ??
+          builtInFallback);
     const color = (hex: string | undefined, fallback: string) =>
       (hex ? themeCssColor(hex) : null) ?? fallback;
-    const palette = theme?.palette ?? [];
-    const red = color(palette[1], "var(--status-attention-fg)");
-    const green = color(palette[2], "var(--status-success-fg)");
-    const yellow = color(palette[3], "var(--status-warning-fg)");
-    const blue = color(palette[4], "var(--status-info-fg)");
-    const cyan = color(palette[6], "var(--accent-color)");
+    const palette = theme.palette ?? [];
+    const fallbackPalette = builtInFallback.palette;
+    const red = color(palette[1], fallbackPalette[1]);
+    const green = color(palette[2], fallbackPalette[2]);
+    const yellow = color(palette[3], fallbackPalette[3]);
+    const blue = color(palette[4], fallbackPalette[4]);
+    const cyan = color(palette[6], fallbackPalette[6]);
     const prompt = (
       <>
         <span style={{ color: blue }}>~/code/qmux</span>{" "}
@@ -15120,11 +15171,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         role="img"
         aria-label="Terminal preview"
         style={{
-          background: color(theme?.background, "var(--terminal-pane-bg)"),
-          color: color(theme?.foreground, "var(--terminal-pane-fg)"),
+          background: color(theme.background, builtInFallback.background),
+          color: color(theme.foreground, builtInFallback.foreground),
           fontFamily: terminalFontFamily,
           fontSize: `${terminalFontSize}px`,
-          lineHeight: settings.lineHeight,
+          lineHeight: terminalPreviewLineHeight(settings.lineHeight),
         }}
       >
         {prompt}cargo test{"\n"}
@@ -16211,101 +16262,121 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             </SettingsGroup>
 
             <SettingsGroup title="Theme">
-              <SettingsRow
-                label="Terminal theme"
-                labelFor="settings-theme"
-                searchText="ghostty colors palette"
-                hint={`Applies in ${settings.appearance === "light" ? "light" : "dark"} mode. The qmux theme uses your app colors. Other themes use their own colors.`}
-              >
-                <div
-                  className="settings-theme-field"
-                  ref={themePickerRef}
-                  onBlur={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) {
-                      closeThemePicker();
+              {(["dark", "light"] as const).map((pickerAppearance) => {
+                const isLight = pickerAppearance === "light";
+                const isOpen = openThemePicker === pickerAppearance;
+                const selectedId = isLight ? settings.lightThemeId : settings.darkThemeId;
+                const selectedInCatalog =
+                  themeCatalog?.some((theme) => theme.name === selectedId) ?? false;
+                const primaryGroup = isLight
+                  ? { id: "light", label: "Light", themes: themeGroups.light }
+                  : { id: "dark", label: "Dark", themes: themeGroups.dark };
+                const secondaryGroup = isLight
+                  ? { id: "dark", label: "Dark", themes: themeGroups.dark }
+                  : { id: "light", label: "Light", themes: themeGroups.light };
+                const triggerId = `settings-${pickerAppearance}-theme`;
+                const optionsId = `settings-${pickerAppearance}-theme-options`;
+                return (
+                  <SettingsRow
+                    key={pickerAppearance}
+                    label={isLight ? "Light theme" : "Dark theme"}
+                    labelFor={triggerId}
+                    searchText={`terminal theme ghostty colors palette ${pickerAppearance}`}
+                    hint={
+                      isLight
+                        ? "Used in light mode. Default matches your app colors."
+                        : "Used in dark mode. Default matches your app colors."
                     }
-                  }}
-                >
-                  <Button
-                    id="settings-theme"
-                    ref={themePickerTriggerRef}
-                    variant="unstyled"
-                    type="button"
-                    className="form-field settings-select settings-theme-trigger"
-                    role="combobox"
-                    aria-haspopup="listbox"
-                    aria-expanded={themePickerOpen}
-                    aria-controls={themePickerOpen ? "settings-theme-options" : undefined}
-                    onClick={() => {
-                      if (themePickerOpen) {
-                        closeThemePicker();
-                      } else {
-                        openThemePicker();
-                      }
-                    }}
-                    onKeyDown={(event) => {
-                      if (
-                        !themePickerOpen &&
-                        (event.key === "ArrowDown" || event.key === "ArrowUp")
-                      ) {
-                        event.preventDefault();
-                        openThemePicker();
-                      }
-                    }}
                   >
-                    <span>
-                      {activeThemeId === DEFAULT_THEME_ID ? "qmux (default)" : activeThemeId}
-                    </span>
-                  </Button>
-                  {themePickerOpen ? (
                     <div
-                      id="settings-theme-options"
-                      className="settings-theme-options"
-                      role="listbox"
-                      aria-label="Terminal themes"
-                      onMouseLeave={() => setPreviewThemeId(null)}
+                      className="settings-theme-field"
+                      ref={(node) => {
+                        themePickerFieldRefs.current[pickerAppearance] = node;
+                      }}
+                      onBlur={(event) => {
+                        if (isOpen && !event.currentTarget.contains(event.relatedTarget)) {
+                          closeThemePicker();
+                        }
+                      }}
                     >
-                      {renderThemeOption(
-                        DEFAULT_THEME_ID,
-                        "qmux (default)",
-                        themeCatalog?.find((theme) => theme.name === DEFAULT_THEME_ID) ?? null,
-                      )}
-                      {selectedTheme === null && activeThemeId !== DEFAULT_THEME_ID
-                        ? // A stored theme the catalog doesn't have (or the catalog
-                          // is still loading): keep it available without silently
-                          // jumping the visible selection to the default.
-                          renderThemeOption(activeThemeId, activeThemeId, null)
-                        : null}
-                      {themeGroups.dark.length > 0 ? (
-                        <div role="group" aria-labelledby="settings-theme-dark-label">
-                          <div
-                            id="settings-theme-dark-label"
-                            className="settings-theme-group-label"
-                          >
-                            Dark
-                          </div>
-                          {themeGroups.dark.map((theme) =>
-                            renderThemeOption(theme.name, theme.name, theme),
+                      <Button
+                        id={triggerId}
+                        ref={(node) => {
+                          themePickerTriggerRefs.current[pickerAppearance] = node;
+                        }}
+                        variant="unstyled"
+                        type="button"
+                        className="form-field settings-select settings-theme-trigger"
+                        role="combobox"
+                        aria-haspopup="listbox"
+                        aria-expanded={isOpen}
+                        aria-controls={isOpen ? optionsId : undefined}
+                        onClick={() => {
+                          if (isOpen) {
+                            closeThemePicker();
+                          } else {
+                            openThemePickerFor(pickerAppearance);
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (!isOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                            event.preventDefault();
+                            openThemePickerFor(pickerAppearance);
+                          }
+                        }}
+                      >
+                        <span>
+                          {selectedId === DEFAULT_THEME_ID ? "qmux (default)" : selectedId}
+                        </span>
+                      </Button>
+                      {isOpen ? (
+                        <div
+                          id={optionsId}
+                          className="settings-theme-options"
+                          role="listbox"
+                          aria-label={isLight ? "Light terminal themes" : "Dark terminal themes"}
+                          onMouseLeave={() => setPreviewTheme(null)}
+                        >
+                          {renderThemeOption(
+                            pickerAppearance,
+                            DEFAULT_THEME_ID,
+                            "qmux (default)",
+                            builtInTerminalThemePreview({
+                              colorTheme: settings.colorTheme,
+                              appearance: pickerAppearance,
+                            }),
                           )}
-                        </div>
-                      ) : null}
-                      {themeGroups.light.length > 0 ? (
-                        <div role="group" aria-labelledby="settings-theme-light-label">
-                          <div
-                            id="settings-theme-light-label"
-                            className="settings-theme-group-label"
-                          >
-                            Light
-                          </div>
-                          {themeGroups.light.map((theme) =>
-                            renderThemeOption(theme.name, theme.name, theme),
+                          {!selectedInCatalog && selectedId !== DEFAULT_THEME_ID
+                            ? // A stored theme the catalog doesn't have (or the catalog
+                              // is still loading): keep it available without silently
+                              // jumping the visible selection to the default.
+                              renderThemeOption(pickerAppearance, selectedId, selectedId, null)
+                            : null}
+                          {[primaryGroup, secondaryGroup].map((group) =>
+                            group.themes.length > 0 ? (
+                              <div
+                                key={group.id}
+                                role="group"
+                                aria-labelledby={`${optionsId}-${group.id}-label`}
+                              >
+                                <div
+                                  id={`${optionsId}-${group.id}-label`}
+                                  className="settings-theme-group-label"
+                                >
+                                  {group.label}
+                                </div>
+                                {group.themes.map((theme) =>
+                                  renderThemeOption(pickerAppearance, theme.name, theme.name, theme),
+                                )}
+                              </div>
+                            ) : null,
                           )}
                         </div>
                       ) : null}
                     </div>
-                  ) : null}
-                </div>
-              </SettingsRow>
+                  </SettingsRow>
+                );
+              })}
             </SettingsGroup>
 
             <SettingsGroup title="Text">

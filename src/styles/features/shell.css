@@ -3278,7 +3278,7 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
 
 .settings-theme-options {
   position: absolute;
-  z-index: 1;
+  z-index: var(--z-popover);
   top: calc(var(--control-h-md) + 5px);
   right: 0;
   width: min(320px, calc(100vw - 68px));
