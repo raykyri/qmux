@@ -224,7 +224,7 @@ test("right-panel assistant answers offer read this turn from the header menu", 
   await act(() => {
     assistantMenu.click();
   });
-  const read = menuItem("Read this turn");
+  const read = menuItem("Open turn in new window");
   assert.ok(read);
   await act(() => {
     read.click();
@@ -240,7 +240,7 @@ test("right-panel assistant answers offer read this turn from the header menu", 
   await act(() => {
     document.querySelector<HTMLButtonElement>(".role-user .turn-message-menu-trigger")!.click();
   });
-  assert.equal(menuItem("Read this turn"), undefined);
+  assert.equal(menuItem("Open turn in new window"), undefined);
   assert.ok(menuItem("Regenerate title"));
 
   await act(() =>
@@ -259,7 +259,7 @@ test("right-panel assistant answers offer read this turn from the header menu", 
   await act(() => {
     document.querySelector<HTMLButtonElement>(".role-assistant .turn-message-menu-trigger")!.click();
   });
-  assert.equal(menuItem("Read this turn"), undefined);
+  assert.equal(menuItem("Open turn in new window"), undefined);
   assert.equal(document.querySelector(".turn-assistant-focus-button"), null);
 
   await act(() =>
@@ -275,6 +275,6 @@ test("right-panel assistant answers offer read this turn from the header menu", 
   await act(() => {
     document.querySelector<HTMLButtonElement>(".role-assistant .turn-message-menu-trigger")!.click();
   });
-  assert.equal(menuItem("Read this turn"), undefined);
+  assert.equal(menuItem("Open turn in new window"), undefined);
   assert.equal(document.querySelector(".turn-assistant-focus-button"), null);
 });

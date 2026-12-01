@@ -1,4 +1,4 @@
-/* Right-pane transcript side-branching: inline user and timestamp branch icons,
+/* Right-pane transcript side-branching: message-menu branch actions,
    floating rounded badges, Quick-Ask popover, simplified column popup,
    sliding portal stack, error recovery cards, and Settings controls. */
 
@@ -12,27 +12,6 @@
   gap: 2px;
   margin-left: auto;
   flex: none;
-}
-
-.turn-branch-trigger {
-  width: 22px;
-  height: 22px;
-  min-width: 22px;
-  min-height: 22px;
-  border-radius: var(--radius-sm);
-  color: var(--text-faint);
-  transition: color var(--transition-fast), background-color var(--transition-fast);
-}
-
-.turn-branch-trigger:hover,
-.turn-branch-trigger:focus-visible {
-  color: var(--accent-color);
-  background: var(--surface-fill-subtle);
-}
-
-.turn-branch-trigger:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--accent-shadow);
 }
 
 /* Floating fully-rounded badges anchored inside each parent turn card so they

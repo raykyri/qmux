@@ -18,7 +18,7 @@ import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUpRight, Ellipsis, GitBranch, History, LoaderCircle, X } from "lucide-react";
 import type { ParentTranscriptTurn, SideBranch } from "../lib/sideBranches";
 import SideBranchBadgeDock from "./side-branches/SideBranchBadgeDock";
-import { Button } from "./ui";
+import { MenuItem } from "./ui";
 import type {
   MessageAnchor,
   ThreadParticipant,
@@ -172,7 +172,7 @@ interface TurnOverlayProps {
   // regenerate the tab title from that message.
   onRegenerateTitleFromUserMessage?: (message: string) => void;
   titleGenerationBusy?: boolean;
-  // When supplied, user messages offer "Fork into new tab", branching a new agent
+  // When supplied, user messages offer "Fork before turn", branching a new agent
   // from the transcript as it stood just before that message. Absent for
   // adapters that cannot fork at a message. The branch opens with an empty
   // composer: its history ends just before the message, so the point is to take
@@ -1088,7 +1088,7 @@ export default function TurnOverlay({
     ? displayedTimelineItems.length > 0
     : timelineItems.length > 0 || thinking;
 
-  // Stable so memoized message rows can offer "Read this turn" without
+  // Stable so memoized message rows can offer "Open turn in new window" without
   // re-rendering the timeline every time App passes a new focus callback.
   const focusAssistantTurn = useCallback((itemKey: string) => {
     const timeline = timelineRef.current;
@@ -1589,8 +1589,17 @@ export default function TurnOverlay({
             const openSideBranchQuickAsk: ((triggerEl: HTMLElement) => void) | undefined =
               !historical && !readerMode && onOpenSideBranchQuickAsk
               ? (triggerEl) => {
+                  let anchorIndex = index;
+                  if (item.role === "assistant") {
+                    while (
+                      displayedTimelineItems[anchorIndex + 1]?.role === "assistant" &&
+                      !sectionLabelsByFirstItemKey.has(displayedTimelineItems[anchorIndex + 1].key)
+                    ) {
+                      anchorIndex += 1;
+                    }
+                  }
                   const parentTurns: ParentTranscriptTurn[] = [];
-                  for (let i = 0; i <= index; i += 1) {
+                  for (let i = 0; i <= anchorIndex; i += 1) {
                     const entry = displayedTimelineItems[i];
                     if (!entry) continue;
                     const text = (messageItemCopyText(entry) ?? "").trim();
@@ -1601,8 +1610,8 @@ export default function TurnOverlay({
                     });
                   }
                   onOpenSideBranchQuickAsk({
-                    anchorTurnKey: item.key,
-                    anchorTurnIndex: index,
+                    anchorTurnKey: displayedTimelineItems[anchorIndex].key,
+                    anchorTurnIndex: anchorIndex,
                     parentTurns,
                     triggerEl,
                   });
@@ -1690,9 +1699,6 @@ export default function TurnOverlay({
                         <ArrowUpRight size={13} aria-hidden="true" />
                       </button>
                     ) : null}
-                    {assistantTurnFocusEnabled && !historical && !readerMode && onFocusAssistantTurn && openSideBranchQuickAsk ? (
-                      <SideBranchTrigger onOpen={openSideBranchQuickAsk} />
-                    ) : null}
                   </div>
                 ) : null}
               </Fragment>
@@ -1778,7 +1784,7 @@ export default function TurnOverlay({
                   }
                 }
                 const triggerEl =
-                  anchorCard?.querySelector<HTMLElement>(".turn-branch-trigger") ??
+                  anchorCard?.querySelector<HTMLElement>(".turn-message-menu-trigger") ??
                   anchorCard ??
                   timelineRef.current;
                 if (!triggerEl) return;
@@ -1997,7 +2003,7 @@ function MessageItemView({
   const showUserMessageActions = Boolean(
     item.role === "user" &&
       showName &&
-      (copyOnly || titleGenerationEnabled || savePromptAgentId || forkFromMessage || copyHandoff),
+      (copyOnly || titleGenerationEnabled || savePromptAgentId || forkFromMessage || copyHandoff || onOpenSideBranchQuickAsk),
   );
   const showMessageActions = Boolean(
     !taggedInstructionMessage &&
@@ -2005,16 +2011,10 @@ function MessageItemView({
       copyText &&
       (item.role === "assistant" || showUserMessageActions),
   );
-  const showSideBranchAction = Boolean(
-    !taggedInstructionMessage &&
-      item.role === "user" &&
-      onOpenSideBranchQuickAsk,
-  );
   const showHeader =
     !taggedInstructionMessage &&
     (showName ||
       showMessageActions ||
-      showSideBranchAction ||
       item.contextStatus === "rolledBack");
   return (
     <article
@@ -2055,11 +2055,8 @@ function MessageItemView({
           {item.contextStatus === "rolledBack" ? (
             <span className="turn-context-status">Excluded from active context</span>
           ) : null}
-          {showSideBranchAction || (showMessageActions && messageText && copyText) ? (
+          {showMessageActions && messageText && copyText ? (
             <span className="turn-card-actions">
-              {showSideBranchAction && onOpenSideBranchQuickAsk ? (
-                <SideBranchTrigger onOpen={onOpenSideBranchQuickAsk} />
-              ) : null}
               {showMessageActions && messageText && copyText ? (
                 <MessageActionsMenu
                   savePromptAgentId={item.role === "user" ? savePromptAgentId : null}
@@ -2072,6 +2069,7 @@ function MessageItemView({
                   onForkFromMessage={forkFromMessage}
                   onCopyHandoff={copyHandoff}
                   onReadAssistantTurn={readAssistantTurn}
+                  onBranchAfterTurn={onOpenSideBranchQuickAsk}
                   contextMenuRequest={contextMenuRequest}
                 />
               ) : null}
@@ -2095,24 +2093,6 @@ function MessageItemView({
         />
       ) : null}
     </article>
-  );
-}
-
-function SideBranchTrigger({ onOpen }: { onOpen: (triggerEl: HTMLElement) => void }) {
-  return (
-    <Button
-      variant="icon"
-      className="turn-branch-trigger"
-      title="Branch from this turn"
-      aria-label="Branch from this turn"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => {
-        event.stopPropagation();
-        onOpen(event.currentTarget);
-      }}
-    >
-      <GitBranch size={13} aria-hidden="true" />
-    </Button>
   );
 }
 
@@ -2141,6 +2121,7 @@ function MessageActionsMenu({
   onForkFromMessage,
   onCopyHandoff,
   onReadAssistantTurn,
+  onBranchAfterTurn,
   contextMenuRequest,
 }: {
   savePromptAgentId?: string | null;
@@ -2153,6 +2134,7 @@ function MessageActionsMenu({
   onForkFromMessage?: (() => void) | null;
   onCopyHandoff?: (() => Promise<boolean>) | null;
   onReadAssistantTurn?: (() => void) | null;
+  onBranchAfterTurn?: (triggerEl: HTMLElement) => void;
   contextMenuRequest?: TranscriptMessageContextMenuPoint | null;
 }) {
   const [open, setOpen] = useState(false);
@@ -2300,6 +2282,49 @@ function MessageActionsMenu({
                   : { left: -9999, top: -9999 }
               }
             >
+              {onBranchAfterTurn ? (
+                <MenuItem
+                  tabIndex={0}
+                  className="turn-message-menu-item"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    if (triggerRef.current) onBranchAfterTurn(triggerRef.current);
+                  }}
+                >
+                  Branch after turn
+                </MenuItem>
+              ) : null}
+              {onReadAssistantTurn ? (
+                <MenuItem
+                  tabIndex={0}
+                  className="turn-message-menu-item"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    onReadAssistantTurn();
+                  }}
+                >
+                  Open turn in new window
+                </MenuItem>
+              ) : null}
+              {onForkFromMessage ? (
+                <MenuItem
+                  tabIndex={0}
+                  className="turn-message-menu-item"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setOpen(false);
+                    onForkFromMessage();
+                  }}
+                >
+                  <span className="turn-message-menu-label">Fork before turn</span>
+                  <span className="turn-message-menu-badge">Preview</span>
+                </MenuItem>
+              ) : null}
+              {onBranchAfterTurn || onReadAssistantTurn || onForkFromMessage ? (
+                <div className="menu-divider" role="separator" />
+              ) : null}
               {titleGenerationEnabled ? (
                 <button
                   type="button"
@@ -2313,35 +2338,6 @@ function MessageActionsMenu({
                   }}
                 >
                   {titleGenerationBusy ? "Regenerating title…" : "Regenerate title"}
-                </button>
-              ) : null}
-              {onForkFromMessage ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item turn-message-menu-item"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setOpen(false);
-                    onForkFromMessage();
-                  }}
-                >
-                  <span className="turn-message-menu-label">Fork into new tab</span>
-                  <span className="turn-message-menu-badge">Preview</span>
-                </button>
-              ) : null}
-              {onReadAssistantTurn ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-item turn-message-menu-item"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setOpen(false);
-                    onReadAssistantTurn();
-                  }}
-                >
-                  Read this turn
                 </button>
               ) : null}
               <button
