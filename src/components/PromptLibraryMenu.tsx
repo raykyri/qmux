@@ -571,6 +571,7 @@ export default function PromptLibraryMenu({
       : null;
   const editorSaveDisabled =
     editContent.trim().length === 0 || prompts === null || editorNameError !== null;
+  const editorPortalTarget = triggerRef.current?.closest(".turn-pane") ?? null;
 
   const editorDialog =
     dialog?.kind === "editor" ? (
@@ -725,9 +726,9 @@ export default function PromptLibraryMenu({
         : null}
       {dialog?.kind === "editor" ? (
         <DialogRoot
-          className="prompt-editor-dialog-backdrop"
-          portalTarget={triggerRef.current?.closest(".turn-pane")}
-          inertAppRoot={false}
+          className={editorPortalTarget ? "prompt-editor-dialog-backdrop" : undefined}
+          portalTarget={editorPortalTarget}
+          inertAppRoot={!editorPortalTarget}
           onDismiss={closeDialog}
           dismissDisabled={busy}
         >

@@ -102,6 +102,30 @@ function ipc() {
   return { calls, mutations, config, listCalls };
 }
 
+test("prompt editors outside a transcript pane use the window modal", async () => {
+  ipc();
+  await act(() => root.render(h(PromptLibraryMenu, { agentId: currentAgent, hideTrigger: true })));
+  await action("edit", prompt("review"));
+  const dialog = document.querySelector('[aria-label="Edit prompt"]')!;
+  const backdrop = dialog.parentElement!;
+  assert.equal(backdrop.parentElement, document.body);
+  assert.equal(backdrop.classList.contains("prompt-editor-dialog-backdrop"), false);
+  assert.equal(container.inert, true);
+  await click(button("Cancel"));
+  assert.equal(Boolean(container.inert), false);
+  assert.equal(document.querySelector('[aria-label="Edit prompt"]'), null);
+});
+
+test("prompt editors in a transcript pane retain the pane layout", async () => {
+  ipc();
+  await render("/a");
+  await action("edit", prompt("review"));
+  const backdrop = document.querySelector('[aria-label="Edit prompt"]')!.parentElement!;
+  assert.equal(backdrop.parentElement, document.querySelector(".turn-pane"));
+  assert.equal(backdrop.classList.contains("prompt-editor-dialog-backdrop"), true);
+  assert.equal(Boolean(container.inert), false);
+});
+
 test("composers share one prompt library and new prompts have no scope selector", async () => {
   const { config, calls, listCalls } = ipc();
   config.list = () => library("shared");
