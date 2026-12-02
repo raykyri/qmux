@@ -49,8 +49,20 @@ fn native_artifact_preview_compatibility_and_isolation() {
         )
     });
     let expected_cases = if report_url.is_some() { 5 } else { 4 };
-    let mut command = std::process::Command::new("swift");
-    command
+    // ATS is enforced for app bundles, but not the Swift interpreter. Match
+    // the shipped app's plist so localhost transport regressions cannot hide.
+    let contents = base.join("ArtifactPreviewProbe.app/Contents");
+    std::fs::create_dir_all(contents.join("MacOS")).unwrap();
+    let plist = include_str!("../src-tauri/Info.plist").replacen(
+        "<dict>",
+        "<dict><key>CFBundleExecutable</key><string>probe</string>\
+         <key>CFBundleIdentifier</key><string>app.qmux.artifact-preview-probe</string>\
+         <key>CFBundlePackageType</key><string>APPL</string>",
+        1,
+    );
+    std::fs::write(contents.join("Info.plist"), plist).unwrap();
+    let executable = contents.join("MacOS/probe");
+    let compiled = std::process::Command::new("swiftc")
         .args([
             "-module-cache-path",
             std::env::temp_dir()
@@ -62,6 +74,17 @@ fn native_artifact_preview_compatibility_and_isolation() {
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/nativeArtifactPreview.swift"
         ))
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "native fixture compilation failed: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let mut command = std::process::Command::new(executable);
+    command
         .arg(format!("{url_a}?case=seed"))
         .arg(format!("{url_b}?case=isolated"))
         .arg(format!("{url_a}?case=bundle"))
