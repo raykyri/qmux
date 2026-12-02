@@ -85,6 +85,34 @@ after(async () => {
   dom.window.close();
 });
 
+test("switching agents updates composer clearance without waiting for a resize event", async () => {
+  const renderAgent = (agentId: string, height: number) => act(() => root.render(
+    h(TurnOverlay, {
+      agentId,
+      turns,
+      assistantLabel: "Codex",
+      input: h("div", {
+        className: "native-input-composer",
+        ref: (element: HTMLDivElement | null) => {
+          if (!element) return;
+          Object.defineProperty(element, "offsetHeight", { configurable: true, value: height });
+          Object.defineProperty(element.closest(".turn-sidebar-input"), "offsetHeight", { configurable: true, value: height });
+        },
+      }),
+      linkActions: { openLink: () => undefined, openLinkMenu: () => undefined },
+    }),
+  ));
+  const reserve = () => document.querySelector<HTMLElement>(".turn-timeline")!
+    .style.getPropertyValue("--turn-empty-composer-reserve");
+  await renderAgent("short-draft", 80);
+  assert.equal(reserve(), "96px");
+  await renderAgent("long-draft", 180);
+  assert.equal(reserve(), "196px");
+  await renderAgent("short-draft", 80);
+  assert.equal(reserve(), "96px");
+  await act(() => root.render(null));
+});
+
 test("clicking the reader scrim closes the assistant response and inside clicks do not", async () => {
   const closed: Array<string | null> = [];
   await act(() =>

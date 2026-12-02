@@ -8308,7 +8308,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     activeResearchTreeIdRef.current = treeId;
     setActiveResearchTreeId(treeId);
     localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, treeId);
-    setActiveResearchDetail(null);
+    // Keep the current document visible while refreshing a repeated selection.
+    setActiveResearchDetail((current) => current?.tree.id === treeId ? current : null);
     setActiveResearchDetailError(null);
     try {
       const detail = await getResearchTree(treeId);
@@ -8336,6 +8337,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         researchDetailRequestSeqRef.current === requestSeq &&
         activeResearchTreeIdRef.current === treeId
       ) {
+        setActiveResearchDetail(null);
         setActiveResearchDetailError(err instanceof Error ? err.message : String(err));
       }
     }

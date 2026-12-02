@@ -957,7 +957,7 @@ export default function TurnOverlay({
   // The composer normally floats over the transcript, so reserve scroll room
   // beneath the last message equal to the live input height. In split mode, also
   // measure the composer-only portion so the divider cannot be dragged down over it.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = inputWrapRef.current;
     if (!element) {
       setComposerHeight(0);
@@ -981,7 +981,7 @@ export default function TurnOverlay({
       observer.observe(composer);
     }
     return () => observer.disconnect();
-  }, [Boolean(input)]);
+  }, [agentId, Boolean(input)]);
 
   const queueSplitHeightRef = useRef(queueSplitHeight);
   queueSplitHeightRef.current = queueSplitHeight;
