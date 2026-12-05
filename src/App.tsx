@@ -4887,7 +4887,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       const localPath = fileTarget?.path ?? pathFromQmuxFileHref(url);
       if (localPath && paneId?.startsWith(RESEARCH_BROWSER_OWNER_PREFIX)) {
         const nodeId = trigger?.closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
-        openResearchFile(paneId, localPath, nodeId, "open", fileTarget?.fragment);
+        openResearchFile(paneId, localPath, nodeId, external ? "defaultApp" : "open", fileTarget?.fragment);
         return;
       }
       if (localPath && paneId && panesRef.current.find((pane) => pane.id === paneId)?.remoteSession) {
@@ -4903,6 +4903,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       if (localPath) {
         if (!paneId) {
           setError(`Cannot open local file without an active pane: ${localPath}`);
+          return;
+        }
+        if (external) {
+          void browserOpenLocalPathExternal(paneId, localPath).catch((err) => {
+            setError(err instanceof Error ? err.message : String(err));
+          });
           return;
         }
         const paneCwd = panesRef.current.find((pane) => pane.id === paneId)?.cwd;
