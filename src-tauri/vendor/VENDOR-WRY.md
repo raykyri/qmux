@@ -94,6 +94,13 @@ The modifications are:
     Tauri's channel-fetch transport, which bypasses ordinary remote capability ACLs.
     All supported builder entry points apply the gate.
 
+12. **Keep traffic lights positioned after native layout**
+    (`wry_web_view_parent.rs`) — reapply the configured inset after AppKit
+    layout, and request layout when effective appearance changes. Previously
+    only drawing repaired titlebar geometry, allowing the buttons to remain
+    displaced until a resize. Detached views are ignored and unchanged frames
+    are not written back, avoiding unnecessary layout invalidation.
+
 ## Verification
 
 Run `scripts/verify-vendor-wry.sh` to confirm that the vendored copy matches

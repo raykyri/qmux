@@ -154,6 +154,11 @@
   translate: 0 -1px;
 }
 
+.app-titlebar .app-titlebar-icon-link svg,
+.app-titlebar-right-controls .turn-pane-header-button svg {
+  translate: 0 -0.5px;
+}
+
 .app-titlebar-icon-link,
 .app-titlebar-right-controls .turn-pane-header-button {
   translate: 0 0.5px;

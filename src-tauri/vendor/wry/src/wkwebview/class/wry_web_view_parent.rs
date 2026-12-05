@@ -36,16 +36,50 @@ define_class!(
     }
 
     #[cfg(target_os = "macos")]
+    #[unsafe(method(layout))]
+    fn layout(&self) {
+      unsafe {
+        let _: () = msg_send![super(self), layout];
+      }
+      // AppKit can reset titlebar geometry without redrawing our content view
+      // (notably when showing the window or changing its appearance).
+      self.apply_traffic_light_inset();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(viewDidMoveToWindow))]
+    fn view_did_move_to_window(&self) {
+      unsafe {
+        let _: () = msg_send![super(self), viewDidMoveToWindow];
+      }
+      self.setNeedsLayout(true);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[unsafe(method(viewDidChangeEffectiveAppearance))]
+    fn view_did_change_effective_appearance(&self) {
+      unsafe {
+        let _: () = msg_send![super(self), viewDidChangeEffectiveAppearance];
+      }
+      self.setNeedsLayout(true);
+    }
+
+    #[cfg(target_os = "macos")]
     #[unsafe(method(drawRect:))]
     fn draw(&self, _dirty_rect: NSRect) {
-      if let Some((x, y)) = self.ivars().traffic_light_inset.get() {
-        unsafe { inset_traffic_lights(&self.window().unwrap(), x, y) };
-      }
+      self.apply_traffic_light_inset();
     }
   }
 );
 
 impl WryWebViewParent {
+  #[cfg(target_os = "macos")]
+  fn apply_traffic_light_inset(&self) {
+    if let (Some((x, y)), Some(window)) = (self.ivars().traffic_light_inset.get(), self.window()) {
+      unsafe { inset_traffic_lights(&window, x, y) };
+    }
+  }
+
   #[allow(dead_code)]
   pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
     let delegate = WryWebViewParent::alloc(mtm).set_ivars(WryWebViewParentIvars {
@@ -91,7 +125,9 @@ pub unsafe fn inset_traffic_lights(window: &NSWindow, x: f64, y: f64) {
   let mut title_bar_rect = NSView::frame(&title_bar_container_view);
   title_bar_rect.size.height = title_bar_frame_height;
   title_bar_rect.origin.y = window.frame().size.height - title_bar_frame_height;
-  title_bar_container_view.setFrame(title_bar_rect);
+  if NSView::frame(&title_bar_container_view) != title_bar_rect {
+    title_bar_container_view.setFrame(title_bar_rect);
+  }
 
   let space_between = NSView::frame(&miniaturize).origin.x - close_rect.origin.x;
 
@@ -103,6 +139,8 @@ pub unsafe fn inset_traffic_lights(window: &NSWindow, x: f64, y: f64) {
   for (i, button) in window_buttons.into_iter().enumerate() {
     let mut rect = NSView::frame(&button);
     rect.origin.x = x + (i as f64 * space_between);
-    button.setFrameOrigin(rect.origin);
+    if NSView::frame(&button).origin != rect.origin {
+      button.setFrameOrigin(rect.origin);
+    }
   }
 }
