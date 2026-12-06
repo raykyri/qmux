@@ -1,7 +1,8 @@
+import { useAnchoredPopover } from "./ui/hooks/useAnchoredPopover";
 import { Bell, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
+import { turnPaneRectFrom } from "../lib/appHelpers";
 import type { NotificationLogEntry } from "../lib/notificationLog";
 import { notificationLogHasUnread } from "../lib/notificationLog";
 import { Button } from "./ui";
@@ -31,12 +32,18 @@ export default function NotificationJournalMenu({
   const [now, setNow] = useState(() => Date.now());
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
+  const pos = useAnchoredPopover({
+    open,
+    onClose: () => setOpen(false),
+    triggerRef,
+    popoverRef,
+    preferredWidth: MENU_PREFERRED_WIDTH,
+    paneRect: turnPaneRectFrom,
+    align: "end",
+    prefer: "below",
+    // This menu owns dismissal while nested menus or dialogs are active.
+    suspended: true,
+  });
   const { confirm, dialog: confirmDialog } = useConfirm();
   const hasUnread = notificationLogHasUnread(entries);
   const newestFirst = [...entries].reverse();
@@ -47,40 +54,6 @@ export default function NotificationJournalMenu({
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [open]);
-
-  const position = useCallback(() => {
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { height } = popover.getBoundingClientRect();
-    setPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width: MENU_PREFERRED_WIDTH, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "end",
-        prefer: "below",
-      }),
-    );
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      return;
-    }
-    position();
-    const observer = new ResizeObserver(position);
-    if (popoverRef.current) {
-      observer.observe(popoverRef.current);
-    }
-    window.addEventListener("resize", position);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", position);
-    };
-  }, [open, newestFirst.length, position]);
 
   useEffect(() => {
     if (!open) {
@@ -155,17 +128,7 @@ export default function NotificationJournalMenu({
               className="popover-surface notification-journal-menu"
               role="dialog"
               aria-label="Journal"
-              style={
-                pos
-                  ? {
-                      left: pos.left,
-                      top: pos.top,
-                      maxHeight: pos.maxHeight,
-                      width: Math.min(MENU_PREFERRED_WIDTH, pos.maxWidth),
-                      maxWidth: pos.maxWidth,
-                    }
-                  : { left: -9999, top: -9999 }
-              }
+              style={pos ?? { left: -9999, top: -9999 }}
             >
               <div className="notification-journal-toolbar">
                 <div className="notification-journal-toolbar-actions">

@@ -86,7 +86,7 @@ import type {
   SubmitAgentTurnResult,
   WaitTarget,
 } from "../types";
-import { agentCanFork, placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
+import { agentCanFork, turnPaneRectFrom } from "../lib/appHelpers";
 import {
   ComposerSubmitShortcutGlyph,
   isComposerSubmitShortcut,
@@ -344,12 +344,6 @@ export default function NativeInput({
     align: "end",
     prefer: "above",
   });
-  const [waitPos, setWaitPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const [fileDropActive, setFileDropActive] = useState(false);
@@ -362,12 +356,6 @@ export default function NativeInput({
   const [savedPromptsLoading, setSavedPromptsLoading] = useState(false);
   const [savedPromptsError, setSavedPromptsError] = useState<string | null>(null);
   const promptLoadSequenceRef = useRef(0);
-  const [slashPos, setSlashPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
 
   // Saved-prompt insertion requests from the pane header's library menu. The
   // caret lives here, so the splice happens here: insert at the selection (or
@@ -598,77 +586,28 @@ export default function NativeInput({
 
   useEffect(() => () => onWaitTargetHover(null), [onWaitTargetHover]);
 
-  const positionWait = useCallback(() => {
-    const trigger = waitTriggerRef.current;
-    const popover = waitPopoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { width, height } = popover.getBoundingClientRect();
-    setWaitPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "end",
-        prefer: "above",
-      }),
-    );
-  }, []);
-
-  const positionSlashMenu = useCallback(() => {
-    const trigger = textareaRef.current;
-    const popover = slashPopoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { width, height } = popover.getBoundingClientRect();
-    setSlashPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "start",
-        prefer: "above",
-      }),
-    );
-  }, []);
-
-  useLayoutEffect(() => {
-    if (!waitOpen) {
-      setWaitPos(null);
-      return;
-    }
-    positionWait();
-    const onReflow = () => positionWait();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [waitOpen, positionWait]);
-
-  useLayoutEffect(() => {
-    if (!slashMenuOpen) {
-      setSlashPos(null);
-      return;
-    }
-    positionSlashMenu();
-    const onReflow = () => positionSlashMenu();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [
-    positionSlashMenu,
-    savedPromptsError,
-    savedPromptsLoading,
-    slashMenuOpen,
-    slashMatches.length,
-  ]);
+  const waitPos = useAnchoredPopover({
+    open: waitOpen,
+    onClose: () => setWaitOpen(false),
+    triggerRef: waitTriggerRef,
+    popoverRef: waitPopoverRef,
+    preferredWidth: measuredComposerPopoverWidth,
+    paneRect: turnPaneRectFrom,
+    align: "end",
+    prefer: "above",
+    suspended: true,
+  });
+  const slashPos = useAnchoredPopover({
+    open: slashMenuOpen,
+    onClose: () => setSlashDismissedValue(value),
+    triggerRef: textareaRef,
+    popoverRef: slashPopoverRef,
+    preferredWidth: measuredComposerPopoverWidth,
+    paneRect: turnPaneRectFrom,
+    prefer: "above",
+    // The textarea owns slash-menu keys, including Tab to expand a prompt.
+    suspended: true,
+  });
 
   // Grow the textarea to fit its content (capped, then it scrolls). Runs whenever
   // the value changes, including programmatic resets and queued-turn edits.
@@ -1999,4 +1938,8 @@ export default function NativeInput({
       {confirmDialog}
     </form>
   );
+}
+
+function measuredComposerPopoverWidth(_trigger: HTMLElement, popover: HTMLElement) {
+  return popover.getBoundingClientRect().width;
 }

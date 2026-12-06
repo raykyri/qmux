@@ -8,9 +8,15 @@ const dom = new JSDOM('<!doctype html><div id="root"></div>', { pretendToBeVisua
 for (const key of ["window", "document", "HTMLElement", "Element", "Node", "Event", "KeyboardEvent", "DOMRect"]) {
   Object.defineProperty(globalThis, key, { value: (dom.window as any)[key], configurable: true });
 }
+const resizeTargets = new Map<Element, () => void>();
 Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
-  ResizeObserver: class { observe() {} disconnect() {} },
+  ResizeObserver: class {
+    targets: Element[] = [];
+    constructor(private callback: () => void) {}
+    observe(target: Element) { this.targets.push(target); resizeTargets.set(target, this.callback); }
+    disconnect() { for (const target of this.targets) resizeTargets.delete(target); }
+  },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
 });
@@ -46,5 +52,29 @@ test("clear all confirms, supports cancellation, and is disabled for an empty jo
     assert.equal(button("Clear all", actions).disabled, true);
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+test("journal closes when a view switch hides its trigger without a window resize", async () => {
+  const container = document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await act(() => root.render(h(NotificationJournalMenu, {
+      entries: [], onMarkRead: () => {}, onMarkAllRead: () => {},
+      onClear: () => {}, onClearAll: () => {}, onOpenPane: () => {},
+    })));
+    const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Journal"]')!;
+    await act(() => trigger.click());
+    assert.ok(document.querySelector(".notification-journal-menu"));
+    const resized = resizeTargets.get(trigger);
+    assert.ok(resized, "the trigger is observed as well as the menu");
+    await act(() => {
+      container.hidden = true;
+      resized();
+    });
+    assert.equal(document.querySelector(".notification-journal-menu"), null);
+  } finally {
+    container.hidden = false;
+    await act(() => root.unmount());
   }
 });

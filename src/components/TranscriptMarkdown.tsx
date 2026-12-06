@@ -1,11 +1,9 @@
+import { useAnchoredPopover } from "./ui/hooks/useAnchoredPopover";
 import {
   createContext,
   isValidElement,
   memo,
-  useCallback,
   useContext,
-  useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -21,7 +19,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import type { Components, Options } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
+import { turnPaneRectFrom } from "../lib/appHelpers";
 import { writeClipboardText } from "../lib/clipboard";
 import { rewriteDevinFileRefs } from "../lib/devinFileRefs";
 import {
@@ -547,68 +545,16 @@ function MarkdownCodeBlock({ children, ...props }: ComponentPropsWithoutRef<"pre
   const blockRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
-
-  const positionMenu = useCallback(() => {
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { height } = popover.getBoundingClientRect();
-    setPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width: CODE_MENU_PREFERRED_WIDTH, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "end",
-        prefer: "below",
-      }),
-    );
-  }, []);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (!triggerRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    positionMenu();
-    const onReflow = () => positionMenu();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [open, positionMenu]);
+  const pos = useAnchoredPopover({
+    open,
+    onClose: () => setOpen(false),
+    triggerRef,
+    popoverRef,
+    preferredWidth: CODE_MENU_PREFERRED_WIDTH,
+    paneRect: turnPaneRectFrom,
+    align: "end",
+    prefer: "below",
+  });
 
   // Snapshot the global preference when the menu opens (or re-renders while
   // open). The root CSS class is the source of truth for layout; this value is
@@ -636,17 +582,7 @@ function MarkdownCodeBlock({ children, ...props }: ComponentPropsWithoutRef<"pre
               className="popover-surface popover-surface--context turn-message-menu-popover turn-markdown-code-menu-popover"
               role="menu"
               aria-label="Code block options"
-              style={
-                pos
-                  ? {
-                      left: pos.left,
-                      top: pos.top,
-                      maxHeight: pos.maxHeight,
-                      width: Math.min(CODE_MENU_PREFERRED_WIDTH, pos.maxWidth),
-                      maxWidth: pos.maxWidth,
-                    }
-                  : { left: -9999, top: -9999 }
-              }
+              style={pos ?? { left: -9999, top: -9999 }}
             >
               <button
                 type="button"

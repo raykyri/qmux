@@ -1,3 +1,4 @@
+import { useAnchoredPopover } from "../ui/hooks/useAnchoredPopover";
 import { ComposerDrafts, remainingComposerDraft } from "../../lib/composerDrafts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
@@ -5,10 +6,8 @@ import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink, Highlighter, LoaderC
 import {
   IS_MAC,
   isEditableTarget,
-  placePanePopover,
   turnPaneRectFrom,
 } from "../../lib/appHelpers";
-import type { PanePopoverPlacement } from "../../lib/appHelpers";
 import {
   createResearchHighlight,
   getResearchNodeContent,
@@ -1732,7 +1731,6 @@ function ResearchDocument({
   // property of the submission, so it lives on the control that submits
   // rather than as a tab strip above the field.
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
-  const [modeMenuPos, setModeMenuPos] = useState<PanePopoverPlacement | null>(null);
   const submitting = useSyncExternalStore(researchSubmissions.subscribe,
     () => researchSubmissions.read(detail?.tree.id ?? "").busy);
   // The node whose in-place retry request is in flight (id-stable relaunch of
@@ -2326,65 +2324,16 @@ function ResearchDocument({
     };
   }, [followupMenu]);
 
-  // The Send button's mode picker: dismiss on an outside click, on Escape,
-  // and on any reflow that would leave the portaled menu stranded from its
-  // trigger. Trigger clicks are left to the trigger's own toggle.
-  useEffect(() => {
-    if (!modeMenuOpen) {
-      return;
-    }
-    const closeMenu = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (
-        modeMenuTriggerRef.current?.contains(target) ||
-        modeMenuRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setModeMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setModeMenuOpen(false);
-      }
-    };
-    const closeOnReflow = () => setModeMenuOpen(false);
-    document.addEventListener("mousedown", closeMenu);
-    document.addEventListener("keydown", closeOnEscape);
-    window.addEventListener("resize", closeOnReflow);
-    window.addEventListener("scroll", closeOnReflow, true);
-    return () => {
-      document.removeEventListener("mousedown", closeMenu);
-      document.removeEventListener("keydown", closeOnEscape);
-      window.removeEventListener("resize", closeOnReflow);
-      window.removeEventListener("scroll", closeOnReflow, true);
-    };
-  }, [modeMenuOpen]);
-
-  // Measure once the menu is in the DOM so its real size drives the flip /
-  // clamp, then clear the stale placement on close so the next open cannot
-  // paint at the previous anchor for a frame.
-  useLayoutEffect(() => {
-    if (!modeMenuOpen) {
-      setModeMenuPos(null);
-      return;
-    }
-    const trigger = modeMenuTriggerRef.current;
-    const menu = modeMenuRef.current;
-    if (!trigger || !menu) {
-      return;
-    }
-    const { width, height } = menu.getBoundingClientRect();
-    setModeMenuPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "end",
-        prefer: "above",
-      }),
-    );
-  }, [modeMenuOpen]);
+  const modeMenuPos = useAnchoredPopover({
+    open: modeMenuOpen,
+    onClose: () => setModeMenuOpen(false),
+    triggerRef: modeMenuTriggerRef,
+    popoverRef: modeMenuRef,
+    preferredWidth: researchModeMenuWidth,
+    paneRect: turnPaneRectFrom,
+    align: "end",
+    prefer: "above",
+  });
 
   // Stable (ref-routed) so the memoized segments' comparator never sees a
   // fresh identity for them.
@@ -5961,4 +5910,8 @@ async function mapWithConcurrency<T, R>(
   );
   await Promise.all(workers);
   return results;
+}
+
+function researchModeMenuWidth(_trigger: HTMLElement, popover: HTMLElement) {
+  return popover.getBoundingClientRect().width;
 }

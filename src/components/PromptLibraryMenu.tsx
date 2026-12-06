@@ -1,3 +1,4 @@
+import { useAnchoredPopover } from "./ui/hooks/useAnchoredPopover";
 import { BookMarked, Plus } from "lucide-react";
 import {
   useCallback,
@@ -14,7 +15,7 @@ import {
   listSavedPrompts,
   saveSavedPrompt,
 } from "../lib/api";
-import { placePanePopover, turnPaneRectFrom } from "../lib/appHelpers";
+import { turnPaneRectFrom } from "../lib/appHelpers";
 import {
   discoverPlaceholders,
   fillPlaceholders,
@@ -137,12 +138,18 @@ export default function PromptLibraryMenu({
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const editorTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [pos, setPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
+  const pos = useAnchoredPopover({
+    open,
+    onClose: () => setOpen(false),
+    triggerRef,
+    popoverRef,
+    preferredWidth: MENU_PREFERRED_WIDTH,
+    paneRect: turnPaneRectFrom,
+    align: "end",
+    prefer: "below",
+    // This menu owns dismissal while nested menus or dialogs are active.
+    suspended: true,
+  });
   const dialogReturnFocusRef = useRef<HTMLElement | null>(null);
   const dialogFallbackFocusRef = useRef<HTMLElement | null>(null);
   const deleteDialogOpen = dialog?.kind === "delete";
@@ -297,41 +304,6 @@ export default function PromptLibraryMenu({
       ? returnFocusTo
       : searchInputRef.current ?? (hideTrigger ? fallback : triggerRef.current))?.focus();
   }, [dialog, owner, hideTrigger]);
-
-  const position = useCallback(() => {
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { height } = popover.getBoundingClientRect();
-    setPos(
-      placePanePopover({
-        triggerRect: trigger.getBoundingClientRect(),
-        popoverSize: { width: MENU_PREFERRED_WIDTH, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: "end",
-        prefer: "below",
-      }),
-    );
-  }, []);
-
-  // Re-measure whenever the content that drives the popover's height changes
-  // (view switches, search narrowing the list, prompts arriving).
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
-    position();
-    const onReflow = () => position();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [open, position, view, prompts, search]);
 
   useLayoutEffect(() => {
     if (dialog?.kind !== "editor") {
@@ -701,17 +673,7 @@ export default function PromptLibraryMenu({
               className="popover-surface prompt-library-menu"
               role="menu"
               aria-label="Prompt library"
-              style={
-                pos
-                  ? {
-                      left: pos.left,
-                      top: pos.top,
-                      maxHeight: pos.maxHeight,
-                      width: Math.min(MENU_PREFERRED_WIDTH, pos.maxWidth),
-                      maxWidth: pos.maxWidth,
-                    }
-                  : { left: -9999, top: -9999 }
-              }
+              style={pos ?? { left: -9999, top: -9999 }}
             >
               {error ? (
                 <div className="prompt-library-error">

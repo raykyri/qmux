@@ -1,3 +1,4 @@
+import { useAnchoredPopover } from "./ui/hooks/useAnchoredPopover";
 import {
   Fragment,
   memo,
@@ -29,7 +30,6 @@ import type {
 import {
   IS_MAC,
   isEditableTarget,
-  placePanePopover,
   turnPaneRectFrom,
 } from "../lib/appHelpers";
 import { useNativeWebOverlayRegion } from "../hooks/useNativeWebOverlayRegion";
@@ -2158,39 +2158,18 @@ function MessageActionsMenu({
   );
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{
-    left: number;
-    top: number;
-    maxHeight: number;
-    maxWidth: number;
-  } | null>(null);
-
-  const positionMenu = useCallback(() => {
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) {
-      return;
-    }
-    const { height } = popover.getBoundingClientRect();
-    const triggerRect = contextAnchor
-      ? ({
-          left: contextAnchor.clientX,
-          right: contextAnchor.clientX,
-          top: contextAnchor.clientY,
-          bottom: contextAnchor.clientY,
-        } as DOMRect)
-      : trigger.getBoundingClientRect();
-    setPos(
-      placePanePopover({
-        triggerRect,
-        popoverSize: { width: MESSAGE_MENU_PREFERRED_WIDTH, height },
-        paneRect: turnPaneRectFrom(trigger),
-        align: contextAnchor ? "start" : "end",
-        prefer: "below",
-        gap: contextAnchor ? 0 : undefined,
-      }),
-    );
-  }, [contextAnchor]);
+  const pos = useAnchoredPopover({
+    open,
+    onClose: () => setOpen(false),
+    triggerRef,
+    popoverRef,
+    preferredWidth: MESSAGE_MENU_PREFERRED_WIDTH,
+    paneRect: turnPaneRectFrom,
+    anchorPoint: contextAnchor ? { x: contextAnchor.clientX, y: contextAnchor.clientY } : undefined,
+    align: contextAnchor ? "start" : "end",
+    gap: contextAnchor ? 0 : undefined,
+    prefer: "below",
+  });
 
   useEffect(() => {
     if (!contextMenuRequest) {
@@ -2204,43 +2183,8 @@ function MessageActionsMenu({
   }, [contextMenuRequest]);
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      const target = event.target as Node;
-      if (!triggerRef.current?.contains(target) && !popoverRef.current?.contains(target)) {
-        setOpen(false);
-      }
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
+    if (!open) setHandoffState("idle");
   }, [open]);
-
-  useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      setHandoffState("idle");
-      return;
-    }
-    positionMenu();
-    const onReflow = () => positionMenu();
-    window.addEventListener("resize", onReflow);
-    window.addEventListener("scroll", onReflow, true);
-    return () => {
-      window.removeEventListener("resize", onReflow);
-      window.removeEventListener("scroll", onReflow, true);
-    };
-  }, [open, positionMenu]);
 
   return (
     <span className="turn-message-menu">
@@ -2270,17 +2214,7 @@ function MessageActionsMenu({
                 event.preventDefault();
                 event.stopPropagation();
               }}
-              style={
-                pos
-                  ? {
-                      left: pos.left,
-                      top: pos.top,
-                      maxHeight: pos.maxHeight,
-                      width: Math.min(MESSAGE_MENU_PREFERRED_WIDTH, pos.maxWidth),
-                      maxWidth: pos.maxWidth,
-                    }
-                  : { left: -9999, top: -9999 }
-              }
+              style={pos ?? { left: -9999, top: -9999 }}
             >
               {onBranchAfterTurn ? (
                 <MenuItem
