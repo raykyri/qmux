@@ -327,7 +327,7 @@ export default function TurnPaneHeader({
         <Button variant="unstyled"
           type="button"
           className={`control-button turn-pane-header-button${browserOpen ? " is-active" : ""}`}
-          title={browserOpen ? "Hide browser" : "Show browser"}
+          title={browserOpen ? "Hide browser (⌘⇧B)" : "Show browser (⌘⇧B)"}
           aria-label={browserOpen ? "Hide browser" : "Show browser"}
           aria-pressed={browserOpen}
           onClick={onToggleBrowser}

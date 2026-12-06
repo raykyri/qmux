@@ -226,6 +226,7 @@ enum AppShortcutCommand {
     ToggleRightBar,
     FocusFollowups,
     OpenFolderMenu,
+    ToggleBrowser,
     ToggleTranscriptOrBrowser,
     ToggleTerminalExpanded,
     SplitPaneBelow,
@@ -258,6 +259,7 @@ impl AppShortcutCommand {
             Self::ToggleRightBar => ("toggleRightBar", None),
             Self::FocusFollowups => ("focusFollowups", None),
             Self::OpenFolderMenu => ("openFolderMenu", None),
+            Self::ToggleBrowser => ("toggleBrowser", None),
             Self::ToggleTranscriptOrBrowser => ("toggleTranscriptOrBrowser", None),
             Self::ToggleTerminalExpanded => ("toggleTerminalExpanded", None),
             Self::SplitPaneBelow => ("splitPaneBelow", None),
@@ -344,6 +346,9 @@ fn classify_app_shortcut(
     // ⌘K is deliberately NOT classified here: with a terminal focused it stays
     // native (clear screen). The command palette binds it only for web targets,
     // in appShortcuts.ts.
+    if command && !control && !option && shift && key == "b" {
+        return Some(AppShortcutCommand::ToggleBrowser);
+    }
     if command && !control && !option && shift && key == "e" {
         return Some(AppShortcutCommand::ToggleTranscriptOrBrowser);
     }
@@ -2455,6 +2460,7 @@ mod tests {
             .collect();
         chords.extend([
             (",".into(), false, AppShortcutCommand::OpenSettings),
+            ("b".into(), true, AppShortcutCommand::ToggleBrowser),
             (
                 "e".into(),
                 true,

@@ -20,6 +20,7 @@ export type AppShortcutCommand =
   | { type: "newDocument" }
   | { type: "focusFollowups" }
   | { type: "openFolderMenu" }
+  | { type: "toggleBrowser" }
   | { type: "toggleTranscriptOrBrowser" }
   | { type: "toggleTerminalExpanded" }
   | { type: "splitPaneBelow" }
@@ -118,6 +119,9 @@ export function resolveAppShortcut(input: AppShortcutInput): AppShortcutCommand 
   if (command && !control && !option && !shift && key === "k" && !input.terminalTarget) {
     return { type: "openCommandPalette" };
   }
+  if (command && !control && !option && shift && key === "b") {
+    return { type: "toggleBrowser" };
+  }
   if (command && !control && !option && shift && key === "e") {
     return { type: "toggleTranscriptOrBrowser" };
   }
@@ -195,6 +199,7 @@ export function appShortcutTargetsActivePane(command: AppShortcutCommand): boole
     command.type === "closeUnavailableRemotePane" ||
     command.type === "splitPaneBelow" ||
     command.type === "splitPaneRight" ||
+    command.type === "toggleBrowser" ||
     command.type === "toggleTranscriptOrBrowser" ||
     command.type === "toggleTerminalExpanded" ||
     // Reorders the active sidebar item (pane or research tree). A native chord
@@ -245,6 +250,8 @@ function appShortcutLabel(command: AppShortcutCommand): string {
       return "jump to the follow-ups";
     case "openFolderMenu":
       return "open the research folder menu";
+    case "toggleBrowser":
+      return "toggle the browser";
     case "toggleTranscriptOrBrowser":
       return "toggle the transcript or browser";
     case "toggleTerminalExpanded":
@@ -389,6 +396,7 @@ export function parseAppShortcutCommand(
     case "newDocument":
     case "focusFollowups":
     case "openFolderMenu":
+    case "toggleBrowser":
     case "toggleTranscriptOrBrowser":
     case "splitPaneBelow":
     case "splitPaneRight":

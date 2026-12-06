@@ -211,6 +211,7 @@ final class NativeTerminalPane: NSObject,
                 "super+alt+shift+w",  // close_all_windows
                 "super+t",  // new_tab — qmux: new pane / research
                 "super+n",  // new_window — qmux: new agent / research
+                "super+shift+b",  // qmux: toggle browser
                 "super+shift+h",  // qmux: conversation history
                 "super+shift+g",  // qmux: toggle left sidebar
                 "super+shift+l",  // qmux: toggle right bar

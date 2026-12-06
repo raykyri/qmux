@@ -188,3 +188,15 @@ test("protected previews use an isolated native child and preserve preview font 
   assert.equal(new URL(request.url).searchParams.get("qmux-body-font"), "inter");
   assert.deepEqual(request.previewScroll, scroll);
 });
+
+test("opening and reopening the browser focuses and selects the address", async () => {
+  mockIPC(() => undefined);
+  for (const url of [null, "https://example.com/"]) {
+    await act(() => root.render(h(BrowserOverlay, { ...props, url })));
+    const address = container.querySelector<HTMLInputElement>('[aria-label="Address"]')!;
+    assert.equal(document.activeElement, address);
+    assert.equal(address.selectionStart, 0);
+    assert.equal(address.selectionEnd, address.value.length);
+    await act(() => root.render(null));
+  }
+});

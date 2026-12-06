@@ -142,6 +142,7 @@ export default function BrowserOverlay({
   );
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
+  const addressEditedRef = useRef(false);
   const frameScrollRef = useRef<BrowserPreviewScrollPosition | null>(initialPreviewScroll);
   const cleanupResizeRef = useRef<(() => void) | null>(null);
   const humanBrowserUrlRef = useRef(url);
@@ -176,7 +177,12 @@ export default function BrowserOverlay({
   onPreviewScrollRef.current = onPreviewScroll;
 
   useLayoutEffect(() => {
-    if (sourceLabel) overlayRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    if (sourceLabel) {
+      overlayRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    } else {
+      addressInputRef.current?.focus();
+      addressInputRef.current?.select();
+    }
   }, [sourceLabel]);
 
   useEffect(() => {
@@ -185,7 +191,9 @@ export default function BrowserOverlay({
   }, [initialPreviewScroll, url]);
 
   useEffect(() => {
-    if (document.activeElement !== addressInputRef.current) {
+    // Opening auto-focuses the address; only an actual edit should prevent
+    // navigation events from updating it.
+    if (!addressEditedRef.current) {
       setDraft(url ?? "");
     }
   }, [url]);
@@ -608,8 +616,14 @@ export default function BrowserOverlay({
             value={sourceLabel ?? draft}
             readOnly={sourceLabel !== undefined}
             aria-label={sourceLabel ? "Remote file path" : "Address"}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onBlur={() => setDraft(url ?? "")}
+            onChange={(event) => {
+              addressEditedRef.current = true;
+              setDraft(event.currentTarget.value);
+            }}
+            onBlur={() => {
+              addressEditedRef.current = false;
+              setDraft(url ?? "");
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 setDraft(url ?? "");

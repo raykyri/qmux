@@ -13590,6 +13590,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             requestResearchFolderMenuToggle();
           }
           return;
+        case "toggleBrowser":
+          toggleActiveBrowserOverlayRef.current();
+          return;
         case "toggleTranscriptOrBrowser": {
           const anyBrowserOpen = anyBrowserOverlayOpen(browserOverlayByPaneRef.current);
           const action = resolveTranscriptOrBrowserToggle({
@@ -18470,7 +18473,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           )}
           size={activeBrowserOverlay.size}
           fullWidth={activeBrowserOverlay.fullWidth ?? false}
-          toggleShortcutLabel={titlebarHostsRightPaneControls ? null : EXPAND_TOGGLE_SHORTCUT_LABEL}
+          toggleShortcutLabel="⌘⇧B"
           occluded={nativeBrowserOccluded}
           geometryRevision={nativeBrowserGeometryRevision}
           onNavigate={navigateActiveBrowserOverlay}

@@ -432,3 +432,16 @@ test("expansion opens only from terminal context but restores from search and we
   assert.equal(terminalExpansionShortcutAllowed(true, true, true), true);
   assert.equal(terminalExpansionShortcutAllowed(true, false, false), true);
 });
+
+test("Cmd-Shift-B toggles the browser from web and terminal targets", () => {
+  for (const terminalTarget of [false, true]) {
+    assert.deepEqual(resolveAppShortcut(shortcut({
+      key: "B", metaKey: true, shiftKey: true, terminalTarget,
+    })), { type: "toggleBrowser" });
+  }
+  assert.equal(resolveAppShortcut(shortcut({ key: "b", metaKey: true })), null);
+  assert.equal(resolveAppShortcut(shortcut({ key: "b", ctrlKey: true, shiftKey: true })), null);
+  assert.deepEqual(parseAppShortcutCommand("toggleBrowser", null), { type: "toggleBrowser" });
+  assert.equal(appShortcutTargetsActivePane({ type: "toggleBrowser" }), true);
+  assert.equal(appShortcutAllowsRepeat({ type: "toggleBrowser" }), false);
+});
