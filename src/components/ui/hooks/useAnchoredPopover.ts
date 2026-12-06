@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, RefObject } from "react";
 import { placePanePopover } from "../../../lib/appHelpers";
 
@@ -39,11 +39,23 @@ export function useAnchoredPopover({
   const pointX = anchorPoint?.x;
   const pointY = anchorPoint?.y;
   const [style, setStyle] = useState<CSSProperties | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   const reposition = useCallback(() => {
     const trigger = triggerRef.current;
     const popover = popoverRef.current;
     if (!popover || (!trigger && pointX === undefined)) return;
+    // Portaled menus outlive a view being hidden. Never position against the
+    // zero rect of a hidden trigger when switching workspace modes.
+    if (trigger && (
+      !trigger.isConnected ||
+      trigger.closest("[hidden]") ||
+      (typeof trigger.checkVisibility === "function" && !trigger.checkVisibility())
+    )) {
+      onCloseRef.current();
+      return;
+    }
     const triggerRect =
       pointX !== undefined
         ? new DOMRect(pointX, pointY ?? 0, 0, 0)
@@ -97,6 +109,7 @@ export function useAnchoredPopover({
     // Search results and asynchronously loaded options can resize an open surface.
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(reposition);
     if (popoverRef.current) observer?.observe(popoverRef.current);
+    if (triggerRef.current) observer?.observe(triggerRef.current);
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
     return () => {
@@ -104,7 +117,7 @@ export function useAnchoredPopover({
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
     };
-  }, [open, popoverRef, reposition]);
+  }, [open, popoverRef, reposition, triggerRef]);
 
   useEffect(() => {
     if (!open || suspended) return;

@@ -19,7 +19,6 @@ import { adapterIconFor } from "../../lib/adapterIcons";
 import {
   filterResearchFeedTrees,
   formatResearchRelativeTime,
-  groupResearchFeedByDay,
   nextResearchFeedFocusIndex,
   researchFeedDisplayQuestion,
   researchFeedFilterCounts,
@@ -176,14 +175,11 @@ export default function ResearchFeed({
     [archivedTrees, filter, pinnedSet, searchQuery, trees, workspaceNameById],
   );
 
-  const dayGroups = useMemo(
-    () => groupResearchFeedByDay(filteredItems),
-    [filteredItems],
-  );
-
   const flatItems = useMemo(
-    () => dayGroups.flatMap((group) => group.items),
-    [dayGroups],
+    () => [...filteredItems].sort(
+      (left, right) => researchFeedTimestamp(right) - researchFeedTimestamp(left),
+    ),
+    [filteredItems],
   );
 
   const menuTree = useMemo(
@@ -325,7 +321,6 @@ export default function ResearchFeed({
     setMenuTreeId(tree.id);
   }
 
-  let runningFlatIndex = 0;
 
   return (
     <div className="research-workspace research-feed-workspace" hidden={!visible}>
@@ -437,7 +432,7 @@ export default function ResearchFeed({
 
           <div className="research-feed-stream">
 
-          {dayGroups.length === 0 ? (
+          {flatItems.length === 0 ? (
             <div className="research-feed-empty">
               {searchQuery.trim()
                 ? "No matching questions"
@@ -453,7 +448,7 @@ export default function ResearchFeed({
             </div>
           ) : (
             <div
-              className="research-feed-groups"
+              className="research-feed-list"
               onBlur={(event) => {
                 if (menuTree || renamingTree || deletingTree) {
                   return;
@@ -464,135 +459,127 @@ export default function ResearchFeed({
                 }
               }}
             >
-              {dayGroups.map((group) => (
-                <section key={group.dayKey} className="research-feed-day-group">
-                  <div className="research-feed-day-label">{group.label}</div>
-                  <div className="research-feed-list">
-                    {group.items.map((tree) => {
-                      const itemIndex = runningFlatIndex++;
-                      const isArchived = Boolean(tree.archivedAt);
-                      const workspaceName = workspaceNameById.get(tree.workspaceId);
-                      const question = researchFeedDisplayQuestion(tree);
-                      const preview = tree.responsePreview?.trim() || null;
+              {flatItems.map((tree, itemIndex) => {
+                const isArchived = Boolean(tree.archivedAt);
+                const workspaceName = workspaceNameById.get(tree.workspaceId);
+                const question = researchFeedDisplayQuestion(tree);
+                const preview = tree.responsePreview?.trim() || null;
 
-                      return (
-                        <article
-                          key={tree.id}
-                          className={`research-feed-item${
-                            focusedIndex === itemIndex ? " is-keyboard-focus" : ""
-                          }${isArchived ? " is-archived" : ""}${
-                            menuTreeId === tree.id ? " has-open-menu" : ""
-                          }`}
-                          tabIndex={0}
-                          onFocus={(event) => {
-                            if (event.target === event.currentTarget) {
-                              setFocusedIndex(itemIndex);
-                            }
-                          }}
-                          onClick={() => onSelectTree(tree.id)}
-                          onKeyDown={(event) => {
-                            if (event.target !== event.currentTarget) {
-                              return;
-                            }
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              onSelectTree(tree.id);
-                            }
-                          }}
+                return (
+                  <article
+                    key={tree.id}
+                    className={`research-feed-item${
+                      focusedIndex === itemIndex ? " is-keyboard-focus" : ""
+                    }${isArchived ? " is-archived" : ""}${
+                      menuTreeId === tree.id ? " has-open-menu" : ""
+                    }`}
+                    tabIndex={0}
+                    onFocus={(event) => {
+                      if (event.target === event.currentTarget) {
+                        setFocusedIndex(itemIndex);
+                      }
+                    }}
+                    onClick={() => onSelectTree(tree.id)}
+                    onKeyDown={(event) => {
+                      if (event.target !== event.currentTarget) {
+                        return;
+                      }
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onSelectTree(tree.id);
+                      }
+                    }}
+                  >
+                    {/* The status marker hangs in the gutter so the
+                        question stays on the spine. */}
+                    <span className="research-feed-item-status">
+                      {tree.runningCount > 0 ? (
+                        <span
+                          className="research-inline-spinner"
+                          role="status"
+                          aria-label="Running"
                         >
-                          {/* The status marker hangs in the gutter so the
-                              question stays on the spine. */}
-                          <span className="research-feed-item-status">
-                            {tree.runningCount > 0 ? (
-                              <span
-                                className="research-inline-spinner"
-                                role="status"
-                                aria-label="Running"
-                              >
-                                <LoaderCircle size={12} aria-hidden="true" />
-                              </span>
-                            ) : null}
-                            {tree.hasUnseenFailure ? (
-                              <span
-                                className="research-feed-status-dot is-failed"
-                                role="img"
-                                title="Failed"
-                                aria-label="Failed"
-                              />
-                            ) : tree.hasUnseenUpdate ? (
-                              <span
-                                className="research-feed-status-dot is-unseen"
-                                role="img"
-                                title="Unread"
-                                aria-label="Unread"
-                              />
-                            ) : null}
-                          </span>
-                          <div className="research-feed-item-actions">
-                            <Button
-                              variant="icon"
-                              className="research-feed-action-btn"
-                              title="More options"
-                              aria-label="More options"
-                              aria-haspopup="menu"
-                              aria-expanded={menuTreeId === tree.id}
-                              onClick={(event) => openItemMenu(event, tree)}
-                            >
-                              <MoreHorizontal size={13} aria-hidden="true" />
-                            </Button>
-                          </div>
+                          <LoaderCircle size={12} aria-hidden="true" />
+                        </span>
+                      ) : null}
+                      {tree.hasUnseenFailure ? (
+                        <span
+                          className="research-feed-status-dot is-failed"
+                          role="img"
+                          title="Failed"
+                          aria-label="Failed"
+                        />
+                      ) : tree.hasUnseenUpdate ? (
+                        <span
+                          className="research-feed-status-dot is-unseen"
+                          role="img"
+                          title="Unread"
+                          aria-label="Unread"
+                        />
+                      ) : null}
+                    </span>
+                    <div className="research-feed-item-actions">
+                      <Button
+                        variant="icon"
+                        className="research-feed-action-btn"
+                        title="More options"
+                        aria-label="More options"
+                        aria-haspopup="menu"
+                        aria-expanded={menuTreeId === tree.id}
+                        onClick={(event) => openItemMenu(event, tree)}
+                      >
+                        <MoreHorizontal size={13} aria-hidden="true" />
+                      </Button>
+                    </div>
 
-                          <div className="research-feed-question-row">
-                            {tree.kind === "document" ? (
-                              <FileText
-                                size={14}
-                                className="research-feed-question-icon"
-                                aria-hidden="true"
-                              />
-                            ) : tree.kind === "conversation" ? (
-                              <Terminal
-                                size={14}
-                                className="research-feed-question-icon"
-                                aria-hidden="true"
-                              />
-                            ) : null}
-                            <h2 className="research-feed-question">{question}</h2>
-                          </div>
+                    <div className="research-feed-question-row">
+                      {tree.kind === "document" ? (
+                        <FileText
+                          size={14}
+                          className="research-feed-question-icon"
+                          aria-hidden="true"
+                        />
+                      ) : tree.kind === "conversation" ? (
+                        <Terminal
+                          size={14}
+                          className="research-feed-question-icon"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <h2 className="research-feed-question">{question}</h2>
+                    </div>
 
-                          {preview ? (
-                            <TranscriptMarkdown
-                              text={preview}
-                              className="research-feed-preview"
-                              imageBehavior="open"
-                              inline
-                            />
-                          ) : null}
+                    {preview ? (
+                      <TranscriptMarkdown
+                        text={preview}
+                        className="research-feed-preview"
+                        imageBehavior="open"
+                        inline
+                      />
+                    ) : null}
 
-                          <div className="research-feed-item-meta">
-                            <ResearchModelLabel
-                              kind={tree.kind}
-                              adapter={tree.adapter}
-                              model={tree.model}
-                              iconFor={adapterIconFor}
-                            />
-                            {workspaceName ? (
-                              <span className="research-feed-workspace-tag" title={workspaceName}>
-                                {workspaceName}
-                              </span>
-                            ) : null}
-                            {tree.kind === "conversation" ? (
-                              <span className="research-feed-kind-pill">From terminal</span>
-                            ) : null}
-                            <span className="research-feed-time">
-                              {formatResearchRelativeTime(researchFeedTimestamp(tree))}
-                            </span>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
+                    <div className="research-feed-item-meta">
+                      <ResearchModelLabel
+                        kind={tree.kind}
+                        adapter={tree.adapter}
+                        model={tree.model}
+                        iconFor={adapterIconFor}
+                      />
+                      {workspaceName ? (
+                        <span className="research-feed-workspace-tag" title={workspaceName}>
+                          {workspaceName}
+                        </span>
+                      ) : null}
+                      {tree.kind === "conversation" ? (
+                        <span className="research-feed-kind-pill">From terminal</span>
+                      ) : null}
+                      <span className="research-feed-time">
+                        {formatResearchRelativeTime(researchFeedTimestamp(tree))}
+                      </span>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
           </div>

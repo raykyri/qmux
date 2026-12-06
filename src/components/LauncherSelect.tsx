@@ -76,8 +76,16 @@ export function launcherSubmenuKeyAction(key: string): "open" | "close" | null {
   return null;
 }
 
-const launcherPopoverWidth = (trigger: HTMLElement, popover: HTMLElement) =>
-  Math.max(trigger.getBoundingClientRect().width, popover.scrollWidth);
+const launcherPopoverWidth = (trigger: HTMLElement, popover: HTMLElement) => {
+  // Measure intrinsic border-box width, not the scrollWidth of the previously
+  // constrained menu. scrollWidth excludes borders, causing each ResizeObserver
+  // pass to shrink the menu again and eventually crowd its labels together.
+  const previousWidth = popover.style.width;
+  popover.style.width = "max-content";
+  const width = popover.getBoundingClientRect().width;
+  popover.style.width = previousWidth;
+  return Math.max(trigger.getBoundingClientRect().width, width);
+};
 
 export function LauncherSelect({
   value,

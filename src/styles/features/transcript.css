@@ -1576,13 +1576,16 @@ html.wrap-code-blocks .turn-markdown-code-block pre code {
 
 .turn-markdown th,
 .turn-markdown td {
+  min-width: 8ch;
   padding: 8px 12px;
   border-right: 1px solid var(--markdown-table-border);
   border-bottom: 1px solid var(--markdown-table-border);
   text-align: left;
   vertical-align: top;
-  /* Override the ambient `anywhere` so columns size to words and only long
-     unbreakable tokens break, keeping wrapping at sensible boundaries. */
+  /* Reset research's inherited word-break as well as ambient `anywhere` so
+     columns size to words. The minimum keeps short labels readable; tables
+     that cannot fit scroll inside their wrapper. */
+  word-break: normal;
   overflow-wrap: break-word;
 }
 

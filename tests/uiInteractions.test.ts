@@ -96,6 +96,21 @@ test("an open Select closes and rejects choices when disabled, including re-enab
   assert.deepEqual(choices, ["two"]);
 });
 
+test("an anchored select closes when its view is hidden instead of moving to the origin", async () => {
+  await act(() => root.render(h("div", { id: "picker-view" }, h(Select, {
+    value: "one",
+    options: [{ value: "one", label: "One" }],
+    onChange: () => {},
+  }))));
+  await click(document.querySelector("[role=combobox]")!);
+  assert.ok(document.querySelector("[role=listbox]"));
+  await act(() => {
+    document.getElementById("picker-view")!.hidden = true;
+    window.dispatchEvent(new Event("resize"));
+  });
+  assert.equal(document.querySelector("[role=listbox]"), null);
+});
+
 test("folder shortcut opens focused menu with arrows, typeahead, Escape and Tab dismissal", async () => {
   await act(() =>
     root.render(

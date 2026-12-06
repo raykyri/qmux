@@ -927,7 +927,7 @@
 }
 
 /* The first prompt serves as the page title and matches the feed headline:
-   no card, on the text edge, 16.5px. */
+   no card, on the text edge, 0.25px larger than the answer body. */
 .research-prompt.is-title {
   width: auto;
   margin: 0 0 12px;
@@ -937,8 +937,8 @@
 }
 
 .research-prompt.is-title .turn-markdown {
-  color: var(--text-heading);
-  font-size: calc(16px + var(--font-ui-size-offset));
+  color: var(--text-strong);
+  font-size: calc(15.25px + var(--font-ui-size-offset));
   font-weight: 560;
   line-height: 1.4;
   letter-spacing: -0.012em;
@@ -1005,8 +1005,8 @@
   word-break: break-word;
 }
 
-/* Cap answer headings below the 16.5px page title. The transcript scale
-   would render an h1 at 22.5px. */
+/* Keep answer headings compact. The transcript scale would render an h1
+   at 22px before the global font-size adjustment. */
 .research-response-content-root .turn-markdown h1 {
   font-size: calc(16px + var(--font-ui-size-offset));
   line-height: 1.35;
@@ -2465,28 +2465,14 @@
   color: var(--text-subtle);
 }
 
-/* Day-grouped editorial stream */
-.research-feed-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.research-feed-day-label {
-  margin: 0 0 8px;
-  color: var(--text-subtle);
-  font-size: calc(14px + var(--font-ui-size-offset));
-  font-weight: 400;
-}
-
 .research-feed-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-/* Each item previews the top of its page in the page's type: the 16.5px
-   question, two lines of the 15.5px answer, and the 14.5px meta line. */
+/* Each item previews the top of its page in the page's type: the 15.25px
+   question, two lines of the 15px answer, and the 14px meta line. */
 .research-feed-item {
   position: relative;
   display: flex;
@@ -2524,7 +2510,7 @@
   top: 22px;
   right: calc(100% + 8px);
   display: flex;
-  height: calc((16px + var(--font-ui-size-offset)) * 1.4);
+  height: calc((15.25px + var(--font-ui-size-offset)) * 1.4);
   align-items: center;
   gap: 4px;
 }
@@ -2585,8 +2571,8 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  color: var(--text-heading);
-  font-size: calc(16px + var(--font-ui-size-offset));
+  color: var(--text-strong);
+  font-size: calc(15.25px + var(--font-ui-size-offset));
   font-weight: 560;
   font-variant-ligatures: no-common-ligatures;
   line-height: 1.4;
