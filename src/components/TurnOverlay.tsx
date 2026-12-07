@@ -19,7 +19,7 @@ import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUpRight, Ellipsis, GitBranch, History, LoaderCircle, X } from "lucide-react";
 import type { ParentTranscriptTurn, SideBranch } from "../lib/sideBranches";
 import SideBranchBadgeDock from "./side-branches/SideBranchBadgeDock";
-import { MenuItem } from "./ui";
+import { MenuDivider, MenuItem } from "./ui";
 import type {
   MessageAnchor,
   ThreadParticipant,
@@ -2061,6 +2061,7 @@ function MessageItemView({
                 <MessageActionsMenu
                   savePromptAgentId={item.role === "user" ? savePromptAgentId : null}
                   messageText={messageText}
+                  timestamp={item.timestamp}
                   copyText={copyText}
                   copyLabel={item.role === "assistant" ? "Copy response" : "Copy message"}
                   titleGenerationEnabled={item.role === "user" && titleGenerationEnabled}
@@ -2113,6 +2114,7 @@ const HANDOFF_FEEDBACK_MS = 900;
 function MessageActionsMenu({
   savePromptAgentId,
   messageText,
+  timestamp,
   copyText,
   copyLabel,
   titleGenerationEnabled,
@@ -2126,6 +2128,7 @@ function MessageActionsMenu({
 }: {
   savePromptAgentId?: string | null;
   messageText: string;
+  timestamp?: number | null;
   copyText: string;
   copyLabel: string;
   titleGenerationEnabled: boolean;
@@ -2341,6 +2344,16 @@ function MessageActionsMenu({
                 >
                   Save to prompt library
                 </button>
+              ) : null}
+              {typeof timestamp === "number" && Number.isFinite(new Date(timestamp).getTime()) ? (
+                <>
+                  <MenuDivider />
+                  <MenuItem disabled className="turn-message-menu-item">
+                    <time dateTime={new Date(timestamp).toISOString()}>
+                      {formatAbsoluteMessageTimestamp(timestamp)}
+                    </time>
+                  </MenuItem>
+                </>
               ) : null}
             </div>,
             document.body,
