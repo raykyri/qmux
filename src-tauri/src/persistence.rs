@@ -180,6 +180,9 @@ pub enum WorktreeLocation {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub artifact_preview_folders:
+        std::collections::BTreeMap<String, crate::artifact_preview::Settings>,
     /// Remotes created and managed through the settings UI. Explicit entries
     /// in `qmux.config.json` remain authoritative on an id collision.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -241,6 +244,7 @@ fn is_true(value: &bool) -> bool {
 impl Default for AppPreferences {
     fn default() -> Self {
         Self {
+            artifact_preview_folders: std::collections::BTreeMap::new(),
             remotes: std::collections::BTreeMap::new(),
             launcher_adapter_id: None,
             use_login_shell: None,

@@ -352,8 +352,7 @@ struct AppStateInner {
     // Separate read-only credentials used in file-preview URLs. Executable previews
     // get an exact source token; only explicitly opened bundles receive a directory scope.
     file_tokens: Mutex<HashMap<String, String>>,
-    exact_file_tokens:
-        Mutex<HashMap<String, (String, std::path::PathBuf, Option<std::path::PathBuf>)>>,
+    exact_file_tokens: Mutex<HashMap<String, crate::artifact_preview::Grant>>,
     // Exact, canonical files outside a pane's normal project roots that the
     // trusted UI explicitly granted to its preview. Codex inline visualizations
     // live under qmux's private workspace metadata, so granting the whole root

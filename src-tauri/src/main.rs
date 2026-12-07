@@ -1,5 +1,6 @@
 mod adapters;
 mod artifact_download;
+mod artifact_preview;
 mod assistant_reader;
 mod claude_sdk;
 mod completion_sound;
@@ -904,6 +905,50 @@ fn browser_open_preview_external(
         .map_err(|_| format!("failed to build a file URL for {}", source.display()))?;
     file_url.set_fragment(parsed.fragment());
     open_in_os_browser(file_url.as_str())
+}
+
+/// Only the trusted main webview has these IPC commands. Artifact child views
+/// have no Tauri capabilities and cannot widen their own filesystem access.
+#[tauri::command(async)]
+fn artifact_preview_info(
+    webview: tauri::Webview,
+    state: tauri::State<'_, AppState>,
+    url: String,
+) -> Result<Option<artifact_preview::Info>, String> {
+    if webview.label() != "main" {
+        return Err("preview settings require the main application".into());
+    }
+    let port = state
+        .file_server_port()
+        .ok_or("the file server is not running")?;
+    let parsed = validated_preview_url(&url, port)?;
+    Ok(state
+        .artifact_policy_token(&parsed)
+        .and_then(|token| state.artifact_preview_info(&token)))
+}
+
+#[tauri::command(async)]
+fn artifact_preview_configure(
+    webview: tauri::Webview,
+    state: tauri::State<'_, AppState>,
+    url: String,
+    settings: artifact_preview::Settings,
+    remember: bool,
+) -> Result<String, String> {
+    if webview.label() != "main" {
+        return Err("preview settings require the main application".into());
+    }
+    let port = state
+        .file_server_port()
+        .ok_or("the file server is not running")?;
+    let parsed = validated_preview_url(&url, port)?;
+    let token = state
+        .artifact_policy_token(&parsed)
+        .ok_or("unknown preview")?;
+    let next = state.configure_artifact_preview(&token, settings, remember)?;
+    let mut next = Url::parse(&next).map_err(|e| e.to_string())?;
+    next.set_fragment(parsed.fragment());
+    Ok(next.to_string())
 }
 
 enum LocalLinkTarget {
@@ -4242,6 +4287,8 @@ fn main() {
             human_browser::human_browser_navigate_history,
             open_external_url,
             browser_open_preview_external,
+            artifact_preview_info,
+            artifact_preview_configure,
             remote_preview_info,
             remote_preview_start,
             remote_preview_status,

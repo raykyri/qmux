@@ -34,7 +34,7 @@ impl AppState {
         pane_id: &str,
         path: &std::path::Path,
     ) -> Result<String, String> {
-        self.file_preview_token_with_policy(pane_id, path, None)
+        self.file_preview_token_with_policy(pane_id, path, None, true)
     }
 
     /// A snapshot capability never inherits the viewing pane's filesystem roots.
@@ -43,7 +43,7 @@ impl AppState {
         pane_id: &str,
         path: &std::path::Path,
     ) -> Result<String, String> {
-        self.file_preview_token_with_policy(pane_id, path, None)
+        self.file_preview_token_with_policy(pane_id, path, None, false)
     }
 
     /// Explicitly grant this artifact access to a bundle directory. The caller
@@ -61,7 +61,7 @@ impl AppState {
             .ok()
             .filter(|source| source.starts_with(&root))
             .ok_or("artifact source is outside the bundle root")?;
-        self.file_preview_token_with_policy(pane_id, &source, Some(root))
+        self.file_preview_token_with_policy(pane_id, &source, Some(root), true)
     }
 
     fn file_preview_token_with_policy(
@@ -69,11 +69,12 @@ impl AppState {
         pane_id: &str,
         path: &std::path::Path,
         bundle_root: Option<std::path::PathBuf>,
+        configurable: bool,
     ) -> Result<String, String> {
         if !self.pane_exists(pane_id)? {
             return Err(format!("pane {pane_id} was not found"));
         }
-        self.mint_file_preview_token(pane_id, path, bundle_root)
+        self.mint_file_preview_token(pane_id, path, bundle_root, configurable)
     }
 
     pub fn research_local_file_path(
@@ -127,6 +128,7 @@ impl AppState {
             &format!("__research_node__:{node_id}"),
             &canonical,
             None,
+            true,
         )?;
         Ok(crate::file_server::file_url(port, &token, &canonical))
     }
@@ -136,6 +138,7 @@ impl AppState {
         pane_id: &str,
         path: &std::path::Path,
         bundle_root: Option<std::path::PathBuf>,
+        configurable: bool,
     ) -> Result<String, String> {
         let canonical = std::fs::canonicalize(path)
             .map_err(|err| format!("failed to resolve {}: {err}", path.display()))?;
@@ -150,19 +153,65 @@ impl AppState {
         {
             return Err("artifact source is outside the bundle root".to_string());
         }
+        let configurable = configurable
+            && crate::artifact_preview::html(&canonical)
+            && self.preview_folder_authorized(pane_id, &canonical);
+        let settings = if bundle_root.is_some() {
+            None
+        } else {
+            let remembered = if configurable {
+                persistence::load_preferences(&self.inner.config.workspace_root)
+                    .ok()
+                    .and_then(|p| {
+                        p.artifact_preview_folders
+                            .get(&canonical.parent()?.to_string_lossy().to_string())
+                            .cloned()
+                    })
+            } else {
+                None
+            };
+            // Only configurable local HTML previews adopt the new offline default.
+            // Remote snapshots and private visualizations have no folder-mode UI;
+            // preserve their existing network behavior rather than stranding them.
+            Some(
+                remembered.unwrap_or_else(|| crate::artifact_preview::Settings {
+                    allow_network: !configurable,
+                    ..Default::default()
+                }),
+            )
+        };
+        let bundle_root = if settings.as_ref().is_some_and(|p| p.static_site) {
+            canonical.parent().map(std::path::Path::to_path_buf)
+        } else {
+            bundle_root
+        };
         let mut tokens = self
             .inner
             .exact_file_tokens
             .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        if let Some(existing) = tokens.iter().find_map(|(token, (owner, source, assets))| {
-            (owner == pane_id && source == &canonical && *assets == bundle_root)
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = tokens.iter().find_map(|(token, grant)| {
+            (grant.owner == pane_id
+                && grant.source == canonical
+                && grant.root == bundle_root
+                && grant.settings == settings
+                && grant.configurable == configurable)
                 .then(|| token.clone())
         }) {
             return Ok(existing);
         }
         let token = random_token()?;
-        tokens.insert(token.clone(), (pane_id.to_string(), canonical, bundle_root));
+        tokens.insert(
+            token.clone(),
+            crate::artifact_preview::Grant {
+                owner: pane_id.to_string(),
+                source: canonical,
+                root: bundle_root,
+                settings,
+                configurable,
+                blocked: HashSet::new(),
+            },
+        );
         Ok(token)
     }
 
@@ -176,7 +225,7 @@ impl AppState {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .get(token)
-            .map(|(pane, path, _)| (pane.clone(), path.clone()));
+            .map(|grant| (grant.owner.clone(), grant.source.clone()));
         if let Some((owner, path)) = &entry
             && let Some(node_id) = owner.strip_prefix("__research_node__:")
         {
@@ -187,6 +236,168 @@ impl AppState {
         entry
     }
 
+    fn preview_folder_authorized(&self, owner: &str, source: &std::path::Path) -> bool {
+        let Some(folder) = source.parent() else {
+            return false;
+        };
+        if let Some(node_id) = owner.strip_prefix("__research_node__:") {
+            return self.research_node(node_id).ok().is_some_and(|node| {
+                self.research_local_file_path(
+                    &node.tree_id,
+                    node_id,
+                    &folder.to_string_lossy(),
+                    true,
+                )
+                .is_ok()
+            });
+        }
+        crate::file_server::resolve_under_roots(folder, &self.pane_file_roots(owner)).is_some()
+    }
+
+    pub fn artifact_policy_token(&self, url: &tauri::Url) -> Option<String> {
+        self.inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .find(|token| crate::file_server::is_preview_host(url.host_str().unwrap_or(""), token))
+            .cloned()
+    }
+
+    pub fn preview_settings(&self, token: &str) -> Option<crate::artifact_preview::Settings> {
+        self.inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(token)
+            .and_then(|g| g.settings.clone())
+    }
+
+    pub fn record_blocked_preview_asset(&self, token: &str, path: &std::path::Path) {
+        let mut tokens = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(grant) = tokens.get_mut(token)
+            && grant.configurable
+            && grant.blocked.len() < 128
+            && let Some(folder) = grant.source.parent()
+            && let Ok(relative) = path.strip_prefix(folder)
+            && crate::artifact_preview::asset_allowed(relative, true)
+        {
+            grant.blocked.insert(path.to_path_buf());
+        }
+    }
+
+    pub fn record_root_relative_preview_asset(&self, host: &str, relative: &std::path::Path) {
+        let candidate = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find_map(|(token, grant)| {
+                (grant.configurable
+                    && grant.root.is_none()
+                    && !relative.starts_with(std::path::Path::new(token))
+                    && crate::file_server::is_preview_host(host, token))
+                .then(|| {
+                    grant
+                        .source
+                        .parent()
+                        .map(|folder| (token.clone(), folder.join(relative)))
+                })
+                .flatten()
+            });
+        if let Some((token, path)) = candidate {
+            self.record_blocked_preview_asset(&token, &path);
+        }
+    }
+
+    pub fn artifact_preview_info(&self, token: &str) -> Option<crate::artifact_preview::Info> {
+        let grant = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(token)?
+            .clone();
+        if !grant.configurable || !self.preview_folder_authorized(&grant.owner, &grant.source) {
+            return None;
+        }
+        let settings = grant.settings?;
+        let folder = grant.source.parent()?.to_string_lossy().to_string();
+        let remembered = persistence::load_preferences(&self.inner.config.workspace_root)
+            .ok()
+            .is_some_and(|p| p.artifact_preview_folders.get(&folder) == Some(&settings));
+        Some(crate::artifact_preview::Info {
+            source: grant.source.to_string_lossy().to_string(),
+            folder,
+            settings,
+            remembered,
+            blocked_assets: grant.blocked.len(),
+        })
+    }
+
+    pub fn configure_artifact_preview(
+        &self,
+        token: &str,
+        settings: crate::artifact_preview::Settings,
+        remember: bool,
+    ) -> Result<String, String> {
+        let mut grant = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(token)
+            .cloned()
+            .ok_or("preview is no longer available")?;
+        if !grant.configurable
+            || grant.settings.is_none()
+            || !self.preview_folder_authorized(&grant.owner, &grant.source)
+        {
+            return Err("this preview cannot grant a local site folder".into());
+        }
+        let canonical = std::fs::canonicalize(&grant.source).map_err(|e| e.to_string())?;
+        if canonical != grant.source || !canonical.is_file() {
+            return Err("preview source changed; reopen it first".into());
+        }
+        let folder = canonical
+            .parent()
+            .ok_or("missing preview folder")?
+            .to_path_buf();
+        let port = self
+            .file_server_port()
+            .ok_or("the file server is not running")?;
+        let next = random_token()?;
+        persistence::update_preferences(&self.inner.config.workspace_root, |preferences| {
+            let key = folder.to_string_lossy().to_string();
+            if remember {
+                preferences
+                    .artifact_preview_folders
+                    .insert(key, settings.clone());
+            } else {
+                preferences.artifact_preview_folders.remove(&key);
+            }
+        })?;
+        grant.root = settings.static_site.then_some(folder);
+        grant.settings = Some(settings);
+        grant.blocked.clear();
+        let mut tokens = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        // Rotate the origin and revoke the old capability on every policy change.
+        if tokens.remove(token).is_none() {
+            return Err("preview was closed while applying its settings".into());
+        }
+        tokens.insert(next.clone(), grant);
+        Ok(crate::file_server::file_url(port, &next, &canonical))
+    }
+
     /// Returns only an explicitly granted bundle scope, never the pane roots.
     pub fn preview_resource_scope(&self, token: &str) -> Option<std::path::PathBuf> {
         self.inner
@@ -194,7 +405,7 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(token)
-            .and_then(|(_, _, root)| root.clone())
+            .and_then(|grant| grant.root.clone())
     }
 
     /// Root-relative bundle resources are authorized by the same unguessable host.
@@ -204,8 +415,8 @@ impl AppState {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .find_map(|(token, (_, _, root))| {
-                (root.is_some() && crate::file_server::is_preview_host(host, token))
+            .find_map(|(token, grant)| {
+                (grant.root.is_some() && crate::file_server::is_preview_host(host, token))
                     .then(|| token.clone())
             })
     }
@@ -219,7 +430,7 @@ impl AppState {
             .exact_file_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .retain(|_, (_, source, root)| root.is_some() || source != path);
+            .retain(|_, grant| grant.root.is_some() || grant.source != path);
     }
 
     /// Add one exact file to a pane's read-only preview capability. The caller
@@ -503,7 +714,7 @@ impl AppState {
             tokens.remove(pane_id);
         }
         if let Ok(mut tokens) = self.inner.exact_file_tokens.lock() {
-            tokens.retain(|_, (owner, _, _)| owner != pane_id);
+            tokens.retain(|_, grant| grant.owner != pane_id);
         }
         if let Ok(mut grants) = self.inner.file_preview_grants.lock() {
             grants.remove(pane_id);

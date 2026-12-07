@@ -221,3 +221,31 @@ test("link menus beside the browser preserve its page; overlapping menus hide an
   await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: null })));
   await eventually(() => requests.at(-1)?.visible === true);
 });
+
+test("artifact policy toolbar hides capability URLs and ignores Apply after unmount", async () => {
+  const token = "b".repeat(64);
+  const url = `http://${token.slice(0, 32)}.localhost:8123/${token}/project/site/index.html`;
+  let resolveApply!: (url: string) => void;
+  const apply = new Promise<string>(resolve => { resolveApply = resolve; });
+  let applying = false;
+  const navigations: string[] = [];
+  mockIPC((command) => {
+    if (command === "artifact_preview_info") return { source: "/project/site/index.html", folder: "/project/site",
+      settings: { staticSite: false, allowJson: false, allowNetwork: false }, remembered: false, blockedAssets: 6 };
+    if (command === "artifact_preview_configure") { applying = true; return apply; }
+    if (command === "human_browser_generation") return 1;
+    if (command === "human_browser_sync") return { applied: true, snapshot: null };
+    if (command === "plugin:event|listen") return 1;
+    if (command === "human_browser_hide_all") return true;
+    return null;
+  });
+  await act(() => root.render(h(BrowserOverlay, { ...props, url, sandbox: true, onNavigate: (next: string) => navigations.push(next) })));
+  await eventually(() => Boolean(container.querySelector(".browser-preview-blocked")));
+  assert.equal(container.querySelector<HTMLInputElement>('[aria-label="Address"]')!.value, "/project/site/index.html");
+  await act(() => container.querySelector<HTMLButtonElement>(".browser-preview-blocked button")!.click());
+  await act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Apply & reload")!.click());
+  assert.equal(applying, true);
+  await act(() => root.render(null));
+  await act(async () => { resolveApply(url + "?new-origin"); await apply; });
+  assert.deepEqual(navigations, []);
+});

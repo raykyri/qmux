@@ -14,7 +14,9 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { Input } from "./ui";
+import { Button, Input } from "./ui";
+import ArtifactPreviewMode from "./ArtifactPreviewMode";
+import { configureArtifactPreview, getArtifactPreviewInfo, type ArtifactPreviewInfo, type ArtifactPreviewSettings } from "../lib/artifactPreview";
 import type {
   BrowserOverlaySize,
   BrowserPreviewScrollPosition,
@@ -83,6 +85,7 @@ interface BrowserOverlayProps {
   occluded: boolean;
   // Menus beside the browser must not blank its native page.
   occludingRect?: DOMRect | null;
+  onEscapeHandlerChange?: (handler: (() => boolean) | null) => void;
   // Changes whenever app layout can move a fixed-size overlay without resizing
   // it, ensuring the native child's full bounding rect is republished.
   geometryRevision: number;
@@ -118,6 +121,7 @@ export default function BrowserOverlay({
   toggleShortcutLabel,
   occluded,
   occludingRect,
+  onEscapeHandlerChange,
   geometryRevision,
   onNavigate,
   onLocationChange,
@@ -151,6 +155,57 @@ export default function BrowserOverlay({
   const humanBrowserUrlRef = useRef(url);
   const sourceUrlRef = useRef(url);
   sourceUrlRef.current = url;
+  const [previewInfo, setPreviewInfo] = useState<ArtifactPreviewInfo | null>(null);
+  const [previewModeOpen, setPreviewModeOpen] = useState(false);
+  const [suggestStaticSite, setSuggestStaticSite] = useState(false);
+  const previewGeneration = useRef(0);
+  useLayoutEffect(() => {
+    previewGeneration.current += 1;
+    return () => { previewGeneration.current += 1; };
+  }, [url]);
+  const [previewModeBusy, setPreviewModeBusy] = useState(false);
+  const [previewModeError, setPreviewModeError] = useState<string | null>(null);
+  const previewUrlRef = useRef(url);
+  previewUrlRef.current = url;
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setPreviewInfo(null);
+    setPreviewModeOpen(false);
+    setPreviewModeBusy(false);
+    setPreviewModeError(null);
+    if (!sandbox || !url || sourceLabel) return;
+    const refresh = async () => {
+      try {
+        const info = await getArtifactPreviewInfo(url);
+        if (cancelled) return;
+        setPreviewInfo(info);
+        if (info) timer = setTimeout(refresh, 1500);
+      } catch { /* Non-configurable previews keep their existing controls. */ }
+    };
+    void refresh();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [url, sandbox, sourceLabel]);
+
+  const applyPreviewMode = async (settings: ArtifactPreviewSettings, remember: boolean) => {
+    if (!url || previewModeBusy) return;
+    const source = url;
+    const generation = previewGeneration.current;
+    const isCurrent = () => previewGeneration.current === generation && previewUrlRef.current === source;
+    setPreviewModeBusy(true);
+    setPreviewModeError(null);
+    try {
+      const next = await configureArtifactPreview(source, settings, remember);
+      if (!isCurrent()) return;
+      setPreviewModeOpen(false);
+      addressInputRef.current?.focus();
+      onNavigate(next);
+    } catch (error) {
+      if (isCurrent()) setPreviewModeError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (isCurrent()) setPreviewModeBusy(false);
+    }
+  };
   const humanBrowserOccludedRef = useRef(occluded);
   const occludingRectRef = useRef(occludingRect);
   const humanBrowserNavigationRevisionRef = useRef(reloadNonce);
@@ -174,7 +229,7 @@ export default function BrowserOverlay({
   })();
 
   humanBrowserUrlRef.current = frameUrl;
-  humanBrowserOccludedRef.current = occluded;
+  humanBrowserOccludedRef.current = occluded || previewModeOpen;
   occludingRectRef.current = occludingRect;
   humanBrowserNavigationRevisionRef.current = reloadNonce;
   onLocationChangeRef.current = onLocationChange;
@@ -461,7 +516,7 @@ export default function BrowserOverlay({
 
   useLayoutEffect(() => {
     syncHumanBrowserSlotRef.current();
-  }, [geometryRevision, humanBrowser, occluded, occludingRect, reloadNonce, frameUrl]);
+  }, [geometryRevision, humanBrowser, occluded, occludingRect, previewModeOpen, reloadNonce, frameUrl]);
 
   useEffect(() => {
     return () => {
@@ -621,8 +676,8 @@ export default function BrowserOverlay({
             ref={addressInputRef}
             type="text"
             className="browser-overlay-url"
-            value={sourceLabel ?? draft}
-            readOnly={sourceLabel !== undefined}
+            value={sourceLabel ?? previewInfo?.source ?? draft}
+            readOnly={sourceLabel !== undefined || previewInfo !== null}
             aria-label={sourceLabel ? "Remote file path" : "Address"}
             onChange={(event) => {
               addressEditedRef.current = true;
@@ -645,6 +700,10 @@ export default function BrowserOverlay({
           />
         </form>
         <div className="browser-overlay-nav-controls">
+          {previewInfo && <ArtifactPreviewMode key={url} info={previewInfo} open={previewModeOpen}
+            suggestStaticSite={suggestStaticSite} onEscapeHandlerChange={onEscapeHandlerChange}
+            onOpenChange={(open) => { setSuggestStaticSite(false); setPreviewModeOpen(open); }} onApply={(settings, remember) => void applyPreviewMode(settings, remember)}
+            busy={previewModeBusy} error={previewModeError} />}
           <button
             type="button"
             className={`icon-button browser-overlay-button${fullWidth ? " is-active" : ""}`}
@@ -681,6 +740,11 @@ export default function BrowserOverlay({
         </div>
       </div>
       {previewStatus}
+      {previewInfo && previewInfo.blockedAssets > 0 && !previewInfo.settings.staticSite &&
+        <div className="browser-preview-blocked" role="status">
+          <span>{previewInfo.blockedAssets} local asset{previewInfo.blockedAssets === 1 ? "" : "s"} blocked</span>
+          <Button size="sm" onClick={() => { setSuggestStaticSite(true); setPreviewModeOpen(true); }}>Enable static site…</Button>
+        </div>}
       <div ref={bodyRef} className="browser-overlay-body">
         {humanBrowser ? (
           <div className="browser-overlay-native-slot" aria-label="WebKit browser content">

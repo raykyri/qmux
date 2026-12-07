@@ -326,12 +326,20 @@ hosted view can show proposal status without a separate collaboration database.
   from the internal `qmux notify <event>` hook protocol above.
 - A loopback-only HTTP server backs local artifact previews. Each preview has
   its own random `.localhost` origin and capability, with isolated browser storage.
-  Loose files grant access only to the opened file. Multi-file artifacts require
-  an explicit bundle root (`qmux open --bundle-root ./report ./report/index.html`);
-  every file in that bundle is readable by its scripts,
+  Local HTML opens in **Single file** mode, with external network access off.
+  The toolbar's **Static site** mode serves pages, CSS, JavaScript, common images,
+  fonts, and WebAssembly from the HTML's parent folder, including root-relative
+  URLs. Hidden files, source maps, other file types, traversal, and symlink escapes
+  are blocked. JSON and HTTPS/WSS access are separate opt-ins. Settings can be
+  remembered for that canonical folder; changing policy rotates the preview origin.
+  A blocked-assets banner opens these controls when a page needs sibling files.
+  The explicit CLI bundle command (`qmux open --bundle-root ./report ./report/index.html`)
+  retains its broader policy: every file in the bundle is readable by its scripts,
   including external CDN scripts. Keep bundles separate from private project data.
-  Previews permit external HTTPS resources and HTTPS/WSS requests under normal
-  browser CORS rules. This is not a public-internet-only network boundary.
+  Remote snapshots and private visualizations remain single-file previews with
+  their existing network policy. When network access is enabled, normal browser
+  CORS rules apply, but HTTPS may reach private hosts; this is not a
+  public-internet-only network boundary.
   Service workers and navigation outside the preview's assigned origin are blocked.
   Storage is not promised across app restarts.
 - Transcript tailing starts once an adapter binds a transcript path: Claude via

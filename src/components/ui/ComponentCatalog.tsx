@@ -1,3 +1,5 @@
+import ArtifactPreviewMode from "../ArtifactPreviewMode";
+import type { ArtifactPreviewInfo } from "../../lib/artifactPreview";
 import { Check, Copy, FolderOpen, Pencil, Trash2 } from "lucide-react";
 import RemotePreviewStatus from "../RemotePreviewStatus";
 import LinkContextMenu from "../LinkContextMenu";
@@ -40,6 +42,14 @@ const sectionStyle = {
 };
 
 export default function ComponentCatalog() {
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState(false);
+  const [previewInfo, setPreviewInfo] = useState<ArtifactPreviewInfo>({
+    source: "/project/interactive-mock/index.html", folder: "/project/interactive-mock",
+    settings: { staticSite: false, allowJson: false, allowNetwork: false },
+    remembered: false, blockedAssets: 6,
+  });
   const [selectValue, setSelectValue] = useState("current");
   const [branchValue, setBranchValue] = useState("current");
   const [remoteMenu, setRemoteMenu] = useState<{x: number; y: number} | null>(null);
@@ -206,6 +216,14 @@ export default function ComponentCatalog() {
               { value: "sftp", label: "SFTP" },
             ]}
           />
+        </section>
+        <section style={sectionStyle}>
+          <h2 style={{ margin: 0 }}>Artifact preview mode</h2>
+          <ArtifactPreviewMode info={previewInfo} open={previewOpen} onOpenChange={setPreviewOpen}
+            busy={previewBusy} error={previewError ? "Preview source changed; reopen it first." : null}
+            onApply={(settings, remembered) => { setPreviewInfo({ ...previewInfo, settings, remembered }); setPreviewOpen(false); }} />
+          <label>Applying <Switch checked={previewBusy} onChange={setPreviewBusy} aria-label="Preview applying" /></label>
+          <label>Error <Switch checked={previewError} onChange={setPreviewError} aria-label="Preview error" /></label>
         </section>
         <section style={sectionStyle}>
           <h2 style={{ margin: 0 }}>Switch</h2>

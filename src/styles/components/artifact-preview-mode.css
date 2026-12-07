@@ -1,0 +1,32 @@
+.artifact-preview-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+}
+.artifact-preview-mode p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.artifact-preview-mode-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.artifact-preview-mode-folder code {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+}
+.artifact-preview-mode-folder svg { flex: none; }
+.artifact-preview-mode-option,
+.artifact-preview-mode-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.artifact-preview-mode-actions { justify-content: flex-end; }

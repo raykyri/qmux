@@ -1856,6 +1856,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const activeBrowserOwnerIdRef = useRef<string | null>(null);
   const toggleActiveBrowserOverlayRef = useRef<() => void>(() => {});
   const closeActiveBrowserOverlayRef = useRef<() => void>(() => {});
+  const browserChildEscapeRef = useRef<(() => boolean) | null>(null);
+  const setBrowserChildEscape = useCallback((handler: (() => boolean) | null) => {
+    browserChildEscapeRef.current = handler;
+  }, []);
   const browserEscapeDispatcherRef = useRef<() => "exclusive" | "theme" | null>(
     () => null,
   );
@@ -12906,6 +12910,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       requestAnimationFrame(() => themePickerTriggerRefs.current[closingPicker]?.focus());
       return "theme";
     }
+    if (browserChildEscapeRef.current?.()) return "exclusive";
     if (!activeBrowserOwnerId || !browserOverlayByPane[activeBrowserOwnerId]?.open) {
       return null;
     }
@@ -18480,6 +18485,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           size={activeBrowserOverlay.size}
           fullWidth={activeBrowserOverlay.fullWidth ?? false}
           toggleShortcutLabel="⌘⇧B"
+          onEscapeHandlerChange={setBrowserChildEscape}
           occluded={nativeBrowserOccluded}
           occludingRect={linkMenu ? linkMenuBounds : null}
           geometryRevision={nativeBrowserGeometryRevision}

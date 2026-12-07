@@ -444,7 +444,20 @@ fn resolve_file_request_path(
     // The grant is already canonical. Never resolve it again: a replaced root
     // symlink must not redirect the capability to a different directory.
     let canonical = fs::canonicalize(requested).ok()?;
-    canonical.starts_with(root).then_some(canonical)
+    if !canonical.starts_with(&root) {
+        return None;
+    }
+    if let Some(settings) = state.preview_settings(token) {
+        let requested_relative = requested.strip_prefix(&root).ok()?;
+        let canonical_relative = canonical.strip_prefix(&root).ok()?;
+        if !settings.static_site
+            || !crate::artifact_preview::asset_allowed(requested_relative, settings.allow_json)
+            || !crate::artifact_preview::asset_allowed(canonical_relative, settings.allow_json)
+        {
+            return None;
+        }
+    }
+    Some(canonical)
 }
 
 fn valid_codex_inline_vis_filename(file: &str) -> bool {
@@ -732,6 +745,9 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
                 path
             }
         } else {
+            if let Some(relative) = percent_decode(path.trim_start_matches('/')) {
+                state.record_root_relative_preview_asset(hostname, Path::new(&relative));
+            }
             path
         }
     } else {
@@ -778,6 +794,7 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         Path::new(&decoded),
         head.fetch_dest.as_deref(),
     ) else {
+        state.record_blocked_preview_asset(token, Path::new(&decoded));
         return Response::error(403, "Forbidden");
     };
 
@@ -799,11 +816,18 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     // Documents run in a native child with a unique capability origin and CSP
     // sandbox. Worker responses retain network restrictions without a document
     // sandbox, which would otherwise interfere with worker execution.
-    let csp = Some(if is_executable_preview_path(&canonical) {
+    let mut policy = if is_executable_preview_path(&canonical) {
         file_content_csp(0)
     } else {
         worker_content_csp()
-    });
+    };
+    if state
+        .preview_settings(token)
+        .is_some_and(|settings| !settings.allow_network)
+    {
+        policy = policy.replace(" https:", "").replace(" wss:", "");
+    }
+    let csp = Some(policy);
 
     // `codex-inline-vis` files are HTML fragments rather than standalone pages.
     // Supply the small host shell and theme tokens they expect, retaining the
@@ -2379,6 +2403,165 @@ mod tests {
     }
 
     #[test]
+    fn static_site_policy_filters_assets_rotates_origins_and_remembers_folder() {
+        use crate::artifact_preview::Settings;
+        let base = non_temp_test_dir("static-site");
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("site");
+        fs::create_dir_all(root.join(".private")).unwrap();
+        let source = root.join("index.html");
+        fs::write(&source, "<link rel=stylesheet href=./style.css>").unwrap();
+        for name in [
+            "style.css",
+            "app.js",
+            "worker.mjs",
+            "font.woff2",
+            "photo.png",
+            "app.wasm",
+            "data.json",
+            "secrets.env",
+            "source.ts",
+            "app.js.map",
+            ".private/key.js",
+            "other.html",
+        ] {
+            fs::write(root.join(name), "test").unwrap();
+        }
+        fs::write(base.join("outside.js"), "secret").unwrap();
+        let state = test_state(&root, &base, "static-pane");
+        state.set_file_server(12345);
+        let old = state
+            .exact_file_preview_token("static-pane", &source)
+            .unwrap();
+        let mut request = RequestHead {
+            method: "GET".into(),
+            target: url_path(0, &old, &root.join("style.css")),
+            range: None,
+            host: Some(preview_hostname(&old)),
+            fetch_dest: Some("style".into()),
+            service_worker: false,
+        };
+        assert_eq!(build_response(&state, &request).status, 403);
+        assert_eq!(state.artifact_preview_info(&old).unwrap().blocked_assets, 1);
+        request.target = "/app.js".into();
+        assert_ne!(build_response(&state, &request).status, 200);
+        assert_eq!(state.artifact_preview_info(&old).unwrap().blocked_assets, 2);
+        let settings = Settings {
+            static_site: true,
+            ..Default::default()
+        };
+        let next = state
+            .configure_artifact_preview(&old, settings.clone(), true)
+            .unwrap();
+        assert!(state.exact_file_for_preview_token(&old).is_none());
+        let token = state
+            .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
+            .unwrap();
+        request.host = Some(preview_hostname(&token));
+        for name in [
+            "style.css",
+            "app.js",
+            "worker.mjs",
+            "font.woff2",
+            "photo.png",
+            "app.wasm",
+            "other.html",
+        ] {
+            request.target = format!("/{name}");
+            let response = build_response(&state, &request);
+            assert_eq!(response.status, 200, "{name}");
+            let csp = &response
+                .headers
+                .iter()
+                .find(|(name, _)| name == "Content-Security-Policy")
+                .unwrap()
+                .1;
+            assert!(!csp.contains("https:"));
+            assert!(!csp.contains("wss:"));
+        }
+        for name in [
+            "data.json",
+            "secrets.env",
+            "source.ts",
+            "app.js.map",
+            ".private/key.js",
+            "../outside.js",
+            "%2e%2e/outside.js",
+        ] {
+            request.target = format!("/{name}");
+            assert_eq!(build_response(&state, &request).status, 403, "{name}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(base.join("outside.js"), root.join("escape.js")).unwrap();
+            request.target = "/escape.js".into();
+            assert_eq!(build_response(&state, &request).status, 403);
+            std::os::unix::fs::symlink(root.join(".private/key.js"), root.join("hidden.js"))
+                .unwrap();
+            request.target = "/hidden.js".into();
+            assert_eq!(build_response(&state, &request).status, 403);
+        }
+        let second = root.join("second.html");
+        fs::write(&second, "second").unwrap();
+        let second_token = state
+            .exact_file_preview_token("static-pane", &second)
+            .unwrap();
+        assert_eq!(state.preview_settings(&second_token), Some(settings));
+        let next = state
+            .configure_artifact_preview(
+                &token,
+                Settings {
+                    static_site: true,
+                    allow_json: true,
+                    allow_network: true,
+                },
+                false,
+            )
+            .unwrap();
+        let token = state
+            .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
+            .unwrap();
+        request.host = Some(preview_hostname(&token));
+        request.target = "/data.json".into();
+        request.fetch_dest = Some("empty".into());
+        let response = build_response(&state, &request);
+        assert_eq!(response.status, 200);
+        assert!(
+            response
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Content-Security-Policy" && value.contains("https:"))
+        );
+        assert!(!state.artifact_preview_info(&token).unwrap().remembered);
+        let next = state
+            .configure_artifact_preview(&token, Settings::default(), false)
+            .unwrap();
+        let token = state
+            .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
+            .unwrap();
+        request.host = Some(preview_hostname(&token));
+        request.target = url_path(0, &token, &root.join("app.js"));
+        assert_eq!(build_response(&state, &request).status, 403);
+        let strict = state
+            .strict_file_preview_token("static-pane", &source)
+            .unwrap();
+        assert!(state.artifact_preview_info(&strict).is_none());
+        assert!(
+            state
+                .configure_artifact_preview(
+                    &strict,
+                    Settings {
+                        static_site: true,
+                        ..Default::default()
+                    },
+                    false
+                )
+                .is_err()
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn bundles_allow_raw_resources_but_enforce_host_scope_and_worker_policy() {
         let base = non_temp_test_dir("bundle-policy");
         let root = base.join("bundle");
@@ -2521,7 +2704,10 @@ mod tests {
         let ordinary = state
             .exact_file_preview_token("strict-pane", &source)
             .unwrap();
-        assert_eq!(token, ordinary);
+        // Strict snapshots cannot share a capability with a configurable local preview.
+        assert_ne!(token, ordinary);
+        assert!(state.artifact_preview_info(&token).is_none());
+        assert!(state.artifact_preview_info(&ordinary).is_some());
         assert!(resolve_file_request_path(&state, &ordinary, &sibling, Some("script")).is_none());
         state.revoke_snapshot_preview(&fs::canonicalize(&source).unwrap());
         assert!(resolve_file_request_path(&state, &token, &source, None).is_none());

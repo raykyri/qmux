@@ -266,3 +266,14 @@
 .remote-preview-message { flex: 1 1 180px; min-width: 0; }
 .remote-preview-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; gap: 8px; }
 .remote-preview-actions .control-button { white-space: nowrap; }
+
+.browser-preview-blocked {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--surface-divider);
+}
