@@ -130,6 +130,9 @@ pub fn emit_job_state(state: &AppState, info: &ShellAgentJobInfo) {
 }
 
 pub fn emit_job_removed(state: &AppState, info: &ShellAgentJobInfo) {
+    if info.restored_by_helper {
+        state.finish_restored_agent_job(&info.pane_id, &info.agent_id);
+    }
     state.emit(QmuxEvent::new(
         "agent.shell_job_removed",
         Some(info.pane_id.clone()),

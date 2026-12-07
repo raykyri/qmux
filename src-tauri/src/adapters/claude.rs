@@ -428,14 +428,17 @@ impl ClaudeAdapter {
             ));
         }
         let pane_id = state.next_id("pane");
-        let (settings_path, hook_settings) =
-            match hook_settings_support_file(state.config(), &pane_id) {
-                Ok(planned) => planned,
-                Err(err) => {
-                    let _ = mark_agent_failed(state, &agent.id);
-                    return Err(err);
-                }
-            };
+        let (settings_path, hook_settings) = match hook_settings_support_file(
+            state.config(),
+            &pane_id,
+            (host.is_local() && !request.fork_session).then_some(binary.as_str()),
+        ) {
+            Ok(planned) => planned,
+            Err(err) => {
+                let _ = mark_agent_failed(state, &agent.id);
+                return Err(err);
+            }
+        };
         let mut args = vec![
             "--settings".to_string(),
             settings_path.display().to_string(),
@@ -579,7 +582,7 @@ impl ClaudeAdapter {
 
         let pane_id = state.next_id("pane");
         let (settings_path, hook_settings) =
-            match hook_settings_support_file(state.config(), &pane_id) {
+            match hook_settings_support_file(state.config(), &pane_id, None) {
                 Ok(planned) => planned,
                 Err(err) => {
                     let _ = mark_agent_failed(state, &agent.id);
@@ -679,7 +682,11 @@ impl ClaudeAdapter {
             )
         })?;
 
-        let (settings_path, hook_settings) = hook_settings_support_file(state.config(), &pane.id)?;
+        let (settings_path, hook_settings) = hook_settings_support_file(
+            state.config(),
+            &pane.id,
+            host.is_local().then_some(binary.as_str()),
+        )?;
         let mut args = vec![
             "--settings".to_string(),
             settings_path.display().to_string(),
@@ -870,29 +877,37 @@ impl ClaudeAdapter {
         // materialize support files. Route the tiny settings plan through the
         // owning pane's host so a remote shell receives remote paths and its
         // configured qmux-cli in the generated hook commands.
-        let settings_path = match hook_settings_support_file(state.config(), &request.pane_id)
-            .and_then(|(settings_path, hook_settings)| {
-                let mut support_plan = CommandPlan {
-                    program: binary.clone(),
-                    args: vec![settings_path.display().to_string()],
-                    cwd: cwd.clone(),
-                    envs: envs.clone(),
-                    support_files: vec![hook_settings],
-                    support_file_fallback: None,
-                };
-                materialize_in_pane_support_files(
-                    &host,
-                    &request.pane_id,
-                    support_scope,
-                    &mut support_plan,
-                )?;
-                support_plan
-                    .args
-                    .into_iter()
-                    .next()
-                    .map(PathBuf::from)
-                    .ok_or_else(|| "Claude hook settings path was lost during provisioning".into())
-            }) {
+        let settings_path = match hook_settings_support_file(
+            state.config(),
+            &request.pane_id,
+            (host.is_local()
+                && !request.args.iter().any(|arg| {
+                    matches!(arg.as_str(), "--fork-session" | "--no-session-persistence")
+                }))
+            .then_some(binary.as_str()),
+        )
+        .and_then(|(settings_path, hook_settings)| {
+            let mut support_plan = CommandPlan {
+                program: binary.clone(),
+                args: vec![settings_path.display().to_string()],
+                cwd: cwd.clone(),
+                envs: envs.clone(),
+                support_files: vec![hook_settings],
+                support_file_fallback: None,
+            };
+            materialize_in_pane_support_files(
+                &host,
+                &request.pane_id,
+                support_scope,
+                &mut support_plan,
+            )?;
+            support_plan
+                .args
+                .into_iter()
+                .next()
+                .map(PathBuf::from)
+                .ok_or_else(|| "Claude hook settings path was lost during provisioning".into())
+        }) {
             Ok(settings_path) => settings_path,
             Err(err) => {
                 let _ = mark_agent_failed(state, &agent.id);
@@ -1731,9 +1746,10 @@ fn hook_settings_nonce() -> Result<String, String> {
 /// future remote backend can ship the same file to its host. The support-file
 /// contract carries the previous inline writer's security behavior: owner-only
 /// directory chain, per-pane prefix pruning, and O_EXCL creation at 0600.
-pub fn hook_settings_support_file(
+fn hook_settings_support_file(
     config: &QmuxConfig,
     pane_id: &str,
+    resume_binary: Option<&str>,
 ) -> Result<(PathBuf, SupportFile), String> {
     // qmux mints pane ids itself, but validate before using one in a filename so a
     // malformed caller can never traverse out of the hooks dir or spoof another pane's
@@ -1749,8 +1765,23 @@ pub fn hook_settings_support_file(
     let hooks_dir = config.workspace_root.join(".qmux").join("hooks");
     let qmux_cli = crate::launch_path::qmux_cli_path()
         .map_err(|err| format!("failed to resolve qmux executable for hooks: {err}"))?;
+    let settings_path = hooks_dir.join(format!("{pane_id}-{}.json", hook_settings_nonce()?));
     let mut hooks = serde_json::Map::new();
     for event in CLAUDE_HOOK_EVENTS {
+        let mut command = format!("{} notify {}", shell_quote_path(&qmux_cli), event);
+        if *event == "SessionStart" && config.adapters.program_resume.emit {
+            if let Some(binary) = resume_binary {
+                command.push_str(" --emit-claude-program-resume ");
+                let node = crate::launch_path::resolve_binary("node").unwrap_or_default();
+                let paths = [
+                    Path::new(binary),
+                    node.as_path(),
+                    &settings_path,
+                    &config.claude_plugin_dir,
+                ];
+                command.push_str(&paths.map(shell_quote_path).join(" "));
+            }
+        }
         hooks.insert(
             event.to_string(),
             json!([
@@ -1759,7 +1790,7 @@ pub fn hook_settings_support_file(
                     "hooks": [
                         {
                             "type": "command",
-                            "command": format!("{} notify {}", shell_quote_path(&qmux_cli), event)
+                            "command": command
                         }
                     ]
                 }
@@ -1788,7 +1819,6 @@ pub fn hook_settings_support_file(
     let raw = serde_json::to_string_pretty(&settings)
         .map_err(|err| format!("failed to encode hook settings: {err}"))?;
 
-    let settings_path = hooks_dir.join(format!("{pane_id}-{}.json", hook_settings_nonce()?));
     let support_file = SupportFile {
         root: hooks_dir,
         path: settings_path.clone(),
@@ -3130,7 +3160,7 @@ mod tests {
     fn hook_settings_are_written_under_qmux_workspace_root() {
         let workspace_root = unique_test_dir("qmux-claude-global-hooks");
         let project_dir = unique_test_dir("qmux-claude-project");
-        let config = QmuxConfig {
+        let mut config = QmuxConfig {
             remotes: Default::default(),
             workspace_root: workspace_root.clone(),
             socket_path: unique_test_dir("qmux-claude-hooks-socket").join("qmux.sock"),
@@ -3163,7 +3193,8 @@ mod tests {
             cursor_plugin_dir: PathBuf::new(),
         };
 
-        let (settings_path, support_file) = hook_settings_support_file(&config, "pane-1").unwrap();
+        let (settings_path, support_file) =
+            hook_settings_support_file(&config, "pane-1", Some("/opt/bin/claude")).unwrap();
         crate::pty::materialize_support_files(&[support_file]).unwrap();
 
         // Per-pane, per-spawn file under a 0700 `.qmux/hooks/` dir, created 0600.
@@ -3191,7 +3222,14 @@ mod tests {
 
         // A second spawn for the same pane prunes the first file so the dir stays
         // bounded to one file per pane, and mints a fresh unguessable name.
-        let (second_path, second_file) = hook_settings_support_file(&config, "pane-1").unwrap();
+        assert!(
+            !fs::read_to_string(&settings_path)
+                .unwrap()
+                .contains("--emit-claude-program-resume")
+        );
+        config.adapters.program_resume.emit = true;
+        let (second_path, second_file) =
+            hook_settings_support_file(&config, "pane-1", Some("/opt/bin/claude")).unwrap();
         crate::pty::materialize_support_files(&[second_file]).unwrap();
         assert_ne!(second_path, settings_path);
         assert!(!settings_path.exists());
@@ -3199,6 +3237,8 @@ mod tests {
 
         let raw = fs::read_to_string(&second_path).unwrap();
         assert!(raw.contains("\"hooks\""));
+        assert_eq!(raw.matches("--emit-claude-program-resume").count(), 1);
+        assert!(raw.contains("notify SessionStart --emit-claude-program-resume"));
         for event in CLAUDE_HOOK_EVENTS {
             assert!(
                 raw.contains(&format!(" notify {event}")),

@@ -1064,6 +1064,29 @@ fn handle_request_with_peer(
             state.update_pane_workspace(&authed_pane, payload.cwd, workspace)?;
             Ok(json!({ "updated": true }))
         }
+        "pane.restore_exec_failed" => {
+            let pid = request
+                .payload
+                .get("pid")
+                .and_then(Value::as_u64)
+                .and_then(|pid| u32::try_from(pid).ok())
+                .ok_or("invalid restore owner")?;
+            let retired = state
+                .program_resume()
+                .fail_pending(state, &authed_pane, pid);
+            if retired {
+                state.emit(crate::events::QmuxEvent::new(
+                    "pane.recovery_skipped",
+                    Some(authed_pane),
+                    None,
+                    json!({"reason":"exec_failed"}),
+                ));
+            }
+            Ok(json!({"retired":retired}))
+        }
+        "pane.claim_restore" => {
+            crate::recovery::claim_restore(state, &authed_pane, request.payload)
+        }
         "agent.prepare_shell_launch" => {
             let launch = serde_json::from_value::<PrepareShellAgentLaunchRequest>(request.payload)
                 .map_err(|err| format!("invalid agent.prepare_shell_launch payload: {err}"))?;

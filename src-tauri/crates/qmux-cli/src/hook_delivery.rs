@@ -446,6 +446,9 @@ fn start_worker(queue: &Path, socket: &str, token: &str) -> Result<(), String> {
     command
         .arg("hook-delivery-worker")
         .arg(queue)
+        .env_remove("OSC7577_TOKEN")
+        .env_remove("QMUX_RESTORE_TICKET")
+        .env_remove("QMUX_RESTORE_AGENT_ID")
         .env(WORKER_FD, fd.to_string())
         .env("QMUX_SOCK", socket)
         .env("QMUX_TOKEN", token)

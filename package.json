@@ -20,6 +20,7 @@
     "test:unit": "node --import tsx --test tests/*.test.ts",
     "test:integration": "TSX_TSCONFIG_PATH=web/tsconfig.json node --import tsx --test web/server.test.ts web/comments.test.ts web/landingBrowser.test.ts",
     "test:plugins": "npm run test:opencode-plugin && npm run test:pi-extension && npm run test:cursor-plugin",
+    "test:terminal-protocols": "bash scripts/test-terminal-protocols.sh",
     "test:rust": "cargo test --workspace --manifest-path src-tauri/Cargo.toml",
     "test:app-shortcuts": "node --import tsx --test tests/appShortcuts.test.ts",
     "test:terminal-attention": "node --import tsx --test tests/terminalAttention.test.ts",

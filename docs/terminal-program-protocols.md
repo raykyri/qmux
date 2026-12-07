@@ -1,27 +1,50 @@
-# Terminal program status and resume in qmux
+# Local terminal status and session restore
 
-This design covers local PTYs. The OSC 7501 responder, OSC 7577 record store and recovery integration are pending implementation.
+## See what a program is waiting for
 
-## Status and automatic prompt dispatch
+Programs in a local qmux PTY can report OSC 7501 activity, including permission prompts, questions and sign-in requests. The sidebar and menu bar use the root record. Open the pane details to see messages, progress and individual child records. Scripts can run `qmux pane program-status <pane-id>` or call `pane.programStatus` on the control socket. Read the snapshot on a `pane.program_status` event. [Program status specification](https://www.superlogical.com/rex/docs/build/program-status)
 
-Use the current OSC 7501 root record for the pane's displayed activity. Show child records independently. Root clear restores the hook-derived display. Hooks retain session identity, turn tracking, and authority to declare the agent ready for another prompt.
+A blocked root holds automatic prompt delivery, including the default composer shortcut. An explicit manual send remains available. Hooks own the agent session, transcript, turn and readiness. A ready hook received during a block can release the queued turn once the dialog clears and the other delivery conditions hold. Without an active root report, qmux displays the hook state.
 
-A current root `blocked` record holds automatic prompt delivery. This matters when Claude displays a permission dialog while the last hook still says idle. An automatic submit queues the turn. Enqueue, unpause and typing-clear must all recheck the hold when claiming a turn for delivery. Keep the turn in the queue without writing prompt bytes or Return to the PTY. When the block goes away, the existing dispatch rules still apply. OSC `done`, `idle`, and `clear` cannot authorize a send. A ready hook with all holds cleared can release the queued turn once.
+The PTY reader handles a capability probe before a subsequent DA1 query reaches the renderer. A reply stays with the PTY that sent the probe. Startup history is display-only. Bash and Zsh prompt markers clear transient working and blocked records. The table holds up to 256 records, evicting the least recently updated. Children can survive an eviction and inherit the nearest surviving ancestor's app. Explicit clear removes the addressed subtree.
 
-Apply the 256-record cap by evicting the least recently updated record, including when it is the root. Eviction removes one record. Descendants survive and resolve their effective `app` from the nearest surviving ancestor. Explicit subtree clear removes descendants even when the named ancestor has already been evicted. [OSC 7501 specification](https://www.superlogical.com/rex/docs/build/program-status)
+## Resume a program after restarting qmux
 
-## Probe replies across PTY replacement
+Local shell and agent PTYs get a new `OSC7577_TOKEN` on each launch. A program can use it to authenticate its restore command. qmux checks the owner process, terminal, timestamp, executable, arguments and directory before keeping a record. It writes accepted commands to a private cache under the workspace's `.qmux/program-resume` directory. The pane details and `qmux pane program-resume-records <pane-id>` expose a redacted summary. Socket clients can call `pane.programResumeRecords` and refresh on `pane.program_resume_changed`. [Program resume specification](https://www.superlogical.com/rex/docs/build/program-resume)
 
-Capture the ordered input writer and PTY generation when the live reader starts. Handle a complete 7501 probe before forwarding a following DA1 to the renderer. Consume the probe so there is one responder. Buffered history and replay produce no replies.
+During restart, qmux selects at most one foreground command. It prefers an eligible ancestor over its descendant. Adapter-managed panes prefer the validated record and can fall back to the existing adapter session hint. An owner-specific refusal can suppress a fallback. The user's Bash or Zsh runs its startup files and starts a one-time restore helper. The helper passes the validated arguments directly to the executable. A failed launch leaves the shell available. Remote and tmux panes continue to use their existing recovery paths.
 
-A replacement process can reuse the same pane ID. Retire the original reader's partial frames and queued replies with its PTY. If the original writer disappears, discard its pending reply. A lookup by pane ID at that point could deliver protocol bytes as keyboard input to the new foreground program. The replacement reader negotiates independently.
+The built-in policies cover interactive restore forms for Claude, Codex, Pi, OpenCode, Grok, Cursor, Devin, Muse and Antigravity. Acceptance depends on the installed executable and the exact arguments. Other programs need an explicit rule. On macOS, qmux can also emit a Claude resume report from its SessionStart hook for supported local launches. This setting is independent of consuming native reports.
 
-## One resume decision per pane
+### Configuration
 
-Enable a fresh OSC 7577 token by default for eligible local shell panes. Use built-in trust rules for supported agents and opt-in rules for other programs. Adapter consumption also defaults to preferring validated, trusted 7577 records. Adapter emission for interoperability is independently configurable.
+Set `adapters.programResume` in the qmux configuration. These are the default settings.
 
-Both shell-pane and managed-agent recovery consult the same selection step before launching anything. For the owner being restored, prefer the validated record, then use an eligible adapter fallback if the record is unavailable. Honor owner-specific clears and policy refusals, including when selecting a fallback. Consume the competing candidates for that recovery attempt and launch once. A failed launch must not trigger a second command from the other source.
+```json
+{
+  "enabled": true,
+  "preferValidated": true,
+  "emit": false,
+  "disabledAdapters": [],
+  "piProfileDirs": [],
+  "customRules": []
+}
+```
 
-When the selected program is a managed agent, preserve its existing qmux agent ID, supervision and credential handling. Preserve trusted restrictions in the selected argv. A Pi started with `--no-extensions` must retain that restriction when both a validated report and a session-only adapter hint exist. Rebind the accepted record to the new foreground process so that exiting it retires the record while its parent shell remains open. [OSC 7577 specification](https://www.superlogical.com/rex/docs/build/program-resume)
+Set `enabled` to false to use existing adapter recovery without advertising OSC 7577. Set `preferValidated` to false to prefer adapter recovery for managed agents while consuming eligible reports for other shell jobs. Entries in `disabledAdapters` turn off the corresponding built-in rule. A refusal for the bound owner can suppress its session fallback. Set `emit` to true to enable Claude hook reporting. Use `piProfileDirs` for additional trusted absolute Pi profile directories. Profiles can load extensions. Each custom rule specifies an absolute executable and literal arguments, optionally scoped to a directory. This example enables lazygit within one directory tree.
 
-The [PTY acceptance suite](../src-tauri/src/pty/tests/program_protocols.rs) covers these decisions and the record lifetime, malformed input and PTY replacement cases.
+```json
+{
+  "customRules": [
+    {
+      "executable": "/opt/homebrew/bin/lazygit",
+      "args": [],
+      "directory": "/Users/me/Code"
+    }
+  ]
+}
+```
+
+## Verification
+
+Run `npm run test:terminal-protocols` to build the native test program and exercise the reader, queue, store and restart paths. To include a real Claude startup, set `QMUX_PROTOCOL_TEST_CLAUDE` to the absolute path of the installed binary. This test opens a disposable PTY and leaves the folder-trust question unanswered. It simulates the renderer's DA1 reply and checks Claude's capability log and qmux's live record.

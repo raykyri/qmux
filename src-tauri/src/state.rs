@@ -340,6 +340,7 @@ pub struct ComposerSnapshot {
 }
 
 struct AppStateInner {
+    restore_handoffs: crate::recovery::RestoreHandoffs,
     program_resume: crate::program_resume::ResumeStore,
     resume_monitor: std::sync::Once,
     config: QmuxConfig,
@@ -482,6 +483,8 @@ pub struct ShellAgentJobInfo {
     pub agent_id: String,
     pub pane_id: String,
     pub state: ShellAgentJobState,
+    #[serde(skip)]
+    pub(crate) restored_by_helper: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -671,6 +674,7 @@ struct Model {
 /// `codex resume <id>`) into the new shell. Transient: never persisted.
 #[derive(Clone, Debug)]
 pub struct ShellAgentResume {
+    pub agent_id: String,
     pub adapter: String,
     pub session_id: String,
     /// The agent's original launch directory. Claude/Codex scope sessions by project
@@ -2166,9 +2170,14 @@ pub enum PaneStatus {
 }
 
 impl AppState {
+    pub(crate) fn restore_handoffs(&self) -> &crate::recovery::RestoreHandoffs {
+        &self.inner.restore_handoffs
+    }
+
     pub fn new(config: QmuxConfig) -> Self {
         Self {
             inner: Arc::new(AppStateInner {
+                restore_handoffs: Default::default(),
                 program_resume: Default::default(),
                 resume_monitor: std::sync::Once::new(),
                 config,
@@ -2227,6 +2236,7 @@ impl AppState {
             agent_id,
             pane_id,
             state: ShellAgentJobState::Foreground,
+            restored_by_helper: false,
         };
         let mut jobs = self
             .inner
@@ -2243,6 +2253,25 @@ impl AppState {
             },
         );
         Ok(info)
+    }
+
+    pub(crate) fn mark_restored_shell_job(
+        &self,
+        job_id: &str,
+        agent_id: &str,
+        pane_id: &str,
+    ) -> Result<(), String> {
+        let mut jobs = self
+            .inner
+            .shell_agent_jobs
+            .lock()
+            .map_err(|_| "shell job lock poisoned")?;
+        let job = jobs
+            .get_mut(job_id)
+            .filter(|job| job.info.agent_id == agent_id && job.info.pane_id == pane_id)
+            .ok_or("restored shell job no longer active")?;
+        job.info.restored_by_helper = true;
+        Ok(())
     }
 
     pub fn list_shell_agent_jobs(&self) -> Result<Vec<ShellAgentJobInfo>, String> {
@@ -3026,6 +3055,11 @@ impl AppState {
                     // recoverable, before clearing the now-stale binding.
                     if let Some(resume) = shell_agent_resume(&agent) {
                         model.shell_agent_resumes.insert(pane_id.clone(), resume);
+                    }
+                    // Recovery also needs the bound identity when the agent has no
+                    // legacy session hint, but the program reported its own argv.
+                    if let Some(pane) = persisted.panes.iter_mut().find(|pane| pane.id == pane_id) {
+                        pane.agent_id = Some(agent.id.clone());
                     }
                     agent.pane_id = None;
                     agent.status = AgentStatus::Idle;
@@ -7947,6 +7981,33 @@ impl AppState {
         Ok(info)
     }
 
+    pub(crate) fn finish_restored_agent_job(&self, pane_id: &str, agent_id: &str) {
+        let Ok(mut model) = self.inner.model.lock() else {
+            return;
+        };
+        let Some(pane) = model.panes.get_mut(pane_id) else {
+            return;
+        };
+        if !pane.info.recovered
+            || !matches!(pane.info.kind, PaneKind::Agent)
+            || pane.info.agent_id.as_deref() != Some(agent_id)
+        {
+            return;
+        }
+        // The first-prompt helper returned to its persistent shell. Persist the
+        // remaining process so a second restart cannot revive the departed agent.
+        pane.info.kind = PaneKind::Shell;
+        pane.info.agent_id = None;
+        drop(model);
+        self.persist();
+        self.emit(QmuxEvent::new(
+            "pane.kind_changed",
+            Some(pane_id.into()),
+            None,
+            json!({"kind":"shell"}),
+        ));
+    }
+
     pub fn set_pane_recovered(&self, pane_id: &str, recovered: bool) -> Result<(), String> {
         {
             let mut model = self
@@ -7997,6 +8058,7 @@ fn shell_agent_resume(agent: &AgentInfo) -> Option<ShellAgentResume> {
         return None;
     }
     Some(ShellAgentResume {
+        agent_id: agent.id.clone(),
         adapter: agent.adapter.clone(),
         session_id: session_id.to_string(),
         cwd: agent.worktree_dir.clone(),

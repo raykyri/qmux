@@ -11,6 +11,18 @@ use std::process::{Child, Command, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub(crate) const LOCAL_RESUME_ENV: [&str; 3] = [
+    "OSC7577_TOKEN",
+    "QMUX_RESTORE_TICKET",
+    "QMUX_RESTORE_AGENT_ID",
+];
+
+pub(crate) fn scrub_local_resume_env(command: &mut Command) {
+    for key in LOCAL_RESUME_ENV {
+        command.env_remove(key);
+    }
+}
+
 pub(crate) const BATCH_TIMEOUT: Duration = Duration::from_secs(55);
 
 pub(crate) fn output(
@@ -81,8 +93,8 @@ pub(crate) fn output_with_timeout(
         return Err("recovery superseded".into());
     }
     let deadline = Instant::now() + timeout;
+    scrub_local_resume_env(&mut command);
     command
-        .env_remove("OSC7577_TOKEN")
         .process_group(0)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -167,6 +179,18 @@ mod tests {
         let mut command = Command::new("/bin/sh");
         command.args(["-c", script]);
         command
+    }
+
+    #[test]
+    fn helpers_strip_local_resume_environment() {
+        let mut command = Command::new("/usr/bin/env");
+        command.env_clear().env("KEEP_REMOTE_ENV", "ok");
+        for key in LOCAL_RESUME_ENV {
+            command.env(key, "local-only");
+        }
+        let result = output(command, None, "inspect helper environment").unwrap();
+        assert!(result.status.success());
+        assert_eq!(result.stdout, b"KEEP_REMOTE_ENV=ok\n");
     }
 
     #[test]

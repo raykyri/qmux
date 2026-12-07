@@ -5,7 +5,10 @@
 //! the app — a remote box reached over ssh — can still service hooks, cwd
 //! reporting, and forks once a transport exists.
 
+#[cfg(target_os = "macos")]
+mod claude_program_resume;
 mod cursor;
+mod exec_restore;
 pub mod file_fetch;
 mod hook_delivery;
 mod mcp;
@@ -92,6 +95,7 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
     let mut args = remaining.into_iter();
 
     match command.as_str() {
+        "exec-restore" => exec_restore::run(args.collect()).map(|()| true),
         "--hook-delivery-version" => {
             println!("1");
             Ok(true)
@@ -141,6 +145,16 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
                 .read_to_string(&mut stdin)
                 .map_err(|err| format!("failed to read stdin: {err}"))?;
             let mut payload = parse_payload(&stdin);
+            #[cfg(target_os = "macos")]
+            if event == "SessionStart"
+                && args.next().as_deref() == Some("--emit-claude-program-resume")
+            {
+                if let (Some(binary), Some(node), Some(settings), Some(plugin)) =
+                    (args.next(), args.next(), args.next(), args.next())
+                {
+                    claude_program_resume::emit(&binary, &node, &settings, &plugin, &payload);
+                }
+            }
             add_transcript_path(
                 &mut payload,
                 env::var("QMUX_TRANSCRIPT_PATH").ok().as_deref(),

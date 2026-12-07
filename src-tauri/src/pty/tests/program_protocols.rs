@@ -1,6 +1,5 @@
-//! Opt-in PTY, dispatch and recovery acceptance tests. From src-tauri run
-//! `cargo build -p qmux --bin qmux && cargo build -p qmux-cli --example program_protocol_fixture`
-//! `cargo test --bin qmux program_protocols -- --ignored`
+//! Run the deterministic PTY suite with `npm run test:terminal-protocols`.
+//! Set QMUX_PROTOCOL_TEST_CLAUDE to an absolute path to also exercise a real Claude startup.
 use super::*;
 use crate::control::handle_call;
 use serde_json::{Value, json};
@@ -9,6 +8,22 @@ use std::sync::mpsc::{self, Receiver, Sender};
 const SESSION: &str = "a6802199-84ab-4591-8085-5c51128fb235";
 const STATUS: &str = "pane.programStatus";
 const RESUME: &str = "pane.programResumeRecords";
+
+// Parallel test workers create shell homes and socket workspaces in the same
+// temp directory. macOS wall-clock timestamps can coincide across processes.
+fn protocol_workspace() -> PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    loop {
+        let mut nonce = [0; 8];
+        getrandom::getrandom(&mut nonce).unwrap();
+        let dir = env::temp_dir().join(format!("qmux-proto-{:016x}", u64::from_ne_bytes(nonce)));
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => return dir,
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => panic!("create protocol test workspace: {err}"),
+        }
+    }
+}
 
 struct Pane {
     state: AppState,
@@ -24,8 +39,11 @@ impl Pane {
     }
 
     fn launch(extra_args: &[&str]) -> Self {
-        let root = temp_workspace();
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        Self::launch_with_kind(extra_args, PaneKind::Shell)
+    }
+
+    fn launch_with_kind(extra_args: &[&str], kind: PaneKind) -> Self {
+        let root = protocol_workspace();
         let program = root.join("pi");
         let profile = env::current_exe().unwrap();
         let fixture = profile
@@ -79,6 +97,19 @@ impl Pane {
         ];
         spec.args
             .extend(extra_args.iter().map(|arg| arg.to_string()));
+        if matches!(kind, PaneKind::Agent) {
+            let mut agent = sample_remote_agent(&spec.group_id);
+            agent.id = "dedicated-fixture".into();
+            agent.adapter = "pi".into();
+            agent.pane_id = Some(id.clone());
+            agent.worktree_dir = root.to_str().unwrap().into();
+            agent.session_id = Some(SESSION.into());
+            agent.status = AgentStatus::Idle;
+            spec.kind = kind;
+            spec.agent_id = Some(agent.id.clone());
+            spec.envs.retain(|(key, _)| key != "QMUX_USER_TOKEN");
+            state.insert_agent(agent).unwrap();
+        }
         spec.support_files.clear();
         spec.support_file_fallback = None;
         spawn_pty(&state, spec).unwrap();
@@ -224,7 +255,7 @@ fn malformed_child_clear_cannot_clear_the_root() {
 }
 
 #[test]
-#[ignore = "OSC 7577 resume records are not implemented yet"]
+#[ignore = "requires the native program_protocol_fixture example"]
 fn cleared_owner_rejects_older_reports_and_accepts_same_second_updates() {
     let mut p = Pane::new();
     let t = now() - 5;
@@ -240,7 +271,7 @@ fn cleared_owner_rejects_older_reports_and_accepts_same_second_updates() {
 }
 
 #[test]
-#[ignore = "OSC 7501 and 7577 record snapshots are not implemented yet"]
+#[ignore = "requires the native program_protocol_fixture example"]
 fn prompt_and_full_reset_have_distinct_status_and_resume_lifetimes() {
     let mut p = Pane::new();
     p.send(json!({"resume": [{"time": now(), "clear": false}]}));
@@ -314,7 +345,7 @@ fn eviction_preserves_children_and_recomputes_inherited_app() {
 }
 
 #[test]
-#[ignore = "OSC 7577 recovery is not implemented yet"]
+#[ignore = "requires the native fixture and a private local control socket"]
 fn resumed_job_exit_does_not_relaunch_it_on_a_second_restart() {
     if run_in_isolated_home() {
         return;
@@ -357,12 +388,121 @@ fn resumed_job_exit_does_not_relaunch_it_on_a_second_restart() {
     assert!(p.records(RESUME).is_empty());
 }
 
+#[test]
+#[ignore = "requires the native fixture and a private local control socket"]
+fn dedicated_resume_retires_its_adapter_hint_when_the_job_exits() {
+    if run_in_isolated_home() {
+        return;
+    }
+    let mut p = Pane::launch_with_kind(&["--no-extensions"], PaneKind::Agent);
+    p.send(json!({"resume":[{"time":now(),"clear":false}]}));
+    p.restart();
+    let launches = p.root.join("launches");
+    wait_until("restored dedicated agent", || {
+        fs::read_to_string(&launches).unwrap().lines().count() == 2
+    });
+    assert_eq!(
+        p.state.agent_by_pane(&p.id).unwrap().unwrap().id,
+        "dedicated-fixture"
+    );
+    p.write(r#"{"exit":true}"#);
+    wait_until("the dedicated shell to survive the retired job", || {
+        p.state.list_panes().unwrap().iter().any(|pane| {
+            pane.id == p.id && matches!(pane.kind, PaneKind::Shell) && pane.agent_id.is_none()
+        }) && p.state.agent_by_pane(&p.id).unwrap().is_none()
+            && p.records(RESUME).is_empty()
+    });
+    p.restart();
+    p.write("printf '%s%s\\n' dedicated-shell- ready");
+    p.wait_output("dedicated-shell-ready");
+    assert_eq!(fs::read_to_string(launches).unwrap().lines().count(), 2);
+}
+
+#[test]
+#[ignore = "requires the native fixture and a private local control socket"]
+fn corrupt_resume_cache_reopens_a_usable_shell() {
+    if run_in_isolated_home() {
+        return;
+    }
+    let mut p = Pane::new();
+    p.send(json!({"resume":[{"time":now(),"clear":false}]}));
+    assert_eq!(p.records(RESUME).len(), 1);
+    let cache = fs::read_dir(p.root.join(".qmux/program-resume"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(cache, b"{").unwrap();
+    p.restart();
+    p.write("printf '%s%s\\n' safe-shell- ready");
+    p.wait_output("safe-shell-ready");
+    assert!(p.records(RESUME).is_empty());
+    assert_eq!(
+        fs::read_to_string(p.root.join("launches"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[ignore = "requires the native fixture and a private local control socket"]
+fn failed_exec_returns_to_shell_without_rearming_record() {
+    if run_in_isolated_home() {
+        return;
+    }
+    let mut p = Pane::new();
+    p.send(json!({"resume":[{"time":now(),"clear":false}]}));
+    let invalid = p.root.join("invalid-image");
+    fs::write(&invalid, [0xff, 0x00]).unwrap();
+    fs::set_permissions(&invalid, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(invalid, p.root.join("pi")).unwrap();
+    p.restart();
+    p.wait_output("restore exec failed");
+    p.write("printf '%s%s\\n' exec-failed- shell");
+    p.wait_output("exec-failed-shell");
+    let snapshot = handle_call(&p.state, &p.id, true, RESUME, json!({"id":p.id}));
+    assert_eq!(snapshot["result"]["lastDecision"], "exec_failed");
+    assert!(p.records(RESUME).is_empty());
+}
+
+#[test]
+#[ignore = "requires the native fixture and a private local control socket"]
+fn unsupported_first_prompt_integration_keeps_the_shell() {
+    if run_in_isolated_home_with_shell("/bin/sh") {
+        return;
+    }
+    let mut p = Pane::new();
+    p.send(json!({"resume":[{"time":now(),"clear":false}]}));
+    p.restart();
+    p.write("printf '%s%s\\n' ordinary-shell- ready");
+    p.wait_output("ordinary-shell-ready");
+    let snapshot = handle_call(&p.state, &p.id, true, RESUME, json!({"id":p.id}));
+    assert_eq!(
+        snapshot["result"]["lastDecision"],
+        "shell_integration_unavailable"
+    );
+    assert_eq!(
+        fs::read_to_string(p.root.join("launches"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
 fn run_in_isolated_home() -> bool {
+    run_in_isolated_home_with_shell("/bin/bash")
+}
+
+fn run_in_isolated_home_with_shell(shell: &str) -> bool {
     // Recovery reads shell startup files and tears down all pane children. Run
     // this case in a fresh test process with a private home and socket namespace.
     const WORKER: &str = "QMUX_PROTOCOL_TEST_CLI";
     if env::var_os(WORKER).is_none() {
-        let home = temp_workspace();
+        let home = protocol_workspace();
         let test_binary = env::current_exe().unwrap();
         let cli = test_binary.parent().unwrap().parent().unwrap().join("qmux");
         assert!(
@@ -376,7 +516,7 @@ fn run_in_isolated_home() -> bool {
             .env("HOME", &home)
             .env("TMPDIR", "/tmp")
             .env("PATH", "/usr/bin:/bin")
-            .env("SHELL", "/bin/bash")
+            .env("SHELL", shell)
             .env(WORKER, cli)
             .status()
             .unwrap();
@@ -389,7 +529,7 @@ fn run_in_isolated_home() -> bool {
 }
 
 #[test]
-#[ignore = "OSC 7577 recovery is not implemented yet"]
+#[ignore = "requires the native fixture and a private local control socket"]
 fn validated_resume_wins_once_when_the_same_pane_has_an_adapter_hint() {
     if run_in_isolated_home() {
         return;
@@ -521,7 +661,7 @@ struct ReaderWorkspace {
 
 impl ReaderWorkspace {
     fn new() -> Self {
-        let root = temp_workspace();
+        let root = protocol_workspace();
         let state = test_state_with_workspace(root.clone());
         let id = root.file_name().unwrap().to_str().unwrap().to_owned();
         Self { state, root, id }
@@ -638,7 +778,7 @@ fn installed_claude_negotiates_program_status_on_a_local_pty() {
         env::var_os("QMUX_PROTOCOL_TEST_CLAUDE").expect("set QMUX_PROTOCOL_TEST_CLAUDE"),
     );
     assert!(binary.is_absolute());
-    let root = temp_workspace();
+    let root = protocol_workspace();
     let home = root.join("home");
     let config = home.join(".claude");
     let work = root.join("work");

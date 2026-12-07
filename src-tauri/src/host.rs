@@ -625,7 +625,8 @@ exec "${{cli#QMUX_CLI=}}" hook-delivery-health --probe
                     .ssh_argv(&remote, Interaction::Batch)
                     .expect("a remote host always yields an ssh argv");
                 let mut command = Command::new(&argv[0]);
-                command.args(&argv[1..]).env_remove("OSC7577_TOKEN");
+                command.args(&argv[1..]);
+                crate::remote_process::scrub_local_resume_env(&mut command);
                 command
             }
         }
@@ -934,10 +935,8 @@ fn remote_pane_envs(
         // across SSH. The explicit token below belongs to the restricted remote
         // namespace and is the only control authority a remote process receives.
         if valid_env_name(key)
-            && !matches!(
-                key.as_str(),
-                "QMUX_TOKEN" | "QMUX_USER_TOKEN" | "OSC7577_TOKEN"
-            )
+            && !matches!(key.as_str(), "QMUX_TOKEN" | "QMUX_USER_TOKEN")
+            && !crate::remote_process::LOCAL_RESUME_ENV.contains(&key.as_str())
         {
             resolved.insert(key.clone(), value.clone());
         }
@@ -1031,7 +1030,9 @@ fn remote_command_line(remote: &RemoteCommand<'_>) -> String {
             // The name is not quoted — `env` requires a literal NAME=VALUE — so
             // reject anything that isn't a plain identifier rather than letting
             // it through into the command line.
-            if !valid_env_name(key) || key == "OSC7577_TOKEN" {
+            if !valid_env_name(key)
+                || crate::remote_process::LOCAL_RESUME_ENV.contains(&key.as_str())
+            {
                 continue;
             }
             parts.push(format!("{key}={}", shell_quote_arg(value)));
@@ -1290,6 +1291,14 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
                     ("QMUX_TOKEN".to_string(), "tok'en".to_string()),
                     ("AGENT_CWD".to_string(), "/a b".to_string()),
                     ("OSC7577_TOKEN".to_string(), "private-resume".to_string()),
+                    (
+                        "QMUX_RESTORE_TICKET".to_string(),
+                        "private-ticket".to_string(),
+                    ),
+                    (
+                        "QMUX_RESTORE_AGENT_ID".to_string(),
+                        "private-agent".to_string(),
+                    ),
                 ],
                 ..Default::default()
             },
@@ -1314,6 +1323,14 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
                     ("QMUX_TOKEN".to_string(), "pane-token".to_string()),
                     ("QMUX_USER_TOKEN".to_string(), "user-token".to_string()),
                     ("OSC7577_TOKEN".to_string(), "private-resume".to_string()),
+                    (
+                        "QMUX_RESTORE_TICKET".to_string(),
+                        "private-ticket".to_string(),
+                    ),
+                    (
+                        "QMUX_RESTORE_AGENT_ID".to_string(),
+                        "private-agent".to_string(),
+                    ),
                 ],
             )
             .unwrap()
@@ -1334,7 +1351,9 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
             Some("remote-token")
         );
         assert!(!envs.contains_key("QMUX_USER_TOKEN"));
-        assert!(!envs.contains_key("OSC7577_TOKEN"));
+        for key in crate::remote_process::LOCAL_RESUME_ENV {
+            assert!(!envs.contains_key(key));
+        }
     }
 
     #[test]

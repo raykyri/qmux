@@ -826,16 +826,16 @@ fn shell_agent_exec_command(
 /// queues keep lining up), reopened in its last-known cwd when that still exists,
 /// at its persisted geometry. Marked recovered so the UI can label it.
 pub fn respawn_shell_pane(state: &AppState, pane: &PaneInfo) -> Result<PaneInfo, String> {
-    // A queued resume rebinds the agent that was live in this pane at shutdown. Its
-    // session is keyed to the original launch dir (Claude/Codex scope sessions by project
-    // dir), and the resume command runs in whatever cwd this shell reopens in, so reopen
-    // there rather than the pane's last cwd — which `cd` may have moved away from since
-    // launch (`update_pane_cwd` tracks the live directory). Reopening at the drifted cwd
-    // would both fail to resolve the session and miss the agent rebind, minting a
-    // duplicate on every restart. The hint is taken (drained) either way so it can't
-    // linger and fire on a later relaunch of the same pane id; the resume only proceeds
-    // when that original dir still exists.
     let resume = state.take_shell_agent_resume(&pane.id);
+    respawn_shell_with_selection(state, pane, resume, None)
+}
+
+pub(crate) fn respawn_shell_with_selection(
+    state: &AppState,
+    pane: &PaneInfo,
+    resume: Option<ShellAgentResume>,
+    restore: Option<crate::recovery::ProgramRestore>,
+) -> Result<PaneInfo, String> {
     // A recovered shell whose last dir was deleted between sessions reopens near the
     // group's other work (its most-recently-active shell pane), else the group's
     // creation-time seed dir, else the default dir / home rather than the bare `/` a
@@ -853,15 +853,21 @@ pub fn respawn_shell_pane(state: &AppState, pane: &PaneInfo) -> Result<PaneInfo,
     let group_seed_dir = group
         .as_ref()
         .and_then(|group| group_recoverable_dir(group.remote.as_ref(), &group.dir));
-    let cwd = resume_dir
-        .clone()
+    let cwd = restore
+        .as_ref()
+        .map(|plan| plan.cwd.clone())
+        .or_else(|| resume_dir.clone())
         .or_else(|| group_recoverable_dir(group_remote, &pane.cwd))
         .or_else(|| state.group_spawn_cwd(&pane.group_id))
         .or(group_seed_dir)
         .unwrap_or_else(|| state.default_open_dir());
-    let resume_command = resume
-        .filter(|_| resume_dir.is_some())
-        .and_then(|resume| shell_resume_command(state, &resume));
+    let resume_command = if restore.is_some() {
+        Some(r#"QMUX_USER_TOKEN= "$QMUX_CLI" exec-restore; unset QMUX_RESTORE_TICKET QMUX_RESTORE_AGENT_ID"#.into())
+    } else {
+        resume
+            .filter(|_| resume_dir.is_some())
+            .and_then(|resume| shell_resume_command(state, &resume))
+    };
     let initial_size = Some(InitialPaneSize {
         cols: pane.cols,
         rows: pane.rows,
@@ -899,6 +905,39 @@ pub fn respawn_shell_pane(state: &AppState, pane: &PaneInfo) -> Result<PaneInfo,
     apply_recovered_shell_titles(&mut spec, pane);
     if spec.cwd == PathBuf::from(&pane.cwd) {
         spec.fallback_workspace = pane.active_workspace.clone();
+    }
+    if let Some(plan) = restore {
+        // The command is installed only in shells with first-prompt integration.
+        if !spec
+            .envs
+            .iter()
+            .any(|(k, v)| k == "QMUX_AGENT_FUNCTIONS" && v == "1")
+        {
+            return crate::recovery::reopen_without_program(
+                state,
+                pane,
+                plan.agent.as_ref(),
+                "shell_integration_unavailable",
+            );
+        }
+        spec.support_file_fallback = None;
+        if matches!(pane.kind, PaneKind::Agent) {
+            spec.kind = PaneKind::Agent;
+            spec.agent_id.clone_from(&pane.agent_id);
+            spec.envs.retain(|(k, _)| k != "QMUX_USER_TOKEN");
+        }
+        if let Some(agent_id) = plan.agent_id() {
+            spec.envs
+                .push(("QMUX_RESTORE_AGENT_ID".into(), agent_id.into()));
+        }
+        let ticket = state.restore_handoffs().install(&pane.id, plan)?;
+        spec.envs
+            .push(("QMUX_RESTORE_TICKET".into(), ticket.clone()));
+        let result = spawn_pty(state, spec);
+        state
+            .restore_handoffs()
+            .spawned(&pane.id, &ticket, result.is_ok());
+        return result;
     }
     spawn_pty(state, spec)
 }
@@ -3497,6 +3536,8 @@ fn scrub_inherited_qmux_context(command: &mut CommandBuilder) {
         "QMUX_WORKSPACE_ROOT",
         "QMUX_SHELL_INTEGRATION",
         "QMUX_PREPARED_AGENT_ID",
+        "QMUX_RESTORE_TICKET",
+        "QMUX_RESTORE_AGENT_ID",
         "QMUX_FORK_POINT",
         "QMUX_ROOT_SESSION_ID",
         "QMUX_AGENT_FUNCTIONS",

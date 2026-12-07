@@ -308,7 +308,7 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
       if (event.type === "pane.splits_changed" && Array.isArray(event.payload.splits)) {
         onPaneSplitsChanged?.(event.payload.splits as PaneSplitInfo[]);
       }
-      if (event.type === "pane.created" || event.type === "pane.renamed") {
+      if (event.type === "pane.created" || event.type === "pane.renamed" || event.type === "pane.kind_changed") {
         const seq = (panesRefreshSeq += 1);
         void listPanes()
           .then((latest) => {
