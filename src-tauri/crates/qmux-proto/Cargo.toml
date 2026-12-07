@@ -1,6 +1,6 @@
 [package]
 name = "qmux-proto"
-version = "0.5.1"
+version = "0.6.0"
 description = "Wire types for the qmux control protocol."
 license = "MIT"
 edition = "2024"
