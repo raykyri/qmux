@@ -6,7 +6,7 @@ use crate::events::QmuxEvent;
 use crate::pty::{PaneWriteOptions, write_pane, write_pane_detailed};
 use crate::state::{
     AgentSendSource, AgentTurnClaim, AppState, IdleAdvance, QueuedTurn, QueuedTurnDelivery,
-    SubmitWatchStatus,
+    SharedWriter, SubmitWatchStatus,
 };
 use crate::workspace::{AgentInfo, AgentStatus};
 use serde::{Deserialize, Serialize};
@@ -314,7 +314,7 @@ pub fn submit_agent_turn(
                     agent.id
                 ));
             }
-            send_direct_or_queue(state, &agent, data)
+            send_direct_or_queue(state, &agent, data, true)
         }
         SubmitAgentTurnMode::Send => {
             // Honor the pause even on an explicit send: queue the turn instead of writing
@@ -326,7 +326,7 @@ pub fn submit_agent_turn(
             if !policy.can_send(agent.status) {
                 return Err("Agent is not ready for input; queue the turn instead".to_string());
             }
-            send_direct_or_queue(state, &agent, data)
+            send_direct_or_queue(state, &agent, data, false)
         }
         SubmitAgentTurnMode::Queue => {
             // A paused agent may be idle with an empty queue; still allow queueing (the
@@ -567,7 +567,7 @@ pub fn reorder_queued_agent_turn(
 /// new panes and leave it idle, so they don't count, keeping callers'
 /// `agent.running` emissions and `sent` flags truthful.
 pub fn drain_agent_turn_queue(state: &AppState, agent_id: &str) -> Result<bool, String> {
-    drain_agent_turn_queue_with(state, agent_id, None)
+    drain_agent_turn_queue_with(state, agent_id, None, None)
 }
 
 /// Automatic drain (idle-adjacent wake triggers: typing-clear, unpause, enqueue,
@@ -579,15 +579,28 @@ pub fn drain_agent_turn_queue_when_ready(state: &AppState, agent_id: &str) -> Re
         return Ok(false);
     };
     let policy = agent_composer_policy(state, &agent)?;
-    drain_agent_turn_queue_with(state, agent_id, Some(&policy.ready_statuses))
+    drain_agent_turn_queue_with(state, agent_id, Some(&policy.ready_statuses), None)
+}
+
+pub(crate) fn drain_after_program_block(
+    state: &AppState,
+    agent_id: &str,
+    writer: &SharedWriter,
+) -> Result<bool, String> {
+    let Some(agent) = state.agent(agent_id)? else {
+        return Ok(false);
+    };
+    let policy = agent_composer_policy(state, &agent)?;
+    drain_agent_turn_queue_with(state, agent_id, Some(&policy.ready_statuses), Some(writer))
 }
 
 fn drain_agent_turn_queue_with(
     state: &AppState,
     agent_id: &str,
     ready_statuses: Option<&[AgentStatus]>,
+    deferred_writer: Option<&SharedWriter>,
 ) -> Result<bool, String> {
-    let result = drain_agent_turn_queue_inner(state, agent_id, ready_statuses)?;
+    let result = drain_agent_turn_queue_inner(state, agent_id, ready_statuses, deferred_writer)?;
     if result.completed_idle_delivery {
         // Delivery turns can resolve agents without a later Stop hook. Wake their
         // dependents through the iterative release path below rather than recursively
@@ -611,12 +624,13 @@ fn drain_agent_turn_queue_inner(
     state: &AppState,
     agent_id: &str,
     ready_statuses: Option<&[AgentStatus]>,
+    deferred_writer: Option<&SharedWriter>,
 ) -> Result<DrainAgentTurnQueueResult, String> {
     let mut completed_idle_delivery = false;
     loop {
         // Claim under the model lock so two concurrent triggers can't each pop a ready
         // turn and double-send (the agent isn't marked Running until the send below).
-        match state.claim_ready_agent_turn_gated(agent_id, ready_statuses)? {
+        match state.claim_ready_agent_turn_gated(agent_id, ready_statuses, deferred_writer)? {
             AgentTurnClaim::Ready {
                 turn,
                 pending,
@@ -1033,7 +1047,12 @@ pub fn release_waiters_for_agent(state: &AppState, target_agent_id: &str) -> Res
             if !policy.can_send(source.status) {
                 continue;
             }
-            match drain_agent_turn_queue_inner(state, &source.id, Some(&policy.ready_statuses)) {
+            match drain_agent_turn_queue_inner(
+                state,
+                &source.id,
+                Some(&policy.ready_statuses),
+                None,
+            ) {
                 Ok(result) => {
                     if result.source_running {
                         drained_count += 1;
@@ -1919,8 +1938,9 @@ fn send_direct_or_queue(
     state: &AppState,
     agent: &AgentInfo,
     data: String,
+    automatic: bool,
 ) -> Result<SubmitAgentTurnResult, String> {
-    if !state.begin_direct_send(&agent.id)? {
+    if !state.begin_direct_send(&agent.id, automatic)? {
         let turn = QueuedTurn::new(data);
         let queued = queue_agent_turn_after_direct_contention(state, agent, turn.clone())?;
         // The owner may have completed between the failed reservation and the
@@ -3546,7 +3566,7 @@ mod tests {
         state.set_agent_paused("agent-1", true).unwrap();
         assert!(matches!(
             state
-                .claim_ready_agent_turn_gated("agent-1", Some(&ready))
+                .claim_ready_agent_turn_gated("agent-1", Some(&ready), None)
                 .unwrap(),
             AgentTurnClaim::Idle
         ));
@@ -3555,7 +3575,7 @@ mod tests {
         state.set_agent_typing("agent-1", true).unwrap();
         assert!(matches!(
             state
-                .claim_ready_agent_turn_gated("agent-1", Some(&ready))
+                .claim_ready_agent_turn_gated("agent-1", Some(&ready), None)
                 .unwrap(),
             AgentTurnClaim::Idle
         ));
@@ -3566,7 +3586,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             state
-                .claim_ready_agent_turn_gated("agent-1", Some(&ready))
+                .claim_ready_agent_turn_gated("agent-1", Some(&ready), None)
                 .unwrap(),
             AgentTurnClaim::Idle
         ));
@@ -3577,6 +3597,56 @@ mod tests {
             state.claim_ready_agent_turn("agent-1").unwrap(),
             AgentTurnClaim::Ready { .. }
         ));
+    }
+
+    #[test]
+    fn ready_hook_during_program_block_resumes_on_clear() {
+        use crate::pty::program_protocol::{StatusAction, StatusRecord};
+        let state = test_state();
+        let pane_id = "blocked-pane";
+        let agent_id = "blocked-agent";
+        state
+            .insert_agent(sample_agent_with_id(
+                agent_id,
+                AgentStatus::Running,
+                Some(pane_id),
+            ))
+            .unwrap();
+        state
+            .insert_pane(sample_pane_runtime(pane_id, Some(agent_id)))
+            .unwrap();
+        let writer = state.pane_writer(pane_id).unwrap().unwrap();
+        state.apply_program_status(
+            pane_id,
+            &writer,
+            StatusAction::Set(StatusRecord {
+                id: String::new(),
+                state: "blocked".into(),
+                kind: Some("permission".into()),
+                progress: None,
+                app: None,
+                title: None,
+                msg: None,
+            }),
+        );
+        state
+            .enqueue_agent_turn(agent_id, "after approval".into())
+            .unwrap();
+        assert!(matches!(
+            advance_after_idle(&state, agent_id).unwrap(),
+            IdleResolution::Idle
+        ));
+        assert_eq!(state.agent_queued_turns(agent_id).unwrap().len(), 1);
+        state.apply_program_status(pane_id, &writer, StatusAction::Clear(String::new()));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while state.agent(agent_id).unwrap().unwrap().status != AgentStatus::Running {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "ready hook did not release the held turn"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(state.agent_queued_turns(agent_id).unwrap().is_empty());
     }
 
     #[test]
@@ -3661,7 +3731,7 @@ mod tests {
             state.claim_ready_agent_turn("source").unwrap(),
             AgentTurnClaim::Idle
         ));
-        assert!(!state.begin_direct_send("source").unwrap());
+        assert!(!state.begin_direct_send("source", false).unwrap());
 
         // A distinct child identity alone is still too early: the adapter has not
         // confirmed that it accepted the launch prompt and finished loading context.
@@ -4003,7 +4073,7 @@ mod tests {
         assert!(state.agent_fork_barrier_active("source").unwrap());
         assert!(state.finish_agent_fork_dispatch("source").unwrap().ready);
         assert!(!state.agent_fork_barrier_active("source").unwrap());
-        assert!(state.begin_direct_send("source").unwrap());
+        assert!(state.begin_direct_send("source", false).unwrap());
     }
 
     #[test]
@@ -4190,7 +4260,7 @@ mod tests {
         assert!(state.agent_fork_barrier_active("source").unwrap());
         assert!(state.finish_agent_fork_dispatch("source").unwrap().ready);
         assert!(!state.agent_fork_barrier_active("source").unwrap());
-        assert!(state.begin_direct_send("source").unwrap());
+        assert!(state.begin_direct_send("source", false).unwrap());
     }
 
     #[test]
@@ -4297,7 +4367,7 @@ mod tests {
             state.claim_ready_agent_turn("source").unwrap(),
             AgentTurnClaim::Ready { .. }
         ));
-        assert!(!state.begin_direct_send("source").unwrap());
+        assert!(!state.begin_direct_send("source", false).unwrap());
         state
             .enqueue_agent_queued_turn_after_direct_contention(
                 "source",

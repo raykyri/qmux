@@ -462,7 +462,6 @@ export default function NativeInput({
     submitShortcutWouldTargetSend,
     submitShortcutWouldTargetQueue,
   } = deriveComposerGating(composerPolicy, agent.status, queuedTurns.length, submitting);
-  const hasQueuedTurns = queuedTurns.length > 0;
   const hasSubmitValue = value.trim().length > 0;
   const sendDisabled = submitting || !canSend || !hasSubmitValue;
   // Delivery to a brand-new session only needs an adapter, which every agent has,
@@ -491,8 +490,6 @@ export default function NativeInput({
     (slashMatches.length > 0 || savedPromptsLoading || savedPromptsError !== null) &&
     slashDismissedValue !== value;
   const waitDisabled = submitting || agent.status === "failed" || !hasSubmitValue;
-  const submitShortcutTargetsSend = submitShortcutWouldTargetSend && hasSubmitValue;
-  const submitShortcutTargetsQueue = submitShortcutWouldTargetQueue && hasSubmitValue;
   const permissionActions = awaitingPermission ? composerPolicy.permissionActions : [];
   const recentMessages = recentByAgent[agent.id] ?? [];
 
@@ -695,6 +692,16 @@ export default function NativeInput({
     replaceComposerValue(completeSavedPromptSlashCommand(value, match.prompt));
   }
 
+  function submitDefault() {
+    if (parsedSlashCommand.kind !== "none") {
+      void submitTurn(value, slashCanQueue ? "queue" : "send");
+    } else if (submitShortcutWouldTargetSend || submitShortcutWouldTargetQueue) {
+      // The local affordance follows hooks. The backend also checks live PTY
+      // dialog state when reserving the writer for a default submission.
+      void submitTurn(value, "auto");
+    }
+  }
+
   async function submitTurn(text: string, mode: SubmitAgentTurnMode) {
     if (submitting) {
       return;
@@ -759,7 +766,8 @@ export default function NativeInput({
     try {
       const result = await submitAgentTurn(agent.id, trimmed, mode);
       onQueueChange(agent.id, result.queuedTurns);
-      onTurnSubmitted(agent.id, trimmed, mode);
+      const deliveredMode = mode === "auto" ? (result.queued ? "queue" : "send") : mode;
+      onTurnSubmitted(agent.id, trimmed, deliveredMode);
       recordRecentMessage(trimmed);
       clearSubmittedDraft(agent.id, submittedDraft);
       // Return focus to the composer once it clears. Deferred to the next frame
@@ -1228,15 +1236,7 @@ export default function NativeInput({
       className="native-input"
       onSubmit={(event) => {
         event.preventDefault();
-        if (parsedSlashCommand.kind !== "none") {
-          void submitTurn(value, slashCanQueue ? "queue" : "send");
-        } else if (hasQueuedTurns && canAppendQueue) {
-          void submitTurn(value, "queue");
-        } else if (canSend) {
-          void submitTurn(value, "send");
-        } else if (canAppendQueue) {
-          void submitTurn(value, "queue");
-        }
+        submitDefault();
       }}
     >
       {queuedTurns.length > 0 ? (
@@ -1440,12 +1440,8 @@ export default function NativeInput({
                   return;
                 }
                 completeSlashMatch(match);
-              } else if (parsedSlashCommand.kind !== "none") {
-                void submitTurn(value, slashCanQueue ? "queue" : "send");
-              } else if (submitShortcutTargetsSend) {
-                void submitTurn(value, "send");
-              } else if (submitShortcutTargetsQueue) {
-                void submitTurn(value, "queue");
+              } else {
+                submitDefault();
               }
               return;
             }

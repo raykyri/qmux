@@ -275,6 +275,21 @@ test("A → B → A across summons cannot revive the first A refresh", async () 
   assert.equal(selected(), "global-task-launcher-option-a");
 });
 
+test("the default submit shortcut asks the backend to check live dialog holds", async () => {
+  await mount();
+  await snapshot(0, "Idle");
+  await type("After approval");
+  const input = container.querySelector("textarea")!;
+  await act(() => {
+    input.dispatchEvent(new dom.window.KeyboardEvent("keydown", {
+      key: "Enter", metaKey: true, bubbles: true, cancelable: true,
+    }));
+  });
+  const [request] = requests("agent_submit_turn");
+  assert.deepEqual(request.args.request, { agentId: "a", data: "After approval", mode: "auto" });
+  await act(() => request.resolve({ queued: true, pendingTurns: 1, queuedTurns: [{ text: "After approval" }] }));
+});
+
 test("late refresh success and failure cannot clear or replace a newer send error", async () => {
   await mount();
   await snapshot(0, "Initial");
@@ -283,6 +298,9 @@ test("late refresh success and failure cannot clear or replace a newer send erro
   await type("Send this");
   const send = [...container.querySelectorAll("button")].find((button) => button.querySelector("span")?.textContent === "Send")!;
   await act(() => send.click());
+  assert.deepEqual(requests("agent_submit_turn")[0].args.request, {
+    agentId: "a", data: "Send this", mode: "send",
+  });
   await act(() => requests("agent_submit_turn")[0].reject(new Error("delivery failed")));
   assert.equal(alertText(), "delivery failed");
   await queues(refresh);

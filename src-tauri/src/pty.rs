@@ -1,3 +1,5 @@
+pub(crate) mod program_protocol;
+
 use crate::adapters::{ShellCommandIntegration, adapter_registry};
 use crate::events::QmuxEvent;
 use crate::host::Host;
@@ -176,9 +178,14 @@ enum NativeInputMessage {
     Flush(std::sync::mpsc::SyncSender<Result<u64, String>>),
 }
 
-static NATIVE_INPUT_SENDERS: std::sync::LazyLock<
-    Mutex<HashMap<String, std::sync::mpsc::Sender<NativeInputMessage>>>,
-> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+#[derive(Clone)]
+struct NativeInput {
+    writer: std::sync::Weak<Mutex<Box<dyn Write + Send>>>,
+    sender: std::sync::mpsc::Sender<NativeInputMessage>,
+}
+
+static NATIVE_INPUT_SENDERS: LazyLock<Mutex<HashMap<String, NativeInput>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -1426,6 +1433,7 @@ fi
 if [ -n "${{QMUX_PANE_ID:-}}" ]; then
   __qmux_initial_cwd_report=1
   __qmux_report_cwd() {{
+    builtin printf '\033]133;A\007'
     {cli} cwd ${{__qmux_initial_cwd_report:+--initial}} >/dev/null 2>&1
     unset __qmux_initial_cwd_report
   }}
@@ -1472,6 +1480,7 @@ fi"#
 if [ -n "${{QMUX_PANE_ID:-}}" ]; then
   __qmux_initial_cwd_report=1
   __qmux_report_cwd() {{
+    builtin printf '\033]133;A\007'
     {cli} cwd ${{__qmux_initial_cwd_report:+--initial}} >/dev/null 2>&1
     unset __qmux_initial_cwd_report
   }}
@@ -4146,7 +4155,7 @@ pub fn write_native_host_input(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(pane_id)
-        .cloned();
+        .map(|input| input.sender.clone());
     let bytes = match sender {
         Some(sender) => match sender.send(NativeInputMessage::Data(bytes)) {
             Ok(()) => return Ok(()),
@@ -4179,7 +4188,7 @@ fn write_acknowledged_native_host_input(pane_id: &str, bytes: &[u8]) -> Result<(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(pane_id)
-        .cloned()
+        .map(|input| input.sender.clone())
         .ok_or_else(|| format!("native input writer for pane {pane_id} is unavailable"))?;
     let (acknowledge, result) = std::sync::mpsc::sync_channel(0);
     sender
@@ -4203,7 +4212,7 @@ fn flush_native_host_input(pane_id: &str) -> Result<u64, String> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(pane_id)
-        .cloned()
+        .map(|input| input.sender.clone())
         .ok_or_else(|| format!("native input writer for pane {pane_id} is unavailable"))?;
     let (acknowledge, result) = std::sync::mpsc::sync_channel(0);
     sender
@@ -4217,11 +4226,14 @@ fn flush_native_host_input(pane_id: &str) -> Result<u64, String> {
 /// Registers a native pane's input writer thread, replacing (and thereby
 /// shutting down) any stale thread left by a reused pane id.
 fn register_native_input_writer(pane_id: &str, writer: SharedWriter) {
-    let sender = start_native_input_writer(pane_id.to_string(), writer);
+    let input = NativeInput {
+        writer: Arc::downgrade(&writer),
+        sender: start_native_input_writer(pane_id.to_string(), writer),
+    };
     NATIVE_INPUT_SENDERS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(pane_id.to_string(), sender);
+        .insert(pane_id.to_string(), input);
 }
 
 /// Drops the pane's persistent sender so its writer thread drains what is
@@ -4654,6 +4666,34 @@ fn start_reader_thread(
     native_surface: bool,
     remote: Option<RemoteReaderContext>,
 ) {
+    let lifecycle = state.pane_lifecycle_gate(&pane_id);
+    let startup_guard = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+    let child = if remote.is_none() {
+        if !state
+            .pane_backlog(&pane_id)
+            .ok()
+            .flatten()
+            .is_some_and(|current| Arc::ptr_eq(&backlog, &current))
+        {
+            return;
+        }
+        state.pane_child(&pane_id).ok().flatten()
+    } else {
+        None
+    };
+    let local_writer = remote
+        .is_none()
+        .then(|| state.local_reader_writer(&pane_id, &backlog))
+        .flatten();
+    let ordered_input = local_writer.as_ref().and_then(|writer| {
+        NATIVE_INPUT_SENDERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&pane_id)
+            .filter(|entry| entry.writer.ptr_eq(&Arc::downgrade(writer)))
+            .map(|entry| entry.sender.clone())
+    });
+    drop(startup_guard);
     thread::spawn(move || {
         // 64KB per read: every chunk pays fixed costs beyond the syscall — the
         // durable scrollback append and, for native surfaces, the FFI handoff
@@ -4664,6 +4704,7 @@ fn start_reader_thread(
         let mut handshake = RemoteClientHandshake::default();
         let mut startup_terminal_queries = StartupTerminalQueries::default();
         let mut first_output = true;
+        let mut framer = program_protocol::Framer::default();
         loop {
             match reader.read(&mut buffer) {
                 Ok(0) => break,
@@ -4681,6 +4722,49 @@ fn start_reader_thread(
                         filtered.as_slice()
                     } else {
                         &buffer[..count]
+                    };
+                    // A replacement may already own the surface and its input
+                    // queue while the old OS reader still drains buffered data.
+                    if local_writer.is_some()
+                        && state.local_reader_writer(&pane_id, &backlog).is_none()
+                    {
+                        continue;
+                    }
+                    let protocol_output;
+                    let chunk = if let Some(writer) = local_writer.as_ref() {
+                        let mut status_changed = false;
+                        protocol_output = framer.feed(chunk, |event| {
+                            use program_protocol::Event;
+                            let reply = match event {
+                                Event::Probe => Some(program_protocol::STATUS_REPLY.to_vec()),
+                                Event::Resume(_) => None,
+                                Event::Status(action) => {
+                                    status_changed |=
+                                        state.apply_program_status(&pane_id, writer, action);
+                                    None
+                                }
+                            };
+                            if let Some(bytes) = reply
+                                && state.local_reader_writer(&pane_id, &backlog).is_some()
+                            {
+                                if let Some(input) = &ordered_input {
+                                    let _ = input.send(NativeInputMessage::Data(bytes));
+                                } else if !native_surface && let Ok(mut output) = writer.lock() {
+                                    let _ = output.write_all(&bytes).and_then(|()| output.flush());
+                                }
+                            }
+                        });
+                        if status_changed {
+                            state.emit(QmuxEvent::new(
+                                "pane.program_status",
+                                Some(pane_id.clone()),
+                                None,
+                                serde_json::json!({}),
+                            ));
+                        }
+                        protocol_output.as_ref()
+                    } else {
+                        chunk
                     };
                     if chunk.is_empty() {
                         continue;
@@ -4746,6 +4830,10 @@ fn start_reader_thread(
         // for the life of the qmux process, and report its real exit code rather
         // than a blanket `None`. A pane killed via `kill_pane` is already reaped and
         // removed there, so this returns None and emits the exit with no code.
+        // Retire a local generation under the same pane-specific gate used by
+        // insertion. Reap the captured child before taking the gate: a caller
+        // can replace a pane while the old process is finishing.
+        let _generation_guard;
         let exit_code = if let Some(remote) = remote {
             // A Ctrl-D typed moments before EOF is a deliberate exit, not a
             // dropped connection: close the pane outright — the same teardown
@@ -4780,7 +4868,19 @@ fn start_reader_thread(
             retire_remote_attachment(&pane_id, attachment);
             return;
         } else {
-            reap_pane_child(&state, &pane_id)
+            let code = child
+                .and_then(|child| child.lock().ok()?.wait().ok())
+                .map(|status| status.exit_code() as i32);
+            _generation_guard = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            if !state
+                .pane_backlog(&pane_id)
+                .ok()
+                .flatten()
+                .is_some_and(|current| Arc::ptr_eq(&backlog, &current))
+            {
+                return;
+            }
+            code
         };
         let pane_agent_id = state
             .agent_by_pane(&pane_id)
@@ -4915,16 +5015,6 @@ fn start_child_watcher(
             break;
         }
     });
-}
-
-/// Waits on a pane's child so the exited process is reaped (no zombie) and returns
-/// its exit code. Best-effort: a pane already removed (e.g. by `kill_pane`) or a
-/// poisoned child lock yields `None`.
-#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
-fn reap_pane_child(state: &AppState, pane_id: &str) -> Option<i32> {
-    let child = state.pane_child(pane_id).ok().flatten()?;
-    let mut child = child.lock().ok()?;
-    child.wait().ok().map(|status| status.exit_code() as i32)
 }
 
 /// How far below `BACKLOG_CAP` an over-cap backlog is trimmed. Draining the

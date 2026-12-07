@@ -767,8 +767,9 @@ export default function GlobalTaskLauncher() {
   function submitDefault() {
     if (parsedSlashCommand.kind !== "none") {
       submit(slashCanQueue ? "queue" : "send");
-    } else if (submitShortcutWouldTargetSend) submit("send");
-    else if (submitShortcutWouldTargetQueue) submit("queue");
+    } else if (submitShortcutWouldTargetSend || submitShortcutWouldTargetQueue) {
+      submit("auto");
+    }
   }
 
   const youLine = exchangeLine(

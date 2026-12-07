@@ -4781,6 +4781,50 @@ pub(crate) fn sample_pane_runtime(id: &str) -> PaneRuntime {
     }
 }
 
+#[test]
+fn program_status_snapshot_is_scoped_and_retires_with_its_writer() {
+    use crate::control::handle_call;
+    use crate::pty::program_protocol::{StatusAction, StatusRecord};
+
+    let root = temp_workspace();
+    let state = AppState::new(test_config(root.clone()));
+    let caller = sample_pane_runtime("caller");
+    let mut target = sample_pane_runtime("target");
+    target.info.group_id = "another-workspace".into();
+    let old_writer = target.backend.writer().unwrap();
+    state.insert_pane(caller).unwrap();
+    state.insert_pane(target).unwrap();
+    let update = || {
+        StatusAction::Set(StatusRecord {
+            id: String::new(),
+            state: "blocked".into(),
+            kind: Some("auth".into()),
+            progress: None,
+            app: None,
+            title: None,
+            msg: None,
+        })
+    };
+    state.apply_program_status("target", &old_writer, update());
+    let read = |caller| {
+        handle_call(
+            &state,
+            caller,
+            true,
+            "pane.programStatus",
+            json!({ "id": "target" }),
+        )
+    };
+    assert_eq!(read("target")["result"]["records"][0]["kind"], "auth");
+    assert_eq!(read("caller")["error"]["code"], "permission_denied");
+
+    state.insert_pane(sample_pane_runtime("target")).unwrap();
+    state.apply_program_status("target", &old_writer, update());
+    assert_eq!(read("target")["result"]["records"], json!([]));
+    state.finalize_persistence_for_exit();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn sample_user_turn(agent_id: &str, text: &str) -> Turn {
     Turn {
         id: format!("{agent_id}-0"),
@@ -5683,9 +5727,9 @@ fn begin_direct_send_is_refused_while_a_drain_owns_the_agent() {
     state.insert_agent(sample_agent("agent-1")).unwrap();
 
     // With nothing draining, a direct send reserves the guard.
-    assert!(state.begin_direct_send("agent-1").unwrap());
+    assert!(state.begin_direct_send("agent-1", false).unwrap());
     // A second direct send is refused while the first still owns the agent...
-    assert!(!state.begin_direct_send("agent-1").unwrap());
+    assert!(!state.begin_direct_send("agent-1", false).unwrap());
     // ...and a queue drain is refused too, so neither can write a second turn into
     // the pane concurrently.
     state
@@ -9530,7 +9574,7 @@ fn ownership_recovered_delivery_can_be_explicitly_claimed_without_a_source_pane(
         .unwrap();
     assert!(matches!(
         state
-            .claim_ready_agent_turn_gated("agent-1", Some(&[AgentStatus::Idle]))
+            .claim_ready_agent_turn_gated("agent-1", Some(&[AgentStatus::Idle]), None)
             .unwrap(),
         AgentTurnClaim::Idle
     ));

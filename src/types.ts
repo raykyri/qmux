@@ -267,6 +267,16 @@ export interface GroupInfo {
   agents: string[];
 }
 
+export interface ProgramStatusRecord {
+  id: string;
+  state: "idle" | "working" | "done" | "blocked" | "error";
+  kind?: "permission" | "question" | "auth" | null;
+  progress?: number | null;
+  title?: string | null;
+  msg?: string | null;
+  app?: string | null;
+}
+
 export interface AgentInfo {
   id: string;
   groupId: string;

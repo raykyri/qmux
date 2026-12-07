@@ -40,6 +40,7 @@ import type {
   MoveQueuedAgentTurnResult,
   PaneActivity,
   PaneInfo,
+  ProgramStatusRecord,
   PaneSplitInfo,
   QmuxEvent,
   PromptLibrary,
@@ -73,6 +74,10 @@ import type {
   Turn,
   WorktreeStatus,
 } from "../types";
+
+export function getPaneProgramStatus(paneId: string) {
+  return invoke<ProgramStatusRecord[]>("pane_program_status", { paneId });
+}
 
 export function getRuntimeConfig() {
   return invoke<RuntimeConfig>("get_runtime_config");

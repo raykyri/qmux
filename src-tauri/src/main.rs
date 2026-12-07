@@ -4313,6 +4313,7 @@ fn main() {
             prompt_library_reveal,
             list_claude_skills,
             list_panes,
+            control::pane_program_status,
             list_groups,
             list_research_workspaces,
             ensure_default_research_workspace_command,

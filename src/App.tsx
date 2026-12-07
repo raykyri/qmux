@@ -1,3 +1,5 @@
+import { useProgramStatus } from "./hooks/useProgramStatus";
+import { programActivity, programStatusDetail, programStatusLabel } from "./lib/programStatus";
 import {
   canExpandNativeTerminal,
   nativeTerminalBackstopRect,
@@ -1989,6 +1991,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const paneContextMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const [panes, setPanes] = useState<PaneInfo[]>([]);
+  const { recordsByPane, onProgramStatus } = useProgramStatus(panes, eventsReady);
+  const rootProgramStatus = (paneId: string) => recordsByPane[paneId]?.find((record) => !record.id);
   const applyRecoveredDismissals = useCallback((paneList: PaneInfo[]) => {
     const dismissed = dismissedRecoveredPaneIdsRef.current;
     if (dismissed.size === 0) {
@@ -4187,11 +4191,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return agent ? queueWaitsOnOtherAgent(agent.id, queuedTurnsForAgent(agent)) : false;
   }
 
-  function paneTabStatusTone(agent: AgentInfo | undefined): MenuBarStatusTone {
+  function paneTabStatusTone(pane: PaneInfo, agent: AgentInfo | undefined): MenuBarStatusTone {
+    const root = rootProgramStatus(pane.id);
+    if (root) return agentStatusTone(programActivity(root));
     return agent ? agentStatusTone(agent.status) : "idle";
   }
 
   function paneTabStatusLabel(pane: PaneInfo, agent: AgentInfo | undefined): string | null {
+    const root = rootProgramStatus(pane.id);
+    if (root) return programStatusLabel(root);
     if (agent) {
       return agentTabStatusPill(
         agent.status,
@@ -4211,17 +4219,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return pane.recovered ? "Restored" : tabStatus;
   }
 
-  function collapsedGroupStatusAgents(groupPanes: PaneInfo[]): AgentInfo[] {
-    return groupPanes
-      .map((pane) => agentByPaneId.get(pane.id))
-      .filter(
-        (agent): agent is AgentInfo =>
-          agent !== undefined && agent.status !== "done" && agent.status !== "idle",
-      );
-  }
-
-  function collapsedGroupStatusLabel(agent: AgentInfo) {
-    return agentStatusLabel(agent.status) ?? agent.status;
+  function collapsedGroupActivity(groupPanes: PaneInfo[]) {
+    return groupPanes.flatMap((pane) => {
+      const root = rootProgramStatus(pane.id);
+      const status = root ? programActivity(root) : agentByPaneId.get(pane.id)?.status;
+      if (!status || status === "idle" || status === "done") return [];
+      const label = root ? programStatusLabel(root) : (agentStatusLabel(status) ?? status);
+      return [{ id: pane.id, status, label }];
+    });
   }
 
   function showAppToast(message: string, tone: "normal" | "warning" = "normal") {
@@ -5903,7 +5908,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         path: settings.codeMode && settings.showTabDirectories && paneDir
           ? formatPaneDir(paneDir)
           : null,
-        statusTone: paneTabStatusTone(paneAgent),
+        statusTone: paneTabStatusTone(pane, paneAgent),
         statusLabel: paneTabStatusMetaLabel(pane, paneAgent),
         waitingOnPane: paneWaitsOnOtherPane(paneAgent),
         selected: pane.id === activePane?.id,
@@ -5932,6 +5937,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     config,
     sidebarPanes,
     manuallyTitledPaneIds,
+    recordsByPane,
     terminalGroups,
     queuedTurnsByAgent,
     settings.codeMode,
@@ -10224,6 +10230,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     openBrowserOverlay,
     selectPaneAfterClose: selectPaneAfterCloseWithContext,
     onEventsReady: handleEventsReady,
+    onProgramStatus,
     onAgentSpawned: handleAgentSpawned,
     onAgentPromptSubmitted: handleAgentPromptSubmitted,
     onArtifactEvent: handleArtifactEvent,
@@ -14040,16 +14047,18 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const paneAgent = agentByPaneId.get(pane.id);
     const paneDisplayTitle = displayPaneTitle(pane, paneAgent);
     const paneTitleIsUserSet = paneHasUserSetTitle(pane, paneAgent);
+    const rootStatus = rootProgramStatus(pane.id);
+    const displayStatus = rootStatus ? programActivity(rootStatus) : paneAgent?.status;
     const canClearWorkingStatus =
-      allowDrag && (paneAgent?.status === "running" || paneAgent?.status === "starting");
+      allowDrag && !rootStatus && (paneAgent?.status === "running" || paneAgent?.status === "starting");
     const paneTopQueueWaitsOnOtherPane = paneWaitsOnOtherPane(paneAgent);
-    const paneDotClass = agentTabStatusDotClass(paneAgent?.status, paneTopQueueWaitsOnOtherPane);
+    const paneDotClass = agentTabStatusDotClass(displayStatus, paneTopQueueWaitsOnOtherPane);
     const paneStatus = paneTabStatusLabel(pane, paneAgent);
     const showRestoredBadge = pane.recovered && !pane.remoteSession;
     const showBrowserBadge = !showRestoredBadge && browserOverlayByPane[pane.id]?.open;
     const paneStatusQueueClass =
       paneAgent &&
-      (paneAgent.status === "running" || paneAgent.status === "idle") &&
+      !rootStatus && (displayStatus === "running" || displayStatus === "idle") &&
       queuedTurnsForAgent(paneAgent).length > 0
         ? paneTopQueueWaitsOnOtherPane
           ? " pane-tab-status-waiting"
@@ -14223,7 +14232,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 </small>
               ) : null}
               {paneStatus ? (
-                paneAgent?.status === "failed" ? (
+                !rootStatus && paneAgent?.status === "failed" ? (
                   <small
                     className="pane-tab-status pane-tab-status-clickable"
                     role="button"
@@ -16928,8 +16937,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               : displayGroupName(group);
             const groupRootPath = groupRootDir(group);
             const groupDropGap = groupDropTarget?.index ?? null;
-            const collapsedStatusAgents = isCollapsedGroup
-              ? collapsedGroupStatusAgents(groupPanes)
+            const collapsedActivity = isCollapsedGroup
+              ? collapsedGroupActivity(groupPanes)
               : [];
             return (
               <Fragment key={group.id}>
@@ -16984,19 +16993,19 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                       {isCollapsedGroup ? (
                         <span className="pane-group-count">{groupPanes.length}</span>
                       ) : null}
-                      {collapsedStatusAgents.length > 0 ? (
+                      {collapsedActivity.length > 0 ? (
                         <span
                           className="pane-group-status-icons"
                           role="img"
-                          aria-label={collapsedStatusAgents
-                            .map(collapsedGroupStatusLabel)
+                          aria-label={collapsedActivity
+                            .map((item) => item.label)
                             .join(", ")}
                         >
-                          {collapsedStatusAgents.map((agent) => (
+                          {collapsedActivity.map((item) => (
                             <span
-                              key={agent.id}
-                              className={agentTabStatusDotClass(agent.status, false)}
-                              title={collapsedGroupStatusLabel(agent)}
+                              key={item.id}
+                              className={agentTabStatusDotClass(item.status, false)}
+                              title={item.label}
                               aria-hidden="true"
                             />
                           ))}
@@ -17265,7 +17274,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           onContextMenu={(event) => event.preventDefault()}
         >
           <dl className="pane-context-details">
-            {contextMenuAgent ? (
+            {(recordsByPane[contextMenuPane.id] ?? []).map((record) => (
+              <div key={record.id} className={`pane-context-status-row status-${agentStatusTone(programActivity(record))}`}>
+                <dt>{record.id || record.app || "Program"}</dt>
+                <dd>{programStatusDetail(record)}</dd>
+              </div>
+            ))}
+            {contextMenuAgent && !rootProgramStatus(contextMenuPane.id) ? (
               <div
                 className={`pane-context-status-row status-${agentStatusTone(contextMenuAgent.status)}`}
               >

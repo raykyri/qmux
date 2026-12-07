@@ -201,7 +201,7 @@ fn now() -> i64 {
 }
 
 #[test]
-#[ignore = "OSC 7501 record snapshots are not implemented yet"]
+#[ignore = "requires the native program_protocol_fixture example"]
 fn malformed_child_clear_cannot_clear_the_root() {
     let mut p = Pane::new();
     p.output(
@@ -266,7 +266,7 @@ fn prompt_and_full_reset_have_distinct_status_and_resume_lifetimes() {
 }
 
 #[test]
-#[ignore = "OSC 7501 record snapshots are not implemented yet"]
+#[ignore = "requires the native program_protocol_fixture example"]
 fn eviction_preserves_children_and_recomputes_inherited_app() {
     let mut p = Pane::new();
     p.output(
@@ -536,7 +536,6 @@ impl Drop for ReaderWorkspace {
 }
 
 #[test]
-#[ignore = "OSC 7501 probe responder is not implemented yet"]
 fn a_probe_spanning_replacement_cannot_reply_to_the_new_pty() {
     let scope = ReaderWorkspace::new();
     let (state, id) = (&scope.state, scope.id.as_str());
@@ -563,7 +562,6 @@ fn a_probe_spanning_replacement_cannot_reply_to_the_new_pty() {
 }
 
 #[test]
-#[ignore = "OSC 7501 automatic dispatch hold is not implemented yet"]
 fn root_dialog_holds_queued_input_even_when_hooks_say_ready() {
     use crate::turn_queue::{self, SubmitAgentTurnMode, SubmitAgentTurnRequest};
     let scope = ReaderWorkspace::new();
@@ -622,4 +620,92 @@ fn root_dialog_holds_queued_input_even_when_hooks_say_ready() {
             .count(),
         1
     );
+}
+
+#[test]
+fn historical_program_controls_are_absent_from_replayed_output() {
+    let history =
+        b"one\x1b]7501;?\x07two\x1b]7501;state=working\x1b\\three\x1b]7577;private\x07four";
+    assert_eq!(sanitize_scrollback_replay(history), b"onetwothreefour");
+}
+
+/// Set QMUX_PROTOCOL_TEST_CLAUDE to an absolute Claude Code binary and run
+/// this ignored test explicitly. The fixture leaves the trust prompt unanswered.
+#[test]
+#[ignore = "requires explicit QMUX_PROTOCOL_TEST_CLAUDE binary"]
+fn installed_claude_negotiates_program_status_on_a_local_pty() {
+    let binary = PathBuf::from(
+        env::var_os("QMUX_PROTOCOL_TEST_CLAUDE").expect("set QMUX_PROTOCOL_TEST_CLAUDE"),
+    );
+    assert!(binary.is_absolute());
+    let root = temp_workspace();
+    let home = root.join("home");
+    let config = home.join(".claude");
+    let work = root.join("work");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir(&work).unwrap();
+    fs::write(
+        config.join(".claude.json"),
+        r#"{"hasCompletedOnboarding":true}"#,
+    )
+    .unwrap();
+    let log = root.join("claude-debug.log");
+    let state = test_state_with_workspace(root.clone());
+    let group = create_group(
+        &state,
+        serde_json::from_value(json!({"dir":work,"name":"Claude protocol test"})).unwrap(),
+    )
+    .unwrap();
+    let id = root.file_name().unwrap().to_str().unwrap().to_owned();
+    let mut spec = shell_spawn_spec(&state, id.clone(), group.id, work, None, false, None).unwrap();
+    spec.program = "/usr/bin/env".into();
+    spec.args = vec![
+        "-i".into(),
+        format!("HOME={}", home.display()),
+        format!("CLAUDE_CONFIG_DIR={}", config.display()),
+        "TERM=xterm-256color".into(),
+        "PATH=/usr/bin:/bin".into(),
+        "LANG=en_US.UTF-8".into(),
+        "DISABLE_AUTOUPDATER=1".into(),
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
+        "ANTHROPIC_API_KEY=local-fixture".into(),
+        "ANTHROPIC_BASE_URL=http://127.0.0.1:1".into(),
+        binary.display().to_string(),
+        "--debug".into(),
+        "--debug-file".into(),
+        log.display().to_string(),
+    ];
+    spec.support_files.clear();
+    spec.support_file_fallback = None;
+    spawn_pty(&state, spec).unwrap();
+    let pane = Pane {
+        state,
+        id,
+        root,
+        seq: 0,
+        socket: None,
+    };
+    attach_pane(&pane.state, pane.id.clone()).unwrap();
+    // Tests run without a Ghostty window. Simulate only its DA1 response.
+    let mut answered = 0;
+    wait_until("Claude startup capability and blocked trust dialog", || {
+        let bytes = read_pane_scrollback(&pane.root, &pane.id).unwrap();
+        let queries = bytes.windows(3).filter(|s| *s == b"\x1b[c").count();
+        if queries > answered {
+            let writer = pane.state.pane_writer(&pane.id).unwrap().unwrap();
+            let mut writer = writer.lock().unwrap();
+            for _ in answered..queries {
+                writer.write_all(b"\x1b[?62;c").unwrap();
+            }
+            writer.flush().unwrap();
+            answered = queries;
+        }
+        fs::read_to_string(&log)
+            .unwrap_or_default()
+            .contains("programStatus=yes (probe: OSC 7501 reply)")
+            && at(&pane.records(STATUS), "").is_some_and(|r| {
+                r["state"] == "blocked" && r["kind"] == "permission" && r["app"] == "claude-code"
+            })
+    });
+    assert!(answered > 0);
 }

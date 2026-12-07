@@ -148,6 +148,12 @@ fn dispatch(
             let args: IdArgs = parse(arguments, "pane.get")?;
             pane_get_by_id(state, context, &args.id)
         }
+        "pane.programStatus" => {
+            let args: IdArgs = parse(arguments, operation)?;
+            ensure_pane_read(state, context, &args.id)?;
+            let records = state.program_status_records(&args.id).map_err(internal)?;
+            Ok(json!({ "paneId": args.id, "records": records }))
+        }
         "pane.read" => pane_read(state, context, arguments),
         "pane.create" => pane_create(state, context, arguments),
         "pane.send" => pane_send(state, context, arguments, false),
@@ -412,6 +418,14 @@ fn pane_list(state: &AppState, context: &ControlContext) -> ControlResult {
 fn pane_get_by_id(state: &AppState, context: &ControlContext, pane_id: &str) -> ControlResult {
     ensure_pane_read(state, context, pane_id)?;
     Ok(json!({ "pane": find_pane(state, pane_id)? }))
+}
+
+#[tauri::command]
+pub(crate) fn pane_program_status(
+    state: tauri::State<'_, AppState>,
+    pane_id: String,
+) -> Result<Vec<crate::pty::program_protocol::StatusRecord>, String> {
+    state.program_status_records(&pane_id)
 }
 
 fn pane_read(state: &AppState, context: &ControlContext, arguments: Value) -> ControlResult {

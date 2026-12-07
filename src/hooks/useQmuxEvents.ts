@@ -119,6 +119,7 @@ export interface UseQmuxEventsHandlers {
   // Fired once the single backend subscription is live, so panes can safely flush
   // their pre-attach output backlog (attachPane) without dropping cold-start bytes.
   onEventsReady: () => void;
+  onProgramStatus?: (paneId: string, removed?: boolean) => void;
   onAgentSpawned?: (agent: AgentInfo, paneId: string | null, source: string | null) => void;
   onAgentPromptSubmitted?: (agentId: string, prompt: string) => void;
   /** Artifact tray: `artifact.added` / `artifact.removed`. App owns the state. */
@@ -196,6 +197,7 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
     openBrowserOverlay,
     selectPaneAfterClose: selectPaneAfterCloseWithContext,
     onEventsReady,
+    onProgramStatus,
     onAgentSpawned,
     onAgentPromptSubmitted,
     onArtifactEvent,
@@ -273,7 +275,11 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
       if (hookEvent) {
         appendHookEvent(hookEvent);
       }
+      if (event.type === "pane.program_status" && event.paneId) {
+        onProgramStatus?.(event.paneId);
+      }
       if (event.type === "pane.removed" && event.paneId) {
+        onProgramStatus?.(event.paneId, true);
         const exitedPaneId = event.paneId;
         setPanes((current) => {
           forgetRemotePane(exitedPaneId);

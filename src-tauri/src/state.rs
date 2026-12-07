@@ -1,6 +1,7 @@
 mod credentials;
 mod journal_state;
 mod pane_lifecycle;
+mod program_status;
 mod research_state;
 mod typing;
 
@@ -365,6 +366,7 @@ struct AppStateInner {
     // to commit/emit it, so a superseded probe can never publish stale cwd
     // metadata after a newer report.
     pane_cwd_commit_lock: Mutex<()>,
+    pane_lifecycle_gates: Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>,
     transcript_tails: Mutex<HashMap<String, TranscriptTailRegistration>>,
     next_transcript_tail: AtomicU64,
     // A hook-reported transcript identity is only a candidate until the adapter
@@ -532,6 +534,7 @@ impl ActiveSubagents {
 #[derive(Default)]
 struct Model {
     panes: HashMap<String, PaneRuntime>,
+    program_status: HashMap<String, program_status::PaneProgramStatus>,
     // Saved launch descriptors awaiting recovery. These do not expose a fake
     // runtime to commands or the terminal UI. Failed descriptors remain durable
     // until recovery succeeds or a permanent removal explicitly discards them.
@@ -2174,6 +2177,7 @@ impl AppState {
                 model: Mutex::new(Model::default()),
                 hook_delivery_receipts: Mutex::new(Default::default()),
                 pane_cwd_commit_lock: Mutex::new(()),
+                pane_lifecycle_gates: Default::default(),
                 transcript_tails: Mutex::new(HashMap::new()),
                 next_transcript_tail: AtomicU64::new(1),
                 transcript_binding_candidates: Mutex::new(HashMap::new()),
@@ -4172,18 +4176,30 @@ impl AppState {
     }
 
     pub fn insert_pane(&self, pane: PaneRuntime) -> Result<(), String> {
-        {
+        let pane_id = pane.info.id.clone();
+        let gate = self.pane_lifecycle_gate(&pane_id);
+        let _generation = gate.lock().unwrap_or_else(|e| e.into_inner());
+        let replaced_program_status = {
             let mut model = self
                 .inner
                 .model
                 .lock()
                 .map_err(|_| "model lock poisoned".to_string())?;
-            let pane_id = pane.info.id.clone();
             let is_new = !model.panes.contains_key(&pane_id);
+            let previous = model.program_status.remove(&pane_id);
             model.panes.insert(pane_id.clone(), pane);
             if is_new && !model.pane_order.iter().any(|id| id == &pane_id) {
-                model.pane_order.push(pane_id);
+                model.pane_order.push(pane_id.clone());
             }
+            previous.is_some()
+        };
+        if replaced_program_status {
+            self.emit(QmuxEvent::new(
+                "pane.program_status",
+                Some(pane_id),
+                None,
+                json!({}),
+            ));
         }
         self.persist();
         Ok(())
@@ -5955,19 +5971,30 @@ impl AppState {
     /// with the popped turn. The check-and-claim is atomic under the model lock, which
     /// is what prevents the double-send race.
     pub fn claim_ready_agent_turn(&self, agent_id: &str) -> Result<AgentTurnClaim, String> {
-        self.claim_ready_agent_turn_gated(agent_id, None)
+        self.claim_agent_turn(agent_id, None, false, None)
     }
 
     /// [`claim_ready_agent_turn`] for automatic drains. With `ready_statuses` set, the
     /// whole readiness predicate — not paused, user not typing, status in the adapter's
     /// ready set — is evaluated under the same model lock that pops the turn, so a pause,
     /// typing hold or status change that lands after the caller's unlocked pre-check can
-    /// no longer slip a turn through. `None` is the explicit (user-initiated "send now")
-    /// claim, which deliberately bypasses pause and typing.
+    /// no longer slip a turn through. Automatic follow-ups to a reserved direct send
+    /// use `None` to preserve that reservation but still honor a new program block.
     pub fn claim_ready_agent_turn_gated(
         &self,
         agent_id: &str,
         ready_statuses: Option<&[AgentStatus]>,
+        deferred_writer: Option<&SharedWriter>,
+    ) -> Result<AgentTurnClaim, String> {
+        self.claim_agent_turn(agent_id, ready_statuses, true, deferred_writer)
+    }
+
+    fn claim_agent_turn(
+        &self,
+        agent_id: &str,
+        ready_statuses: Option<&[AgentStatus]>,
+        automatic: bool,
+        deferred_writer: Option<&SharedWriter>,
     ) -> Result<AgentTurnClaim, String> {
         let claim = {
             let mut model = self
@@ -5980,10 +6007,18 @@ impl AppState {
             }) {
                 return Ok(AgentTurnClaim::Idle);
             }
+            if let Some(writer) = deferred_writer
+                && (!program_status::current_writer(&model, agent_id, writer)
+                    || program_status::hold_ready_hook(&mut model, agent_id))
+            {
+                return Ok(AgentTurnClaim::Idle);
+            }
             if model.agent_draining.contains(agent_id) {
                 return Ok(AgentTurnClaim::Draining);
             }
-            if model.agent_fork_barriers.contains_key(agent_id) {
+            if model.agent_fork_barriers.contains_key(agent_id)
+                || (automatic && program_status::blocks_agent(&model, agent_id))
+            {
                 return Ok(AgentTurnClaim::Idle);
             }
             if let Some(ready_statuses) = ready_statuses {
@@ -6049,6 +6084,7 @@ impl AppState {
                 // agent untouched (do not persist) so we can't clobber its Running.
                 return Ok(IdleAdvance::Busy);
             }
+            let program_blocked = program_status::hold_ready_hook(&mut model, agent_id);
             if model.agent_fork_barriers.contains_key(agent_id)
                 || (model.agents[agent_id].pane_id.is_none()
                     && model.agents[agent_id].orphaned_queue_pane_id.is_none())
@@ -6058,7 +6094,8 @@ impl AppState {
                     agent.clone()
                 });
                 (IdleAdvance::Idle, settled_agent)
-            } else if model.agent_typing.contains(agent_id)
+            } else if program_blocked
+                || model.agent_typing.contains(agent_id)
                 || model.agents.get(agent_id).is_some_and(|agent| agent.paused)
             {
                 // User is mid-keystroke, or the queue is paused: hold the queue and
@@ -6126,13 +6163,14 @@ impl AppState {
     /// when a drain — or another direct send — already owns the agent, so the caller
     /// should queue behind it instead of writing a second turn into the same pane
     /// concurrently. Pair every `true` with [`finish_agent_drain`].
-    pub fn begin_direct_send(&self, agent_id: &str) -> Result<bool, String> {
+    pub fn begin_direct_send(&self, agent_id: &str, automatic: bool) -> Result<bool, String> {
         let mut model = self
             .inner
             .model
             .lock()
             .map_err(|_| "model lock poisoned".to_string())?;
-        if model.agent_draining.contains(agent_id)
+        if (automatic && program_status::blocks_agent(&model, agent_id))
+            || model.agent_draining.contains(agent_id)
             || model.agent_fork_barriers.contains_key(agent_id)
         {
             return Ok(false);

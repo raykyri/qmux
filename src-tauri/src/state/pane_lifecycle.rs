@@ -4,6 +4,22 @@
 use super::*;
 
 impl AppState {
+    /// Serialize replacement with an old reader's final generation check and teardown.
+    pub(crate) fn pane_lifecycle_gate(&self, id: &str) -> Arc<Mutex<()>> {
+        let mut gates = self
+            .inner
+            .pane_lifecycle_gates
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(gate) = gates.get(id).and_then(std::sync::Weak::upgrade) {
+            return gate;
+        }
+        gates.retain(|_, weak| weak.strong_count() > 0);
+        let gate = Arc::new(Mutex::new(()));
+        gates.insert(id.to_owned(), Arc::downgrade(&gate));
+        gate
+    }
+
     /// Undoes `insert_pane` for a spawn that failed before the pane went live (native
     /// surface creation failed). `remove_pane` is the "closed for good" transition: it
     /// prunes a queue-less bound agent, deletes durable scrollback and removes a group
@@ -19,6 +35,7 @@ impl AppState {
                 .model
                 .lock()
                 .map_err(|_| "model lock poisoned".to_string())?;
+            model.program_status.remove(pane_id);
             let removed = model.panes.remove(pane_id).is_some();
             model.pane_order.retain(|id| id != pane_id);
             // During recovery, saved splits can refer to panes that have not
@@ -70,6 +87,7 @@ impl AppState {
                         .map(|pane| pane.group_id.clone())
                 });
             model.recovery_panes.retain(|pane| pane.id != pane_id);
+            model.program_status.remove(pane_id);
             model.panes.remove(pane_id);
             model.pane_order.retain(|id| id != pane_id);
             model.research_retiring_panes.remove(pane_id);
