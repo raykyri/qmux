@@ -6,7 +6,7 @@ export const RELEASES_URL = `${GITHUB_URL}/releases`;
 
 export const SITE_TITLE = "qmux — The queueing terminal multiplexer";
 export const SITE_DESCRIPTION =
-  "qmux is a macOS desktop terminal with a native control plane for AI coding agents.";
+  "A macOS terminal for coding and research agents, with visual transcripts, cross-agent queues, worktrees, and local artifact previews.";
 
 export interface SupportedAgent {
   id: "claude" | "codex" | "opencode" | "grok" | "muse" | "pi" | "cursor" | "devin" | "antigravity";

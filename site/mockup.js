@@ -806,8 +806,13 @@ function enhanceQmuxMockup(mockup, replayBoot) {
 
     /** @type {Map<string, HTMLElement[]>} */
     const triggers = new Map();
-    /** @type {Map<string, { address: string; kind: "default" | "visualization" }>} */
+    /** @type {Map<string, { address: string; kind: "default" | "artifact" | "visualization"; localHtml: boolean }>} */
     const browsersBySession = new Map();
+    const previewMode = mockup.querySelector("[data-mock-preview-mode]");
+    /** @param {boolean} localHtml */
+    function setPreviewMode(localHtml) {
+      if (previewMode instanceof HTMLElement) previewMode.hidden = !localHtml;
+    }
     const initialBrowserAddress = mockup.querySelector("[data-mock-browser-url]");
     const defaultBrowserAddress = initialBrowserAddress ? browserAddressText(initialBrowserAddress) : "";
     function selectedBrowserSession() {
@@ -852,7 +857,9 @@ function enhanceQmuxMockup(mockup, replayBoot) {
             browsersBySession.set(sessionId, {
               address: address ? browserAddressText(address) : "",
               kind: page instanceof HTMLElement && page.dataset.mockBrowserKind === "visualization"
-                ? "visualization" : "default",
+                ? "visualization" : page instanceof HTMLElement && page.dataset.mockBrowserKind === "artifact"
+                  ? "artifact" : "default",
+              localHtml: previewMode instanceof HTMLElement && !previewMode.hidden,
             });
           } else {
             browsersBySession.delete(sessionId);
@@ -868,8 +875,19 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       } else {
         const panel = panels.get(name);
         if (panel) {
+          const restoreBrowserFocus = name === "browser" && !open &&
+            panel.contains(document.activeElement);
           panel.hidden = !open;
           panel.toggleAttribute("inert", !open);
+          if (restoreBrowserFocus) triggers.get("browser")?.[0]?.focus({ preventScroll: true });
+        }
+      }
+      if (name === "browser") syncBrowserPlayback();
+      if (name === "browser" && open && rememberBrowser) {
+        const address = mockup.querySelector("[data-mock-browser-url]");
+        if (address instanceof HTMLInputElement) {
+          address.focus({ preventScroll: true });
+          address.select();
         }
       }
       const labels = PANEL_LABELS[/** @type {keyof typeof PANEL_LABELS} */ (name)];
@@ -878,12 +896,23 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         trigger.setAttribute("aria-pressed", String(open));
         if (labels) {
           trigger.setAttribute("aria-label", open ? labels[1] : labels[0]);
-          trigger.setAttribute("title", open ? labels[1] : labels[0]);
+          trigger.setAttribute("title", `${open ? labels[1] : labels[0]}${name === "browser" ? " (⌘⇧B)" : ""}`);
         }
       }
     }
 
-    /** @param {"default" | "visualization"} kind */
+    function syncBrowserPlayback() {
+      const image = mockup.querySelector("[data-mock-video]");
+      if (!(image instanceof HTMLImageElement)) return;
+      const preview = image.closest("[data-mock-browser-page]");
+      const animate = isOpen("browser") && preview instanceof HTMLElement && !preview.hidden && !reducedMotion.matches;
+      const source = animate ? "/video.gif" : "/video-poster.jpg";
+      if (image.getAttribute("src") !== source) image.setAttribute("src", source);
+    }
+
+    reducedMotion.addEventListener?.("change", syncBrowserPlayback);
+
+    /** @param {"default" | "artifact" | "visualization"} kind */
     function showBrowserPage(kind) {
       const page = mockup.querySelector(".browser-overlay-page");
       if (page instanceof HTMLElement) {
@@ -907,9 +936,11 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       if (browser) {
         if (address) setBrowserAddress(address, browser.address);
         showBrowserPage(browser.kind);
+        setPreviewMode(browser.localHtml);
       } else {
         if (address) setBrowserAddress(address, defaultBrowserAddress);
         showBrowserPage("default");
+        setPreviewMode(false);
       }
       setPanel("browser", Boolean(browser), false);
     });
@@ -976,7 +1007,7 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       button.classList.toggle("is-active", open);
       button.setAttribute("aria-pressed", String(open));
       button.setAttribute("aria-label", open ? labels[1] : labels[0]);
-      button.setAttribute("title", open ? labels[1] : labels[0]);
+      button.setAttribute("title", `${open ? labels[1] : labels[0]}${action === "browser" ? " (⌘⇧B)" : ""}`);
       button.addEventListener("click", () => togglePanel(action));
     }
 
@@ -1053,12 +1084,11 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       button.addEventListener("click", () => {
         const address = mockup.querySelector("[data-mock-browser-url]");
         if (address) {
-          // Keep whatever origin the markup rendered rather than hardcoding one
-          // here; the address is the data file's to choose.
-          const origin = browserAddressText(address).split("/")[0];
-          setBrowserAddress(address, `${origin}/${name}`);
+          // Local previews show their source path, never an internal capability URL.
+          setBrowserAddress(address, `/workspace/qmux/${name}`);
         }
-        showBrowserPage("default");
+        showBrowserPage("artifact");
+        setPreviewMode(/\.html?$/i.test(name));
         setPanel("browser", true);
         announce(`Opened ${name} in the browser.`);
       });
@@ -1083,10 +1113,11 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       button.addEventListener("click", () => {
         const address = mockup.querySelector("[data-mock-browser-url]");
         if (address) {
-          const origin = browserAddressText(address).split("/")[0];
-          setBrowserAddress(address, `${origin}/designs/${file}`);
+          setBrowserAddress(address, `/workspace/qmux/designs/${file}`);
         }
         showBrowserPage("visualization");
+        // Private visualizations do not expose configurable preview policy.
+        setPreviewMode(false);
         setPanel("browser", true);
         announce(`Opened ${title} in the browser.`);
       });
@@ -1242,6 +1273,13 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     }
 
     // A popover closes on Escape and on a click outside it.
+    panels.get("browser")?.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        event.stopPropagation();
+        setPanel("browser", false);
+      }
+    });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") {
         return;
@@ -1521,6 +1559,20 @@ function enhanceQmuxMockup(mockup, replayBoot) {
     /** @type {HTMLElement | null} */
     let activeTrigger = null;
 
+    function syncSessionHistory() {
+      const selected = mockup.querySelector(".pane-tab-row.is-selected");
+      const selectedId = selected instanceof HTMLElement ? selected.dataset.mockSessionTab : null;
+      for (const item of mockup.querySelectorAll("[data-mock-history-session]")) {
+        if (!(item instanceof HTMLButtonElement)) continue;
+        const id = item.dataset.mockHistorySession;
+        const available = [...mockup.querySelectorAll(".turn-timeline[data-mock-session-view]")]
+          .some((view) => view instanceof HTMLElement && view.dataset.mockSessionView === id);
+        item.disabled = !available;
+        item.setAttribute("aria-checked", String(id === selectedId));
+        item.classList.toggle("is-selected", id === selectedId);
+      }
+    }
+
     /**
      * Pin an open menu to its trigger the way the app's placePanePopover does:
      * right-aligned so it grows toward the pane's center, opening above the
@@ -1579,6 +1631,7 @@ function enhanceQmuxMockup(mockup, replayBoot) {
       trigger.classList.toggle("is-active", open);
       trigger.setAttribute("aria-expanded", String(open));
       if (open) {
+        if (menu.dataset.mockMenu === "session") syncSessionHistory();
         const pin = menu.querySelector('[data-mock-menu-action="pin-user-message"]');
         const timeline = mockup.querySelector('.turn-timeline[data-mock-session-view]:not([hidden])');
         if (pin && timeline) {
@@ -1632,9 +1685,21 @@ function enhanceQmuxMockup(mockup, replayBoot) {
           item.disabled = true;
           continue;
         }
-        // A selection dismisses the simulated menu but deliberately performs no
-        // clipboard, publishing, title, prompt, or session operation.
+        // History uses the same fixture-backed switch as the sidebar. Other
+        // illustrative actions never perform clipboard or publishing operations.
         item.addEventListener("click", () => {
+          if (item.dataset.mockMenuAction === "refresh-sessions") {
+            syncSessionHistory();
+            announce("Recent demo sessions refreshed.");
+            return;
+          }
+          if (item.dataset.mockMenuAction === "select-session") {
+            const row = [...mockup.querySelectorAll("[data-mock-session-tab]")]
+              .find((candidate) => candidate instanceof HTMLElement &&
+                candidate.dataset.mockSessionTab === item.dataset.mockHistorySession);
+            const tab = row?.querySelector(".pane-tab");
+            if (tab instanceof HTMLButtonElement) tab.click();
+          }
           if (item.dataset.mockMenuAction === "queue-split" && panels) {
             panels.togglePanel("queue-split");
             const split = panels.isOpen("queue-split");
@@ -2210,16 +2275,6 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         }
       }
 
-      for (const group of feed.querySelectorAll("[data-mock-day-group]")) {
-        if (!(group instanceof HTMLElement)) {
-          continue;
-        }
-        const hasVisible = [...group.querySelectorAll("[data-mock-research-item]")].some(
-          (item) => item instanceof HTMLElement && !item.hidden,
-        );
-        group.hidden = !hasVisible;
-      }
-
       if (emptyState instanceof HTMLElement) {
         emptyState.hidden = visibleCount > 0;
       }
@@ -2501,9 +2556,9 @@ function enhanceQmuxMockup(mockup, replayBoot) {
         reader.append(docView);
         views.push(docView);
 
-        const todayList = feed.querySelector('[data-mock-day-group="Today"] .research-feed-list');
-        if (todayList) {
-          todayList.prepend(article);
+        const feedList = feed.querySelector("[data-mock-research-list]");
+        if (feedList) {
+          feedList.prepend(article);
         }
         wireFeedItem(article);
         textarea.value = "";

@@ -85,6 +85,43 @@ test("landing mock matches titlebar controls and keeps transcript pinning per pa
   assert.equal(mock.querySelector('.dir-history-split'), null);
 });
 
+test("landing session history selects demo sessions and supports keyboard dismissal", (t) => {
+  const html = renderLandingPage("https://qmux.app")
+    .replace(/<style>[\s\S]*?<\/style>/g, "")
+    .replace(/data-mock-features="[^"]*"/g, 'data-mock-features="sessions menus panels"');
+  const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true });
+  t.after(() => dom.window.close());
+  Object.defineProperty(dom.window, "matchMedia", { value: () => ({ matches: true }) });
+  dom.window.eval(readFileSync(new URL("../site/mockup.js", import.meta.url), "utf8"));
+  const mock = dom.window.document.querySelector<HTMLElement>(".app-mockup")!;
+  const trigger = mock.querySelector<HTMLButtonElement>('.turn-pane-session-control button')!;
+  const menu = mock.querySelector<HTMLElement>('[data-mock-menu="session"]')!;
+  trigger.click();
+  assert.equal(menu.hidden, false);
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  const rows = [...menu.querySelectorAll<HTMLButtonElement>('[data-mock-history-session]')];
+  assert.ok(rows.length > 1);
+  assert.equal(rows[0].getAttribute("aria-checked"), "true");
+  rows[1].click();
+  const selectedId = rows[1].dataset.mockHistorySession;
+  assert.equal(mock.querySelector<HTMLElement>('.turn-timeline:not([hidden])')!.dataset.mockSessionView, selectedId);
+  assert.equal(menu.hidden, true);
+  assert.equal(dom.window.document.activeElement, trigger);
+  trigger.click();
+  assert.equal(rows[1].getAttribute("aria-checked"), "true");
+  assert.equal(rows[0].getAttribute("aria-checked"), "false");
+  menu.querySelector<HTMLButtonElement>('[data-mock-menu-action="refresh-sessions"]')!.click();
+  assert.equal(menu.hidden, false);
+  dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  assert.equal(dom.window.document.activeElement, rows.at(-1));
+  dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  assert.equal(menu.hidden, true);
+  assert.equal(dom.window.document.activeElement, trigger);
+  trigger.click();
+  dom.window.document.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  assert.equal(menu.hidden, true);
+});
+
 test("landing demo preserves browsers per tab and gives Restored badge precedence", (t) => {
   const { dom, mockup } = landingDemo();
   t.after(() => dom.window.close());
@@ -272,13 +309,15 @@ test("landing demo unified titlebar, appearance toggle, and research editorial s
   assert.equal(feed.hidden, false);
   assert.equal(reader.hidden, true);
 
-  // Inline feed composer prepends a live question under Today.
+  assert.equal(feed.querySelector("[data-mock-day-group], .research-feed-day-label"), null);
+
+  // Inline feed composer prepends a live question to the continuous list.
   const composer = research.querySelector<HTMLTextAreaElement>(".mock-feed-composer-input")!;
   composer.value = "How does cache prefix sharing work across side branches?";
   research.querySelector<HTMLButtonElement>("[data-mock-feed-composer-submit]")!.click();
   assert.equal(composer.value, "");
   assert.match(
-    research.querySelector('[data-mock-day-group="Today"] .research-feed-question')?.textContent ?? "",
+    research.querySelector('[data-mock-research-list] .research-feed-question')?.textContent ?? "",
     /cache prefix sharing/,
   );
 
@@ -1263,7 +1302,7 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /class="visually-hidden">All-in-one terminal for long-running agents</);
   assert.match(
     body,
-    /qmux is a terminal for CLI agents with visual transcripts, artifacts, cross-agent queues/,
+    /A multi-tab coding agent terminal that renders transcripts in full detail, so you can use CLIs like desktop agents\./,
   );
   assert.match(
     body,
@@ -1321,9 +1360,9 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.doesNotMatch(body, /Choose your own adventure\./);
   assert.match(
     body,
-    /Rapid iteration, long running workflows, or juggling lots of agents\? We(?:&#x27;|')ve got you covered\./,
+    /Queue the next task, branch into a worktree, and preview what your agent builds\./,
   );
-  assert.match(body, /Your terminal, powered up\./);
+  assert.match(body, /Desktop conveniences for terminal agents\.<\/h2>/);
   assert.doesNotMatch(
     body,
     /Use your terminal agents like a desktop app, or switch modes when you need it\./,
@@ -1384,11 +1423,11 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.doesNotMatch(porfforSection, /is-collapsed/);
   assert.match(
     body,
-    /title="autoresearch on GCP builder \(gcp-builder\.us-central1-a\.tdx-1-468104\)"/,
+    /title="autoresearch on gcp_box \(gcp-builder\.us-central1-a\.tdx-1-468104\)"/,
   );
   assert.match(body, /class="lucide pane-group-folder pane-group-remote-icon"/);
   assert.match(body, /data-mock-group="autoresearch"/);
-  assert.match(body, /class="pane-group-name">autoresearch@GCP builder<\/span>/);
+  assert.match(body, /class="pane-group-name">autoresearch@gcp_box<\/span>/);
   assert.doesNotMatch(body, /pane-group-remote-label/);
   assert.match(body, /class="turn-image"/);
   assert.match(body, /src="\/qmux\.png"/);
@@ -1547,10 +1586,13 @@ test("the landing page renders the app replica and its own image policy", async 
   assert.match(body, /Worktree management/);
   assert.match(body, /View and manage worktrees without CLI commands/);
   assert.match(body, /Artifact viewer/);
-  assert.match(body, /Switch between mockups, documents, and agents in a snap/);
+  assert.match(body, /choose View as site to simulate serving artifacts on a local server\./);
+  assert.match(body, /Connect an SSH workspace for shells, Claude Code, or Codex/);
+  assert.match(body, /class="composer-slash-token">\/copy</);
+  assert.match(body, /Preview documents and mockups, with static sites scoped to a folder/);
   assert.match(body, /Interactive composer/);
-  assert.match(body, /Stack, fork, and interleave sessions to get more done faster/);
-  assert.match(body, /Scroll back thousands of messages, even across auto-compactions/);
+  assert.match(body, /Queue prompts, fork sessions, and copy the last message/);
+  assert.match(body, /Read earlier turns and jump back to the latest response/);
   assert.match(body, /class="composer-slash-token">\/fork</);
   assert.match(body, /Fork this session/);
   assert.match(body, /Fork into a new worktree/);

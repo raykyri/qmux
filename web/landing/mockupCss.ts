@@ -1147,7 +1147,22 @@ export const MOCKUP_CSS = `
   translate: 0 -1px;
 }
 
+.app-mockup .app-titlebar .app-titlebar-icon-link svg,
+.app-mockup .app-titlebar-right-controls .turn-pane-header-button svg {
+  translate: 0 -0.5px;
+}
+
+.app-mockup .app-titlebar-icon-link,
+.app-mockup .app-titlebar-right-controls .turn-pane-header-button {
+  translate: 0 0.5px;
+}
+
 .app-mockup .app-titlebar .sidebar-mode-toggle.is-titlebar > :is(span, button) > svg {
+  translate: 0 0;
+}
+
+/* The wrapper rotates: offsetting its glyph makes it orbit the center. */
+.app-mockup .app-titlebar .research-inline-spinner > .lucide {
   translate: 0 0;
 }
 
@@ -1367,6 +1382,7 @@ export const MOCKUP_CSS = `
 }
 
 .app-mockup .turn-message-menu-popover,
+.app-mockup .turn-pane-session-menu,
 .app-mockup .composer-menu-popover {
   z-index: 16;
   gap: 2px;
@@ -1376,6 +1392,25 @@ export const MOCKUP_CSS = `
 
 .app-mockup .turn-message-menu-popover {
   width: 188px;
+}
+
+.app-mockup .turn-pane-session-menu {
+  width: 360px;
+}
+
+.app-mockup .turn-pane-session-menu-label {
+  padding: 5px 7px 2px;
+  color: var(--text-muted);
+  font-size: calc(10px + var(--font-ui-size-offset));
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+.app-mockup .turn-pane-session-menu .turn-message-menu-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .app-mockup .menu-item {
@@ -1833,6 +1868,7 @@ export const MOCKUP_CSS = `
   display: none;
 }
 .app-mockup .app-shell.is-terminal-expanded .mock-terminal {
+  grid-row: 1 / -1;
   position: absolute;
   top: var(--app-titlebar-height);
   left: var(--sidebar-width);
@@ -1840,10 +1876,27 @@ export const MOCKUP_CSS = `
   bottom: 0;
   z-index: 8;
 }
-.app-mockup .turn-timeline[data-mock-pinned-user="true"] > .role-user {
+/* Pin the user's prompt, never injected instructions or skill disclosures.
+   Expanded transcripts keep every message in normal reading order. */
+.app-mockup .app-shell:not(.is-transcript-expanded)
+  .turn-timeline[data-mock-pinned-user="true"] > .role-user:not(.is-tagged-instruction-message) {
   position: sticky;
   top: 0;
   z-index: 2;
+}
+
+/* Cover the scroller's 10px top padding so text cannot peek over the card.
+   End at the outer border rather than painting over its rounded corners. */
+.app-mockup .app-shell:not(.is-transcript-expanded)
+  .turn-timeline[data-mock-pinned-user="true"] > .role-user:not(.is-tagged-instruction-message)::before {
+  content: "";
+  position: absolute;
+  top: -11px;
+  left: -11px;
+  right: -12px;
+  height: 10px;
+  z-index: -1;
+  background: var(--right-pane-bg);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1851,6 +1904,8 @@ export const MOCKUP_CSS = `
    the sidebar beneath the unified titlebar, exactly as the app does, and the
    timeline collapses to a centred reading column rather than running full width. */
 .app-mockup .app-shell.is-transcript-expanded .turn-pane {
+  /* The absolute inset already clears the titlebar; row 2 would add it twice. */
+  grid-row: 1 / -1;
   position: absolute;
   top: var(--app-titlebar-height);
   right: 0;
@@ -2142,7 +2197,7 @@ export const MOCKUP_CSS = `
   flex-direction: column;
   gap: 1px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
 }
 
 .app-mockup .prompt-library-section {
@@ -2335,7 +2390,7 @@ export const MOCKUP_CSS = `
   max-height: 244px;
   padding: 3px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
 }
 
 .app-mockup .artifact-tray-row {
@@ -2399,8 +2454,8 @@ export const MOCKUP_CSS = `
   top: calc(var(--app-titlebar-height) + 12px);
   right: calc(var(--turn-pane-width) + 20px);
   height: calc(100% - var(--app-titlebar-height) - 32px);
-  left: calc(var(--sidebar-width) + 24px);
-  z-index: 8;
+  left: 64px;
+  z-index: 13;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2455,6 +2510,13 @@ export const MOCKUP_CSS = `
   gap: 6px;
 }
 
+.app-mockup .browser-preview-mode-label {
+  align-self: center;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .app-mockup .browser-overlay-nav-form {
   display: flex;
   flex: 1;
@@ -2489,6 +2551,56 @@ export const MOCKUP_CSS = `
   background: #101314;
 }
 
+.app-mockup .browser-overlay-page[data-mock-browser-kind="default"] {
+  padding: 16px 20px;
+  background: #0f0f0f;
+  overflow-y: auto;
+}
+.app-mockup .mock-youtube { color: #f1f1f1; font-family: Arial, sans-serif; font-size: 12px; }
+.app-mockup .mock-youtube svg { flex-shrink: 0; }
+.app-mockup .mock-youtube-header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+.app-mockup .mock-youtube-brand { display: flex; align-items: center; gap: 3px; font-size: 18px; font-weight: 700; letter-spacing: -1px; white-space: nowrap; }
+.app-mockup .mock-youtube-brand > span { display: grid; place-items: center; width: 27px; height: 19px; border-radius: 6px; background: #f03; color: white; font-size: 12px; }
+.app-mockup .mock-youtube-search { display: flex; align-items: center; flex: 1; min-width: 0; border: 1px solid #303030; border-radius: 20px; color: #ccc; overflow: hidden; }
+.app-mockup .mock-youtube-search > span { flex: 1; padding: 8px 12px; overflow: hidden; white-space: nowrap; }
+.app-mockup .mock-youtube-search > svg { box-sizing: content-box; padding: 7px 12px; background: #222; border-left: 1px solid #303030; }
+.app-mockup .mock-youtube-round, .app-mockup .mock-youtube-account { display: grid; place-items: center; flex-shrink: 0; width: 29px; height: 29px; border-radius: 50%; background: #272727; }
+.app-mockup .mock-youtube-account { background: #7250a0; color: white; }
+.app-mockup .mock-youtube-player { position: relative; overflow: hidden; border-radius: 10px; background: black; }
+.app-mockup .mock-youtube-video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: contain; }
+.app-mockup .mock-youtube-player-chrome { position: absolute; bottom: 0; left: 0; right: 0; padding: 24px 12px 10px; background: linear-gradient(transparent, #000b); pointer-events: none; }
+.app-mockup .mock-youtube-progress { height: 3px; background: #ffffff60; margin-bottom: 10px; }
+.app-mockup .mock-youtube-progress > span { display: block; width: 20%; height: 100%; background: #f03; }
+.app-mockup .mock-youtube-player-tools { display: flex; align-items: center; gap: 14px; font-size: 10px; }
+.app-mockup .mock-youtube-player-spacer { flex: 1; }
+.app-mockup .mock-youtube h4 { margin: 12px 0; font-size: 16px; line-height: 1.4; font-weight: 700; }
+.app-mockup .mock-youtube-channel { display: flex; align-items: center; gap: 9px; }
+.app-mockup .mock-youtube-avatar { display: grid; place-items: center; flex-shrink: 0; width: 33px; height: 33px; border-radius: 50%; object-fit: cover; font-size: 15px; }
+.app-mockup .mock-youtube-channel-name { display: flex; flex-direction: column; gap: 4px; }
+.app-mockup .mock-youtube-channel-name strong { display: flex; align-items: center; gap: 5px; }
+.app-mockup .mock-youtube-channel-name small { color: #aaa; font-size: 10px; }
+.app-mockup .mock-youtube-subscribe { margin-left: 9px; padding: 9px 13px; border-radius: 20px; background: #f1f1f1; color: #0f0f0f; font-weight: 600; }
+.app-mockup .mock-youtube-actions { display: flex; gap: 7px; margin: 12px 0; }
+.app-mockup .mock-youtube-pill { display: flex; align-items: center; gap: 9px; padding: 8px 12px; background: #272727; border-radius: 20px; font-weight: 600; }
+.app-mockup .mock-youtube-pill i { width: 1px; height: 17px; background: #555; margin: 0 2px; }
+.app-mockup .mock-youtube-description { display: flex; flex-direction: column; gap: 5px; padding: 12px; border-radius: 10px; background: #272727; font-size: 11px; line-height: 1.5; }
+.app-mockup .mock-youtube-tags { color: #3ea6ff; overflow-wrap: anywhere; }
+.app-mockup .mock-youtube-comments { margin-top: 20px; }
+.app-mockup .mock-youtube-comments-heading { display: flex; align-items: center; gap: 24px; margin-bottom: 20px; }
+.app-mockup .mock-youtube-comments-heading > strong { font-size: 16px; }
+.app-mockup .mock-youtube-comments-heading > span { display: flex; align-items: center; gap: 7px; }
+.app-mockup .mock-youtube-add-comment { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+.app-mockup .mock-youtube-add-comment > span:last-child { flex: 1; color: #aaa; border-bottom: 1px solid #444; padding-bottom: 7px; }
+.app-mockup .mock-youtube-comment { display: flex; gap: 11px; margin-bottom: 20px; }
+.app-mockup .mock-youtube-comment-body { flex: 1; min-width: 0; }
+.app-mockup .mock-youtube-comment-author { display: flex; align-items: center; gap: 6px; font-size: 10px; }
+.app-mockup .mock-youtube-comment-author > span { color: #aaa; }
+.app-mockup .mock-youtube-comment-author > svg { margin-left: auto; }
+.app-mockup .mock-youtube-comment p { margin: 6px 0 9px; font-size: 12px; line-height: 1.5; }
+.app-mockup .mock-youtube-comment-actions { display: flex; align-items: center; gap: 10px; font-size: 10px; }
+.app-mockup .mock-youtube-comment-actions > strong { margin-left: 6px; }
+.app-mockup .mock-youtube-replies { display: flex; align-items: center; gap: 8px; margin-top: 12px; color: #3ea6ff; font-weight: 600; font-size: 11px; }
+
 /* A stand-in for the dev server's page: enough structure to read as a rendered
    document, with none of it pretending to be live. */
 .app-mockup .mock-preview {
@@ -2499,6 +2611,7 @@ export const MOCKUP_CSS = `
   color: #1c2022;
 }
 
+.app-mockup .mock-youtube[hidden],
 .app-mockup .mock-preview[hidden] {
   display: none;
 }
@@ -2674,7 +2787,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   min-height: 0;
   flex: 0 1 auto;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   padding-block: 4px;
 }
 
@@ -3070,7 +3183,8 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
      question keeps its left edge when the visitor opens its page. */
   padding: 0 clamp(24px, 5vw, 72px);
   overflow: hidden auto;
-  overscroll-behavior: contain;
+  /* Let scrolling continue onto the landing page at either edge. */
+  overscroll-behavior: auto;
   scrollbar-width: thin;
 }
 
@@ -3306,30 +3420,14 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   background: var(--surface-fill-subtle);
 }
 
-.app-mockup .research-feed-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.app-mockup .research-feed-day-group[hidden] {
-  display: none;
-}
-
-.app-mockup .research-feed-day-label {
-  margin: 0 0 8px;
-  color: var(--text-subtle);
-  font-size: calc(14px + var(--font-ui-size-offset));
-}
-
 .app-mockup .research-feed-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-/* Each item previews the top of its page in the page's type: the 16.5px
-   question, two lines of the 15.5px answer, and the 14.5px meta line. */
+/* Each item previews the top of its page in the page's type: the 15.25px
+   question, two lines of the 15px answer, and the 14px meta line. */
 .app-mockup .research-feed-item {
   position: relative;
   display: flex;
@@ -3368,7 +3466,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   top: 22px;
   right: calc(100% + 8px);
   display: flex;
-  height: calc((16px + var(--font-ui-size-offset)) * 1.4);
+  height: calc((15.25px + var(--font-ui-size-offset)) * 1.4);
   align-items: center;
   gap: 4px;
 }
@@ -3415,8 +3513,8 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 
 .app-mockup .research-feed-question {
   margin: 0;
-  color: var(--text-heading);
-  font-size: calc(16px + var(--font-ui-size-offset));
+  color: var(--text-strong);
+  font-size: calc(15.25px + var(--font-ui-size-offset));
   font-weight: 560;
   line-height: 1.4;
   letter-spacing: -0.012em;
@@ -3625,7 +3723,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   /* Vertical only: wide content scrolls inside its own container, so this one
      never scrolls sideways legitimately. */
   overflow: hidden auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
 }
 
 .app-mockup .research-document-scroll[hidden] {
@@ -3664,8 +3762,8 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 .app-mockup .research-prompt.is-title .turn-markdown {
-  color: var(--text-heading);
-  font-size: calc(16px + var(--font-ui-size-offset));
+  color: var(--text-strong);
+  font-size: calc(15.25px + var(--font-ui-size-offset));
   font-weight: 560;
   line-height: 1.4;
   letter-spacing: -0.012em;
@@ -4875,6 +4973,16 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 }
 
 @container mockup (max-width: 36rem) {
+  /* Preserve the address and close action when previewing local HTML on phones. */
+  .app-mockup .browser-overlay-history-controls {
+    display: none;
+  }
+
+  .app-mockup .browser-overlay-nav {
+    padding: 0 6px;
+    gap: 4px;
+  }
+
   /* The session id is the header's most useful text; drop the secondary
      controls before letting it truncate to nothing. */
   .app-mockup .turn-pane-header-controls > .turn-pane-header-button:not([data-mock-action="expand-transcript"]):not(.artifact-tray-toggle),
@@ -5210,7 +5318,7 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
   bottom: 44px;
   z-index: 2;
   box-sizing: border-box;
-  width: min(320px, 100%);
+  width: 100%;
   padding: 4px;
   overflow: hidden;
   border: 0.5px solid var(--control-border);
@@ -5259,8 +5367,8 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 
 .mini-mockup .composer-slash-token {
   color: var(--accent-color);
-  font-family: var(--font-mono);
-  font-size: calc(var(--fs-base) - 1px - var(--font-ui-size-offset));
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
   font-weight: 500;
   white-space: nowrap;
 }

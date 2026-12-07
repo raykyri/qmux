@@ -10,6 +10,7 @@ import React from "react";
 import {
   ArrowDownIcon,
   Columns2Icon,
+  CopyIcon,
   FileTextIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -150,7 +151,7 @@ function ArtifactsMini() {
 }
 
 // Typing a slash in the composer raises the command typeahead over the
-// transcript; "/fo" still matches both commands.
+// transcript; "/" matches all three commands.
 function SlashCommandsMini() {
   return (
     <div className="mini-composer">
@@ -178,10 +179,17 @@ function SlashCommandsMini() {
             <span className="composer-slash-token">/worktree</span>
             <span className="composer-slash-summary">Fork into a new worktree</span>
           </span>
+          <span className="composer-slash-option">
+            <span className="composer-slash-icon">
+              <CopyIcon size={12} strokeWidth={1.75} />
+            </span>
+            <span className="composer-slash-token">/copy</span>
+            <span className="composer-slash-summary">Copy the last message</span>
+          </span>
         </div>
       </div>
       <div className="mini-composer-field">
-        <span className="mini-composer-text">/fo</span>
+        <span className="mini-composer-text">/</span>
         <span className="mini-composer-caret" />
       </div>
     </div>
@@ -273,20 +281,20 @@ export default function FeatureMiniMockups() {
       </MiniModule>
       <MiniModule
         label="Artifact viewer"
-        sub="Switch between mockups, documents, and agents in a snap"
+        sub="Preview documents and mockups, with static sites scoped to a folder"
         fade
       >
         <ArtifactsMini />
       </MiniModule>
       <MiniModule
         label="Interactive composer"
-        sub="Stack, fork, and interleave sessions to get more done faster"
+        sub="Queue prompts, fork sessions, and copy the last message"
       >
         <SlashCommandsMini />
       </MiniModule>
       <MiniModule
         label="History view"
-        sub="Scroll back thousands of messages, even across auto-compactions"
+        sub="Read earlier turns and jump back to the latest response"
         fade
       >
         <KeepWorkingMini />

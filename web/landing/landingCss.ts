@@ -31,7 +31,7 @@ export const LANDING_CSS = `
   color-scheme: light dark;
   --bg: #fcfcfc;
   --fg: #2e2e2e;
-  --muted: #767676;
+  --muted: #737373;
   --surface: #f3f3f3;
   --surface-strong: #e8e8e8;
   --line: #2e2e2e;
@@ -352,6 +352,27 @@ code {
   line-height: 25px;
 }
 
+.workflow-notes {
+  grid-column: 1 / 9;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gutter);
+  margin: 1rem 0;
+}
+
+.workflow-notes h2 {
+  margin-bottom: 0.75rem;
+  font-size: 1.25rem;
+  line-height: 1.2;
+  font-weight: 500;
+}
+
+.workflow-notes p {
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
 .product-shot {
   grid-column: 1 / 9;
   margin: 0;
@@ -360,6 +381,7 @@ code {
 .product-thesis,
 .research-product-heading {
   max-width: 820px;
+  font-weight: 400;
   font-size: clamp(1.5rem, 2.35vw, 2rem);
   line-height: 1.15;
   text-align: center;
@@ -442,6 +464,10 @@ code {
 }
 
 @media (max-width: 52rem) {
+  .workflow-notes {
+    grid-template-columns: 1fr;
+  }
+
   .hero-lead {
     grid-column: 1 / 9;
     text-align: left;

@@ -58,25 +58,26 @@ function Hero() {
         </h1>
         <div className="intro-copy">
           <p>
-            qmux is a terminal for CLI agents with visual transcripts, artifacts,
-            cross-agent queues, and more.
+            A multi-tab coding agent terminal that renders transcripts in full
+            detail, so you can use CLIs like desktop agents.
           </p>
         </div>
         <HeroAgents />
       </div>
       <figure className="product-shot">
         <AppMockup />
-        <p className="product-thesis">Your terminal, powered up.</p>
+        <h2 className="product-thesis">Desktop conveniences for terminal agents.</h2>
         <p className="product-thesis-description">
-          Rapid iteration, long running workflows, or juggling lots of agents? We&apos;ve got you
-          covered.
+          Queue the next task, branch into a worktree, and preview what your agent
+          builds. Read earlier turns or jump to the latest response without digging
+          through terminal output.
         </p>
         <FeatureMiniMockups />
         <div className="research-product-intro">
-          <p className="research-product-heading">Agents in the same window.</p>
+          <h2 className="research-product-heading">Research agents for CLI subscriptions.</h2>
           <p className="product-thesis-description">
-            Switch to Agents in the top bar to ask a question, scan your editorial stream of
-            answers, pin key threads, and keep Recent Activity alongside them.
+            Switch to Agents to ask questions, branch into follow-ups, and keep track
+            of long-running research projects. Uses your existing CLI subscriptions.
           </p>
         </div>
         {/* The second replica opens in research mode. It lists every terminal tab
@@ -90,6 +91,23 @@ function Hero() {
           />
         </div>
       </figure>
+      <section className="workflow-notes" aria-label="More ways to work">
+        <div>
+          <h2>In-app artifact browser</h2>
+          <p>
+            Open HTML, Markdown, images, and local artifacts.
+            Preview a local HTML file on its own, or choose View as site to simulate
+            serving artifacts on a local server.
+          </p>
+        </div>
+        <div>
+          <h2>Cloud sessions</h2>
+          <p>
+            Connect an SSH workspace for shells, Claude Code, or Codex. Manage remote
+            worktrees and reconnect to agents that keep running in tmux.
+          </p>
+        </div>
+      </section>
     </section>
   );
 }

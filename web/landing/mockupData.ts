@@ -129,7 +129,7 @@ export const MOCK_GROUPS: MockGroup[] = [
   {
     name: "autoresearch",
     remote: {
-      label: "GCP builder",
+      label: "gcp_box",
       host: "gcp-builder.us-central1-a.tdx-1-468104",
     },
     collapsed: true,
@@ -1465,7 +1465,7 @@ export const ARTIFACTS: MockArtifact[] = [
   { name: "notes-landing-demo.md", meta: "4 days ago" },
 ];
 
-export const BROWSER_URL = "localhost:8787/";
+export const BROWSER_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
 
 export const SESSION_LABELS: Record<string, string> = {
   "qmux-landing-transcript": "Session: 019ff401-839a-7a51-b…",

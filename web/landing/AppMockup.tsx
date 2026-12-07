@@ -15,6 +15,7 @@
 //     ran it appears.
 //   * `data-mock-features` lists the enhancements to run; drop a name and that
 //     feature stays off while the rest keep working.
+import { Menu, Mic, ThumbsUp, ThumbsDown, Share2, ListFilter, VolumeX, Pause, Maximize } from "lucide-react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -264,15 +265,7 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
   const documentCount = activeIds.filter((id) => MOCK_RESEARCH_DOCS[id]?.kind === "document").length;
   const archivedCount = MOCK_RESEARCH_ARCHIVED.length;
 
-  const dayMap = new Map<string, string[]>();
-  for (const id of [...activeIds, ...MOCK_RESEARCH_ARCHIVED]) {
-    const doc = MOCK_RESEARCH_DOCS[id];
-    if (!doc) continue;
-    const list = dayMap.get(doc.day) ?? [];
-    list.push(id);
-    dayMap.set(doc.day, list);
-  }
-  const dayGroups = Array.from(dayMap.entries());
+  const feedIds = [...activeIds, ...MOCK_RESEARCH_ARCHIVED];
 
   return (
     <div
@@ -369,84 +362,69 @@ function ResearchFeedView({ visible }: { visible: boolean }) {
         </aside>
 
         <div className="research-feed-stream">
-          <div className="research-feed-groups" data-mock-research-groups>
-            {dayGroups.map(([day, ids]) => {
-              const allArchived = ids.every((id) => MOCK_RESEARCH_ARCHIVED.includes(id));
+          <div className="research-feed-list" data-mock-research-list>
+            {feedIds.map((id) => {
+              const doc = MOCK_RESEARCH_DOCS[id];
+              const isPinned = pinnedSet.has(id);
+              const isArchived = MOCK_RESEARCH_ARCHIVED.includes(id);
+              const question = researchFeedQuestion(doc);
               return (
-                <section
-                  key={day}
-                  className="research-feed-day-group"
-                  data-mock-day-group={day}
-                  hidden={allArchived}
+                <article
+                  key={id}
+                  className={`research-feed-item${isArchived ? " is-archived" : ""}`}
+                  data-mock-research-item={id}
+                  data-mock-research-open={id}
+                  data-mock-research-title={doc.title}
+                  data-mock-research-thread={doc.thread ?? ""}
+                  data-mock-research-kind={doc.kind}
+                  data-mock-research-pinned={isPinned ? "true" : "false"}
+                  data-mock-research-unread={doc.unseen ? "true" : "false"}
+                  data-mock-research-archived={isArchived ? "true" : "false"}
+                  data-mock-research-search-text={`${question} ${doc.title} ${doc.preview} ${doc.model} ${doc.workspace}`.toLowerCase()}
+                  hidden={isArchived}
                 >
-                  <div className="research-feed-day-label">{day}</div>
-                  <div className="research-feed-list">
-                    {ids.map((id) => {
-                      const doc = MOCK_RESEARCH_DOCS[id];
-                      const isPinned = pinnedSet.has(id);
-                      const isArchived = MOCK_RESEARCH_ARCHIVED.includes(id);
-                      const question = researchFeedQuestion(doc);
-                      return (
-                        <article
-                          key={id}
-                          className={`research-feed-item${isArchived ? " is-archived" : ""}`}
-                          data-mock-research-item={id}
-                          data-mock-research-open={id}
-                          data-mock-research-title={doc.title}
-                          data-mock-research-thread={doc.thread ?? ""}
-                          data-mock-research-kind={doc.kind}
-                          data-mock-research-pinned={isPinned ? "true" : "false"}
-                          data-mock-research-unread={doc.unseen ? "true" : "false"}
-                          data-mock-research-archived={isArchived ? "true" : "false"}
-                          data-mock-research-search-text={`${question} ${doc.title} ${doc.preview} ${doc.model} ${doc.workspace}`.toLowerCase()}
-                          hidden={isArchived}
-                        >
-                          <span className="research-feed-item-status">
-                            {!isArchived && doc.running ? (
-                              <span
-                                className="research-inline-spinner"
-                                role="status"
-                                aria-label="Running"
-                              >
-                                <LoaderCircleIcon size={12} />
-                              </span>
-                            ) : null}
-                            {!isArchived && doc.unseen ? (
-                              <span
-                                className="research-feed-status-dot is-unseen"
-                                role="img"
-                                title="Unread"
-                                aria-label="Unread"
-                              />
-                            ) : null}
-                          </span>
-                          <div className="research-feed-item-actions">
-                            <span
-                              className="icon-button research-feed-action-btn"
-                              data-mock-research-menu-trigger={id}
-                              title="More options"
-                              aria-label="More options"
-                            >
-                              <EllipsisIcon size={13} />
-                            </span>
-                          </div>
-
-                          <div className="research-feed-question-row">
-                            <h2 className="research-feed-question">{question}</h2>
-                          </div>
-
-                          <p className="research-feed-preview">{doc.preview}</p>
-
-                          <div className="research-feed-item-meta">
-                            <ResearchModelLabel doc={doc} />
-                            <span className="research-feed-workspace-tag">{doc.workspace}</span>
-                            <span className="research-feed-time">{doc.time}</span>
-                          </div>
-                        </article>
-                      );
-                    })}
+                  <span className="research-feed-item-status">
+                    {!isArchived && doc.running ? (
+                      <span
+                        className="research-inline-spinner"
+                        role="status"
+                        aria-label="Running"
+                      >
+                        <LoaderCircleIcon size={12} />
+                      </span>
+                    ) : null}
+                    {!isArchived && doc.unseen ? (
+                      <span
+                        className="research-feed-status-dot is-unseen"
+                        role="img"
+                        title="Unread"
+                        aria-label="Unread"
+                      />
+                    ) : null}
+                  </span>
+                  <div className="research-feed-item-actions">
+                    <span
+                      className="icon-button research-feed-action-btn"
+                      data-mock-research-menu-trigger={id}
+                      title="More options"
+                      aria-label="More options"
+                    >
+                      <EllipsisIcon size={13} />
+                    </span>
                   </div>
-                </section>
+
+                  <div className="research-feed-question-row">
+                    <h2 className="research-feed-question">{question}</h2>
+                  </div>
+
+                  <p className="research-feed-preview">{doc.preview}</p>
+
+                  <div className="research-feed-item-meta">
+                    <ResearchModelLabel doc={doc} />
+                    <span className="research-feed-workspace-tag">{doc.workspace}</span>
+                    <span className="research-feed-time">{doc.time}</span>
+                  </div>
+                </article>
               );
             })}
           </div>
@@ -1295,11 +1273,19 @@ function TurnPaneHeader({ transcriptExpanded = false }: { transcriptExpanded?: b
     <div className="app-titlebar-right-controls">
       <div className="turn-pane-session-control">
         <span className="control-button turn-pane-header-button" data-mock-menu-trigger title="Session actions" aria-label="Session actions">
-          <ChevronDownIcon size={14} />
+          <HistoryIcon size={14} />
           <span className="turn-pane-session" hidden>{SESSION_LABEL}</span>
         </span>
-        <MockMenu name="session" label="Session actions" className="turn-message-menu" items={[
-          { label: "Copy Session ID" }, { label: "Refresh sessions" },
+        <MockMenu name="session" label="Session actions" className="turn-pane-session-menu" items={[
+          { label: "Copy Session ID", disabled: true },
+          { label: "Refresh sessions", action: "refresh-sessions" },
+          { label: "Select Session", separator: true },
+          ...MOCK_GROUPS.flatMap((group) => group.panes.map((pane) => ({
+            label: pane.title,
+            badge: group.name,
+            sessionId: pane.sessionId,
+            action: "select-session" as const,
+          }))),
         ]} />
       </div>
       <div className="turn-pane-header-controls">
@@ -1325,7 +1311,7 @@ function TurnPaneHeader({ transcriptExpanded = false }: { transcriptExpanded?: b
         <span
           className="control-button turn-pane-header-button"
           data-mock-action="browser"
-          title="Show browser"
+          title="Show browser (⌘⇧B)"
           aria-label="Show browser"
         >
           <GlobeIcon size={14} />
@@ -1362,7 +1348,8 @@ interface MockMenuItem {
   label: string;
   badge?: string;
   disabled?: boolean;
-  action?: "pin-user-message" | "queue-split";
+  action?: "pin-user-message" | "queue-split" | "select-session" | "refresh-sessions";
+  sessionId?: string;
   separator?: boolean;
 }
 
@@ -1386,14 +1373,19 @@ function MockMenu({
       hidden
     >
       {items.map((item) => item.separator ? (
-        <div key={item.label} className="menu-divider" role="separator" />
+        name === "session" ? <div key={item.label}>
+          <div className="menu-divider" role="separator" />
+          <div className="turn-pane-session-menu-label">{item.label}</div>
+        </div> : <div key={item.label} className="menu-divider" role="separator" />
       ) : (
         <span
           className={`menu-item turn-message-menu-item${item.disabled ? " is-disabled" : ""}`}
           data-mock-menu-item
           data-mock-menu-action={item.action}
-          role={item.action ? "menuitemcheckbox" : "menuitem"}
-          aria-checked={item.action ? item.action === "pin-user-message" : undefined}
+          data-mock-history-session={item.sessionId}
+          role={item.action && item.action !== "refresh-sessions" ? "menuitemcheckbox" : "menuitem"}
+          aria-checked={item.action === "select-session" ? item.sessionId === DEFAULT_SESSION_ID
+            : item.action && item.action !== "refresh-sessions" ? item.action === "pin-user-message" : undefined}
           aria-disabled={item.disabled || undefined}
           key={item.label}
         >
@@ -1695,6 +1687,14 @@ function BrowserOverlay() {
         </span>
         <div className="browser-overlay-nav-controls">
           <span
+            className="browser-preview-mode-label"
+            data-mock-preview-mode
+            title="Preview this HTML file on its own. In qmux, choose View as site to load assets from its project folder."
+            hidden
+          >
+            View as file
+          </span>
+          <span
             className="icon-button browser-overlay-button"
             title="Expand browser to full width"
             aria-label="Expand browser to full width"
@@ -1717,8 +1717,55 @@ function BrowserOverlay() {
           </span>
         </div>
       </div>
-      <div className="browser-overlay-page">
-        <div className="mock-preview" data-mock-browser-page="default">
+      <div className="browser-overlay-page" data-mock-browser-kind="default">
+        <div className="mock-youtube" data-mock-browser-page="default">
+          <div className="mock-youtube-header">
+            <Menu size={17} />
+            <span className="mock-youtube-brand"><span aria-hidden="true">▶</span>YouTube</span>
+            <span className="mock-youtube-search"><span>Rick Astley</span><SearchIcon size={16} /></span>
+            <span className="mock-youtube-round"><Mic size={15} /></span>
+            <span className="mock-youtube-account">Q</span>
+          </div>
+          <div className="mock-youtube-player">
+          <img
+            className="mock-youtube-video"
+            data-mock-video
+            src="/video-poster.jpg"
+            width={638}
+            height={496}
+            alt="Rick Astley dancing — silent animated loop"
+          />
+          <div className="mock-youtube-player-chrome" aria-hidden="true">
+            <div className="mock-youtube-progress"><span /></div>
+            <div className="mock-youtube-player-tools"><Pause size={16} fill="currentColor" /><VolumeX size={16} /><span>0:43 / 3:33</span><span className="mock-youtube-player-spacer" /><SettingsIcon size={16} /><Maximize size={16} /></div>
+          </div>
+          </div>
+          <h4>Rick Astley - Never Gonna Give You Up (Official Music Video)</h4>
+          <div className="mock-youtube-channel">
+            <img className="mock-youtube-avatar" src="/video-poster.jpg" alt="" />
+            <span className="mock-youtube-channel-name"><strong>Rick Astley <CheckIcon size={11} /></strong><small>4.5M subscribers</small></span>
+            <span className="mock-youtube-subscribe">Subscribe</span>
+          </div>
+          <div className="mock-youtube-actions" aria-hidden="true">
+            <span className="mock-youtube-pill"><ThumbsUp size={15} />18M<i /><ThumbsDown size={15} /></span>
+            <span className="mock-youtube-pill"><Share2 size={15} />Share</span>
+            <span className="mock-youtube-pill"><EllipsisIcon size={17} /></span>
+          </div>
+          <div className="mock-youtube-description"><strong>1.6B views &nbsp; 16 years ago</strong><span>Rick Astley — Never Gonna Give You Up (Official Music Video)</span><span className="mock-youtube-tags">#RickAstley #NeverGonnaGiveYouUp #OfficialMusicVideo</span><strong>…more</strong></div>
+          <div className="mock-youtube-comments">
+            <div className="mock-youtube-comments-heading"><strong>2.4M Comments</strong><span><ListFilter size={16} />Sort by</span></div>
+            <div className="mock-youtube-add-comment"><span className="mock-youtube-account">Q</span><span>Add a comment...</span></div>
+            {[
+              { name: "@justonemoretab", age: "1 week ago", avatar: "J", color: "#846246", text: "The only dependency that never lets you down.", likes: "8.4K", replies: "64 replies" },
+            ].map((comment) => (
+              <div className="mock-youtube-comment" key={comment.name}>
+                <span className="mock-youtube-avatar" style={{ background: comment.color }}>{comment.avatar}</span>
+                <div className="mock-youtube-comment-body"><div className="mock-youtube-comment-author"><strong>{comment.name}</strong><span>{comment.age}</span><EllipsisVerticalIcon size={15} /></div><p>{comment.text}</p><div className="mock-youtube-comment-actions"><ThumbsUp size={13} /><span>{comment.likes}</span><ThumbsDown size={13} /><strong>Reply</strong></div><span className="mock-youtube-replies"><ChevronDownIcon size={15} />{comment.replies}</span></div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="mock-preview" data-mock-browser-page="artifact" hidden>
           <p className="mock-preview-eyebrow">qmux &middot; landing preview</p>
           <h4>Interactive session mock</h4>
           <p className="mock-preview-figure">14 sessions rendered</p>

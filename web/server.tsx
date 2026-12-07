@@ -365,6 +365,11 @@ async function routeRequest(
     );
     return;
   }
+  if (url.pathname === "/video.gif" || url.pathname === "/video-poster.jpg") {
+    await serveStaticFile(response, join(context.siteDir, url.pathname.slice(1)),
+      url.pathname.endsWith(".gif") ? "image/gif" : "image/jpeg", request.method);
+    return;
+  }
   if (url.pathname === "/logo.png" || url.pathname === "/qmux.png") {
     const name = normalize(url.pathname.slice(1));
     await serveStaticFile(response, join(context.siteDir, name), "image/png", request.method);
