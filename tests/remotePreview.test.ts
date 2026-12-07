@@ -36,3 +36,35 @@ test("failed refresh exposes the existing cache without automatically opening it
   requests.open(target); await flush();
   assert.equal(states.p.url, null); assert.equal(states.p.cachedAvailable, true); assert.equal(states.p.error, "Disconnected"); requests.dispose();
 });
+
+test("external remote links fetch and open the source without publishing an internal preview", async () => {
+  const { openRemotePreviewExternal } = await import("../src/lib/remotePreview");
+  const calls: string[] = [];
+  let polls = 0;
+  await openRemotePreviewExternal({
+    start: async (requested, cached) => {
+      assert.deepEqual(requested, target);
+      assert.equal(cached, false);
+      calls.push("start");
+      return "external";
+    },
+    status: async () => ++polls === 1 ? { ...ready, url: null } : ready,
+    close: async (id) => { calls.push(`close:${id}`); },
+  }, target, async (url) => { calls.push(`open:${url}`); });
+  assert.deepEqual(calls, ["start", `open:${ready.url}#results`, "close:external"]);
+});
+
+test("external remote links release their request after fetch or external-opener failure", async () => {
+  const { openRemotePreviewExternal } = await import("../src/lib/remotePreview");
+  for (const failure of ["fetch", "open"]) {
+    let closed = false;
+    let opened = false;
+    await assert.rejects(openRemotePreviewExternal({
+      start: async () => "external",
+      status: async () => failure === "fetch" ? { ...ready, error: "fetch failed" } : ready,
+      close: async () => { closed = true; },
+    }, target, async () => { opened = true; throw new Error("open failed"); }), new RegExp(`${failure} failed`));
+    assert.equal(opened, failure === "open");
+    assert.equal(closed, true);
+  }
+});

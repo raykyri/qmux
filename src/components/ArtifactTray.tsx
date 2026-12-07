@@ -259,7 +259,7 @@ export default function ArtifactTray({
                 className={`artifact-tray-row${other ? " is-other" : ""}`}
                 onMouseEnter={() => onHoverArtifact(artifact)}
                 onMouseLeave={() => onHoverArtifact(null)}
-                onClick={() => onOpen(artifact)}
+                onClick={(event) => event.metaKey ? onOpenExternal(artifact) : onOpen(artifact)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();

@@ -8,7 +8,7 @@ import { ComposerDrafts } from "./lib/composerDrafts";
 import { composerFileDrops } from "./lib/composerFileDrop";
 import { afterStartupPaint, loadInitialWorkspace, reconcileStartupArtifacts, reconcileStartupDrafts, startupResearchPane } from "./lib/startupHydration";
 import RemoteLinkContextMenu from "./components/RemoteLinkContextMenu";
-import { useRemoteFilePreviews } from "./hooks/useRemoteFilePreviews";
+import { openRemoteFileExternal, useRemoteFilePreviews } from "./hooks/useRemoteFilePreviews";
 import RemotePreviewStatus from "./components/RemotePreviewStatus";
 import type { RemotePreviewTarget } from "./lib/remotePreview";
 import type {
@@ -3256,6 +3256,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // local paths choose protected preview, reveal, or an explicit OS open.
   const { previews: remotePreviews, requests: remotePreviewRequests } = useRemoteFilePreviews();
   const remotePreviewTriggersRef = useRef(new Map<string, HTMLElement>());
+  const [linkMenuBounds, setLinkMenuBounds] = useState<DOMRect | null>(null);
   const [linkMenu, setLinkMenu] = useState<{
     url: string;
     x: number;
@@ -4896,7 +4897,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           setError("This remote transcript has no saved file context yet");
           return;
         }
-        startRemotePreview({ paneId, transcript, path: localPath, fragment: fileTarget?.fragment ?? "" }, false, trigger);
+        const target = { paneId, transcript, path: localPath, fragment: fileTarget?.fragment ?? "" };
+        if (external) {
+          void openRemoteFileExternal(target).catch(reportHumanBrowserError);
+        } else {
+          startRemotePreview(target, false, trigger);
+        }
         return;
       }
       const fileServerPort = configRef.current?.fileServerPort ?? null;
@@ -5786,7 +5792,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const visiblePaneOverlayBlocking = [...terminalOverlayBlockedPaneIds].some(
     (paneId) => visibleTerminalPaneIdSet.has(paneId) && (!expandedTerminalId || paneId === expandedTerminalId),
   );
-  const nativeModalOccluded = Boolean(
+  const nativeDialogOccluded = Boolean(
     settingsOpen ||
       imageLightbox !== null ||
       diagramLightbox !== null ||
@@ -5804,13 +5810,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       exitPreflightRequest ||
       renamePaneId ||
       renameGroupId ||
-      linkMenu ||
       paneContextMenu ||
       groupMenu ||
       newMenuOpen,
   );
+  const nativeModalOccluded = nativeDialogOccluded || Boolean(linkMenu);
   const nativeBrowserOccluded = Boolean(
-    nativeModalOccluded || appToast || userNotifications.length > 0 || folderPickerStatus,
+    nativeDialogOccluded || appToast || userNotifications.length > 0 || folderPickerStatus,
   );
   const nativeBrowserGeometryRevision = activeTranscriptVisibleExpanded
     ? -1
@@ -18475,6 +18481,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           fullWidth={activeBrowserOverlay.fullWidth ?? false}
           toggleShortcutLabel="⌘⇧B"
           occluded={nativeBrowserOccluded}
+          occludingRect={linkMenu ? linkMenuBounds : null}
           geometryRevision={nativeBrowserGeometryRevision}
           onNavigate={navigateActiveBrowserOverlay}
           onLocationChange={(url) => setHumanBrowserLocation(activeBrowserOwnerId, url)}
@@ -18502,6 +18509,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       {linkMenu && remoteMenuTarget ? (
         <RemoteLinkContextMenu key={`${remoteMenuTarget.paneId}:${remoteMenuTarget.transcript}:${linkMenu.url}`}
           target={remoteMenuTarget} x={linkMenu.x} y={linkMenu.y}
+          onBoundsChange={setLinkMenuBounds}
           onOpen={(cached) => startRemotePreview(remoteMenuTarget, cached, linkMenu.trigger)}
           onClose={() => setLinkMenu(null)} onError={reportHumanBrowserError}
         />
@@ -18509,6 +18517,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         <LinkContextMenu
           x={linkMenu.x}
           y={linkMenu.y}
+          onBoundsChange={setLinkMenuBounds}
           canOpenInternal={
             linkMenuPaneId !== null &&
             (canRenderInInternalBrowser(linkMenu.url) ||

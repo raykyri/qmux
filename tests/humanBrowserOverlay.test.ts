@@ -200,3 +200,24 @@ test("opening and reopening the browser focuses and selects the address", async 
     await act(() => root.render(null));
   }
 });
+
+test("link menus beside the browser preserve its page; overlapping menus hide and restore it", async () => {
+  const requests: { visible: boolean }[] = [];
+  mockIPC((command, args: any) => {
+    if (command === "human_browser_generation") return 1;
+    if (command === "human_browser_sync") {
+      requests.push(args.request);
+      return { applied: true, snapshot: null };
+    }
+    if (command === "plugin:event|listen") return 1;
+    if (command === "human_browser_hide_all") return true;
+    return null;
+  });
+  await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: new DOMRect(810, 50, 230, 200) })));
+  await eventually(() => requests.some(request => request.visible));
+  assert.ok(requests.every(request => request.visible), "a menu in the right pane must not hide the page");
+  await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: new DOMRect(750, 50, 230, 200) })));
+  await eventually(() => requests.at(-1)?.visible === false);
+  await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: null })));
+  await eventually(() => requests.at(-1)?.visible === true);
+});

@@ -21,6 +21,32 @@ export interface RemotePreviewApi {
   status: (id: string) => Promise<RemotePreviewStatus>;
   close: (id: string) => Promise<void>;
 }
+
+/** Fetch a remote file without opening or replacing the in-app browser. The
+ * validated external opener resolves the capability URL to its local source;
+ * never send the capability itself to another browser. */
+export async function openRemotePreviewExternal(
+  api: RemotePreviewApi,
+  target: RemotePreviewTarget,
+  openExternal: (url: string) => Promise<void>,
+) {
+  const id = await api.start(target, false);
+  try {
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      const status = await api.status(id);
+      if (status.error) throw new Error(status.error);
+      if (status.url) {
+        await openExternal(status.url + target.fragment);
+        return;
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error("Timed out fetching the remote file for the external browser");
+  } finally {
+    await api.close(id);
+  }
+}
 interface Pending {
   state: RemotePreviewState;
   id?: string;

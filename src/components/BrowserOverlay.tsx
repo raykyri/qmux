@@ -81,6 +81,8 @@ interface BrowserOverlayProps {
   // A native child cannot be covered by DOM stacking. Hide it while an app
   // modal/menu is above this overlay, then restore it to the measured slot.
   occluded: boolean;
+  // Menus beside the browser must not blank its native page.
+  occludingRect?: DOMRect | null;
   // Changes whenever app layout can move a fixed-size overlay without resizing
   // it, ensuring the native child's full bounding rect is republished.
   geometryRevision: number;
@@ -115,6 +117,7 @@ export default function BrowserOverlay({
   fullWidth,
   toggleShortcutLabel,
   occluded,
+  occludingRect,
   geometryRevision,
   onNavigate,
   onLocationChange,
@@ -149,6 +152,7 @@ export default function BrowserOverlay({
   const sourceUrlRef = useRef(url);
   sourceUrlRef.current = url;
   const humanBrowserOccludedRef = useRef(occluded);
+  const occludingRectRef = useRef(occludingRect);
   const humanBrowserNavigationRevisionRef = useRef(reloadNonce);
   const onLocationChangeRef = useRef(onLocationChange);
   const onNavigateRef = useRef(onNavigate);
@@ -171,6 +175,7 @@ export default function BrowserOverlay({
 
   humanBrowserUrlRef.current = frameUrl;
   humanBrowserOccludedRef.current = occluded;
+  occludingRectRef.current = occludingRect;
   humanBrowserNavigationRevisionRef.current = reloadNonce;
   onLocationChangeRef.current = onLocationChange;
   onNavigateRef.current = onNavigate;
@@ -238,7 +243,10 @@ export default function BrowserOverlay({
       const navigationRevision = humanBrowserNavigationRevisionRef.current;
       const requestedNavigationRevision = navigationRevision === navigationState.settledRevision
         ? navigationState.acknowledgedRevision : navigationRevision;
-      const visible = !humanBrowserOccludedRef.current && rect.width >= 1 && rect.height >= 1;
+      const menu = occludingRectRef.current;
+      const menuOverlaps = menu && menu.left < rect.right && menu.right > rect.left
+        && menu.top < rect.bottom && menu.bottom > rect.top;
+      const visible = !humanBrowserOccludedRef.current && !menuOverlaps && rect.width >= 1 && rect.height >= 1;
       if (navigationRevision !== lastNavigationRevision) {
         lastNavigationRevision = navigationRevision;
         locationPollSuppressedUntil = performance.now() + HUMAN_BROWSER_NAVIGATION_GRACE_MS;
@@ -453,7 +461,7 @@ export default function BrowserOverlay({
 
   useLayoutEffect(() => {
     syncHumanBrowserSlotRef.current();
-  }, [geometryRevision, humanBrowser, occluded, reloadNonce, frameUrl]);
+  }, [geometryRevision, humanBrowser, occluded, occludingRect, reloadNonce, frameUrl]);
 
   useEffect(() => {
     return () => {

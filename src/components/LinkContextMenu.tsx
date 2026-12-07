@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Menu, MenuItem, useAnchoredPopover } from "./ui";
 import { Copy, ExternalLink, FolderOpen, Globe, RotateCw } from "lucide-react";
 
@@ -16,6 +16,7 @@ interface LinkContextMenuProps {
   onOpenWithDefaultApp?: (() => void) | null;
   onCopy?: () => void;
   onClose: () => void;
+  onBoundsChange?: (bounds: DOMRect | null) => void;
   remoteActions?: {
     cachedAvailable: boolean;
     onCached: () => void;
@@ -35,6 +36,7 @@ export default function LinkContextMenu({
   onOpenWithDefaultApp = null,
   onCopy,
   onClose,
+  onBoundsChange,
   remoteActions,
 }: LinkContextMenuProps) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -58,6 +60,11 @@ export default function LinkContextMenu({
     onClose();
     action();
   };
+
+  useLayoutEffect(() => {
+    if (position) onBoundsChange?.(ref.current?.getBoundingClientRect() ?? null);
+    return () => onBoundsChange?.(null);
+  }, [position, onBoundsChange]);
 
   return (
     <Menu
