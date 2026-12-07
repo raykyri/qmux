@@ -2,6 +2,7 @@
   "workspaceRoot": "~/.qmux/workspaces",
   "socketPath": "~/.qmux/run/qmux.sock",
   "adapters": {
+    "programResume": { "enabled": true, "preferValidated": true, "emit": false },
     "claude": { "binary": "claude" },
     "codex": { "binary": "codex" },
     "opencode": { "binary": "opencode" },

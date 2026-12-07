@@ -5749,6 +5749,7 @@ trusted_hash = "sha256:trusted"
             workspace_root: temp_dir(),
             socket_path: PathBuf::from("/tmp/qmux-codex-test.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),

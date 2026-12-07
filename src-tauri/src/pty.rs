@@ -1946,7 +1946,19 @@ fn spawn_portable_pty(
     // reason; the portable renderer is xterm-256color-compatible.
     command.env("TERM", "xterm-256color");
     for (key, value) in spec.envs {
-        command.env(key, value);
+        if key != "OSC7577_TOKEN" {
+            command.env(key, value);
+        }
+    }
+    let resume_token = (state.config().adapters.program_resume.enabled
+        && spec.remote_client.is_none()
+        && state
+            .group(&spec.group_id)?
+            .is_some_and(|group| group.remote.is_none()))
+    .then(crate::state::random_token)
+    .transpose()?;
+    if let Some(token) = &resume_token {
+        command.env("OSC7577_TOKEN", token);
     }
 
     let reader = pair
@@ -2027,13 +2039,20 @@ fn spawn_portable_pty(
     // the reader/watcher threads; the watcher uses it to reach descendants that
     // outlive a naturally-exiting shell.
     let root_pid = child.lock().ok().and_then(|guard| guard.process_id());
-    start_reader_thread(
+    let resume_generation = root_pid
+        .zip(resume_token)
+        .and_then(|(pid, token)| state.program_resume().begin(state, &pane_id, pid, token));
+    if resume_generation.is_some() {
+        state.start_resume_monitor();
+    }
+    start_reader_thread_with_resume(
         state.clone(),
         pane_id.clone(),
         reader,
         backlog,
         native_surface,
         None,
+        resume_generation,
     );
     start_child_watcher(state.clone(), pane_id, child, root_pid);
 
@@ -3466,6 +3485,7 @@ fn attach_remote_generation(
 /// Shell panes receive their new user credential below; agent panes never do.
 fn scrub_inherited_qmux_context(command: &mut CommandBuilder) {
     const CONTEXT_KEYS: &[&str] = &[
+        "OSC7577_TOKEN",
         "QMUX_ENV",
         "QMUX_PANE_ID",
         "QMUX_AGENT_ID",
@@ -4484,6 +4504,7 @@ pub fn kill_pane(state: &AppState, pane_id: String) -> Result<(), String> {
     {
         eprintln!("qmux: failed to release fork barrier for closed agent {agent_id}: {err}");
     }
+    state.program_resume().discard(state, &pane_id);
     state.remove_pane(&pane_id)?;
     if native_surface {
         let _ = crate::native_terminal::remove(&pane_id);
@@ -4661,10 +4682,30 @@ impl StartupTerminalQueries {
 fn start_reader_thread(
     state: AppState,
     pane_id: String,
+    reader: Box<dyn Read + Send>,
+    backlog: SharedBacklog,
+    native_surface: bool,
+    remote: Option<RemoteReaderContext>,
+) {
+    start_reader_thread_with_resume(
+        state,
+        pane_id,
+        reader,
+        backlog,
+        native_surface,
+        remote,
+        None,
+    );
+}
+
+fn start_reader_thread_with_resume(
+    state: AppState,
+    pane_id: String,
     mut reader: Box<dyn Read + Send>,
     backlog: SharedBacklog,
     native_surface: bool,
     remote: Option<RemoteReaderContext>,
+    resume_generation: Option<u64>,
 ) {
     let lifecycle = state.pane_lifecycle_gate(&pane_id);
     let startup_guard = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
@@ -4737,7 +4778,11 @@ fn start_reader_thread(
                             use program_protocol::Event;
                             let reply = match event {
                                 Event::Probe => Some(program_protocol::STATUS_REPLY.to_vec()),
-                                Event::Resume(_) => None,
+                                Event::Resume(body) => resume_generation.and_then(|generation| {
+                                    state
+                                        .program_resume()
+                                        .ingest(&state, &pane_id, generation, body)
+                                }),
                                 Event::Status(action) => {
                                     status_changed |=
                                         state.apply_program_status(&pane_id, writer, action);
@@ -4872,6 +4917,9 @@ fn start_reader_thread(
                 .and_then(|child| child.lock().ok()?.wait().ok())
                 .map(|status| status.exit_code() as i32);
             _generation_guard = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(generation) = resume_generation {
+                state.program_resume().end(&state, &pane_id, generation);
+            }
             if !state
                 .pane_backlog(&pane_id)
                 .ok()
@@ -5518,6 +5566,7 @@ mod tests {
             workspace_root: PathBuf::from("/tmp/qmux-workspaces"),
             socket_path: PathBuf::from("/tmp/qmux.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),
@@ -5553,6 +5602,7 @@ mod tests {
             workspace_root,
             socket_path,
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),
@@ -7363,12 +7413,14 @@ exit "$__qmux_test_status"
     fn child_context_scrub_removes_outer_qmux_identity_before_fresh_envs() {
         let mut command = CommandBuilder::new("/usr/bin/true");
         command.env("QMUX_USER_TOKEN", "outer-user-token");
+        command.env("OSC7577_TOKEN", "outer-resume-token");
         command.env("QMUX_AGENT_ID", "outer-agent");
         command.env("QMUX_FORK_POINT", "outer-fork-point");
 
         scrub_inherited_qmux_context(&mut command);
 
         assert!(command.get_env("QMUX_USER_TOKEN").is_none());
+        assert!(command.get_env("OSC7577_TOKEN").is_none());
         assert!(command.get_env("QMUX_AGENT_ID").is_none());
         assert!(command.get_env("QMUX_FORK_POINT").is_none());
         command.env("QMUX_TOKEN", "fresh-pane-token");

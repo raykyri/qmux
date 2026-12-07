@@ -232,6 +232,7 @@ fn test_config(workspace_root: PathBuf) -> QmuxConfig {
         workspace_root,
         socket_path: PathBuf::from("/tmp/qmux-test.sock"),
         adapters: AdapterConfigs {
+            program_resume: Default::default(),
             pi: Default::default(),
             claude: ClaudeAdapterConfig {
                 binary: Some("claude".to_string()),

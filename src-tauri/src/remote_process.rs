@@ -82,6 +82,7 @@ pub(crate) fn output_with_timeout(
     }
     let deadline = Instant::now() + timeout;
     command
+        .env_remove("OSC7577_TOKEN")
         .process_group(0)
         .stdin(if input.is_some() {
             Stdio::piped()

@@ -1,3 +1,4 @@
+import { resumeDecisionLabel, type ProgramResumeSnapshot } from "./lib/programResume";
 import { useProgramStatus } from "./hooks/useProgramStatus";
 import { programActivity, programStatusDetail, programStatusLabel } from "./lib/programStatus";
 import {
@@ -37,7 +38,7 @@ import {
   remotePaneCloseButtonVisible,
   shouldCloseRemotePaneOnControlD,
 } from "./lib/remoteConnection";
-import { reconnectPane } from "./lib/api";
+import { getPaneProgramResume, reconnectPane } from "./lib/api";
 import {
   Fragment,
   useCallback,
@@ -7178,6 +7179,23 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const contextMenuPane = paneContextMenu
     ? panes.find((pane) => pane.id === paneContextMenu.paneId)
     : undefined;
+  const resumeDetailsPaneId = contextMenuPane?.id;
+  const resumeDetailsPaneRef = useRef(resumeDetailsPaneId);
+  resumeDetailsPaneRef.current = resumeDetailsPaneId;
+  const [resumeDetailsRevision, invalidateResumeDetails] = useState(0);
+  const [resumeDetails, setResumeDetails] = useState<{ id: string; snapshot: ProgramResumeSnapshot } | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (resumeDetailsPaneId) {
+      void getPaneProgramResume(resumeDetailsPaneId).then((snapshot) => {
+        if (active) setResumeDetails({ id: resumeDetailsPaneId, snapshot });
+      }).catch(() => { if (active) setResumeDetails(null); });
+    } else {
+      setResumeDetails(null);
+    }
+    return () => { active = false; };
+  }, [resumeDetailsPaneId, resumeDetailsRevision]);
+  const currentResume = resumeDetails?.id === resumeDetailsPaneId ? resumeDetails?.snapshot : null;
   const contextMenuAgent = contextMenuPane
     ? agents.find((agent) => agent.paneId === contextMenuPane.id)
     : undefined;
@@ -10231,6 +10249,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     selectPaneAfterClose: selectPaneAfterCloseWithContext,
     onEventsReady: handleEventsReady,
     onProgramStatus,
+    onProgramResumeChanged: (id) => {
+      if (resumeDetailsPaneRef.current === id) invalidateResumeDetails((n) => n + 1);
+    },
     onAgentSpawned: handleAgentSpawned,
     onAgentPromptSubmitted: handleAgentPromptSubmitted,
     onArtifactEvent: handleArtifactEvent,
@@ -17290,6 +17311,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 </dd>
               </div>
             ) : null}
+            {currentResume?.lastDecision ? (
+              <div><dt>Last restore</dt><dd>{resumeDecisionLabel(currentResume.lastDecision)}</dd></div>
+            ) : null}
+            {currentResume?.records.map(({ owner, adapter }) => (
+              <div key={owner.pid}><dt>Resume</dt><dd>{adapter || "Program"} · PID {owner.pid}</dd></div>
+            ))}
+            {currentResume?.notices?.map(({ pid, reason }) => (
+              <div key={pid}><dt>Resume</dt><dd>{resumeDecisionLabel(reason)} · PID {pid}</dd></div>
+            ))}
             {contextMenuPane.remoteSession ? (
               <div>
                 <dt>Connection</dt>

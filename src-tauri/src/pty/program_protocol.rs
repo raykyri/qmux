@@ -282,6 +282,10 @@ impl Framer {
                 }
                 Mode::Body => {
                     let prompt = self.buf.starts_with(b"133;");
+                    let resume = self.buf.starts_with(b"7577;");
+                    // The status limit counts the entire sequence. Resume
+                    // validates up to 16 KiB of body plus its framing bytes.
+                    let limit = if resume { 16384 + 5 + 2 + 2 } else { 4096 };
                     if prompt {
                         if self.buf.len() == 5 && !self.escaped {
                             out.extend_from_slice(b"\x1b]");
@@ -298,15 +302,18 @@ impl Framer {
                         if self.escaped && b == b'\\' && !self.overflow {
                             self.buf.pop();
                         }
-                        if !self.overflow && self.buf.len() + 2 + if b == 7 { 1 } else { 2 } <= 4096
+                        if !self.overflow
+                            && self.buf.len() + 2 + if b == 7 { 1 } else { 2 } <= limit
                         {
                             let body = &self.buf[5..];
                             if prompt {
                                 if body.is_empty() || body.starts_with(b";") {
                                     event(Event::Status(StatusAction::Prompt));
                                 }
-                            } else if self.buf.starts_with(b"7577;") {
-                                event(Event::Resume(body));
+                            } else if resume {
+                                if body.len() <= 16384 {
+                                    event(Event::Resume(body));
+                                }
                             } else if body == b"?" {
                                 event(Event::Probe);
                             } else if let Some(action) = parse_status(body) {
@@ -315,7 +322,7 @@ impl Framer {
                         }
                         self.mode = Mode::Ground;
                     } else {
-                        if self.buf.len() < 4096 {
+                        if self.buf.len() < limit {
                             self.buf.push(b);
                         } else {
                             self.overflow = true;
@@ -430,6 +437,31 @@ mod tests {
         assert!(store.blocked());
         assert_eq!(records[0].title.as_deref(), Some("Hi"));
         assert_eq!(records[0].progress, Some(7));
+    }
+
+    #[test]
+    fn resume_frame_budget_is_independent_of_status_and_recovers_after_overflow() {
+        for terminator in [b"\x07".as_slice(), b"\x1b\\"] {
+            let mut bytes = Vec::new();
+            for len in [16385, 16384, 4100] {
+                bytes.extend_from_slice(b"\x1b]7577;");
+                bytes.resize(bytes.len() + len, b'x');
+                bytes.extend_from_slice(terminator);
+            }
+            let mut lengths = Vec::new();
+            let mut framer = Framer::default();
+            for chunk in bytes.chunks(321) {
+                assert!(
+                    framer
+                        .feed(chunk, |event| match event {
+                            Event::Resume(body) => lengths.push(body.len()),
+                            _ => panic!("unexpected event"),
+                        })
+                        .is_empty()
+                );
+            }
+            assert_eq!(lengths, [16384, 4100]);
+        }
     }
 
     #[test]

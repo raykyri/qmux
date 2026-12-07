@@ -154,6 +154,11 @@ fn dispatch(
             let records = state.program_status_records(&args.id).map_err(internal)?;
             Ok(json!({ "paneId": args.id, "records": records }))
         }
+        "pane.programResumeRecords" => {
+            let args: IdArgs = parse(arguments, operation)?;
+            ensure_pane_read(state, context, &args.id)?;
+            Ok(state.program_resume().records(state, &args.id))
+        }
         "pane.read" => pane_read(state, context, arguments),
         "pane.create" => pane_create(state, context, arguments),
         "pane.send" => pane_send(state, context, arguments, false),

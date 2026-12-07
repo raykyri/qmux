@@ -3288,6 +3288,7 @@ mod tests {
             workspace_root,
             socket_path,
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),

@@ -3708,6 +3708,7 @@ mod tests {
             workspace_root: temp_dir(),
             socket_path: PathBuf::from("/tmp/qmux-transcript-test.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),

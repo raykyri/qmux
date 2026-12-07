@@ -1420,6 +1420,7 @@ mod tests {
             workspace_root: PathBuf::from("/tmp/qmux-devin-tests"),
             socket_path: PathBuf::from("/tmp/qmux-devin-tests.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 devin: DevinAdapterConfig {
                     binary: Some("devin".to_string()),
                 },

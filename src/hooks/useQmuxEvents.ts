@@ -119,6 +119,7 @@ export interface UseQmuxEventsHandlers {
   // Fired once the single backend subscription is live, so panes can safely flush
   // their pre-attach output backlog (attachPane) without dropping cold-start bytes.
   onEventsReady: () => void;
+  onProgramResumeChanged?: (paneId: string) => void;
   onProgramStatus?: (paneId: string, removed?: boolean) => void;
   onAgentSpawned?: (agent: AgentInfo, paneId: string | null, source: string | null) => void;
   onAgentPromptSubmitted?: (agentId: string, prompt: string) => void;
@@ -198,6 +199,7 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
     selectPaneAfterClose: selectPaneAfterCloseWithContext,
     onEventsReady,
     onProgramStatus,
+    onProgramResumeChanged,
     onAgentSpawned,
     onAgentPromptSubmitted,
     onArtifactEvent,
@@ -274,6 +276,9 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
       const hookEvent = transcriptHookEvent(event);
       if (hookEvent) {
         appendHookEvent(hookEvent);
+      }
+      if ((event.type === "pane.program_resume_changed" || event.type === "pane.recovery_skipped") && event.paneId) {
+        onProgramResumeChanged?.(event.paneId);
       }
       if (event.type === "pane.program_status" && event.paneId) {
         onProgramStatus?.(event.paneId);

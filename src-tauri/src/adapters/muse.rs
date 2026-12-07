@@ -1728,6 +1728,7 @@ mod tests {
             workspace_root: PathBuf::from("/tmp/qmux-muse-tests"),
             socket_path: PathBuf::from("/tmp/qmux-muse-tests.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),

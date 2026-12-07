@@ -1408,6 +1408,7 @@ mod tests {
             workspace_root: PathBuf::from("/tmp/qmux-opencode-tests"),
             socket_path: PathBuf::from("/tmp/qmux-opencode-tests.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),

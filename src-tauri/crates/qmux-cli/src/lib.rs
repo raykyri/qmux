@@ -10,6 +10,8 @@ pub mod file_fetch;
 mod hook_delivery;
 mod mcp;
 mod muse;
+#[cfg(target_os = "macos")]
+pub mod process_command;
 mod public_cli;
 pub mod restored_launch;
 mod startup_retry;

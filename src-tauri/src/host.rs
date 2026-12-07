@@ -625,7 +625,7 @@ exec "${{cli#QMUX_CLI=}}" hook-delivery-health --probe
                     .ssh_argv(&remote, Interaction::Batch)
                     .expect("a remote host always yields an ssh argv");
                 let mut command = Command::new(&argv[0]);
-                command.args(&argv[1..]);
+                command.args(&argv[1..]).env_remove("OSC7577_TOKEN");
                 command
             }
         }
@@ -933,7 +933,12 @@ fn remote_pane_envs(
         // Never copy a local pane credential or an interactive-user credential
         // across SSH. The explicit token below belongs to the restricted remote
         // namespace and is the only control authority a remote process receives.
-        if valid_env_name(key) && !matches!(key.as_str(), "QMUX_TOKEN" | "QMUX_USER_TOKEN") {
+        if valid_env_name(key)
+            && !matches!(
+                key.as_str(),
+                "QMUX_TOKEN" | "QMUX_USER_TOKEN" | "OSC7577_TOKEN"
+            )
+        {
             resolved.insert(key.clone(), value.clone());
         }
     }
@@ -1026,7 +1031,7 @@ fn remote_command_line(remote: &RemoteCommand<'_>) -> String {
             // The name is not quoted — `env` requires a literal NAME=VALUE — so
             // reject anything that isn't a plain identifier rather than letting
             // it through into the command line.
-            if !valid_env_name(key) {
+            if !valid_env_name(key) || key == "OSC7577_TOKEN" {
                 continue;
             }
             parts.push(format!("{key}={}", shell_quote_arg(value)));
@@ -1284,6 +1289,7 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
                 envs: vec![
                     ("QMUX_TOKEN".to_string(), "tok'en".to_string()),
                     ("AGENT_CWD".to_string(), "/a b".to_string()),
+                    ("OSC7577_TOKEN".to_string(), "private-resume".to_string()),
                 ],
                 ..Default::default()
             },
@@ -1307,6 +1313,7 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
                     ("QMUX_CLI".to_string(), "/Applications/qmux".to_string()),
                     ("QMUX_TOKEN".to_string(), "pane-token".to_string()),
                     ("QMUX_USER_TOKEN".to_string(), "user-token".to_string()),
+                    ("OSC7577_TOKEN".to_string(), "private-resume".to_string()),
                 ],
             )
             .unwrap()
@@ -1327,6 +1334,7 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
             Some("remote-token")
         );
         assert!(!envs.contains_key("QMUX_USER_TOKEN"));
+        assert!(!envs.contains_key("OSC7577_TOKEN"));
     }
 
     #[test]

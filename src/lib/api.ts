@@ -1,3 +1,4 @@
+import type { ProgramResumeSnapshot } from "./programResume";
 import { createAgentTypingReporter } from "./agentTyping";
 import { trackRemoteStartup, recordRemoteStartup, reconcileRemoteReservation, forgetRemoteStartup } from "./remoteStartup";
 import { invoke, transformCallback } from "@tauri-apps/api/core";
@@ -74,6 +75,10 @@ import type {
   Turn,
   WorktreeStatus,
 } from "../types";
+
+export function getPaneProgramResume(paneId: string) {
+  return invoke<ProgramResumeSnapshot>("pane_program_resume_records", { paneId });
+}
 
 export function getPaneProgramStatus(paneId: string) {
   return invoke<ProgramStatusRecord[]>("pane_program_status", { paneId });

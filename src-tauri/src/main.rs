@@ -23,6 +23,7 @@ mod mcp;
 mod menu_bar;
 mod native_terminal;
 mod persistence;
+mod program_resume;
 mod prompt_library;
 mod pty;
 mod publishing;
@@ -1597,6 +1598,17 @@ fn list_claude_skills(state: tauri::State<'_, AppState>) -> Vec<adapters::claude
 // binding, research settle/retirement, the persist snapshot) hold the model
 // lock — so as sync commands they parked the main thread on that mutex and
 // extended every research start/stop into a visible stall.
+#[tauri::command]
+async fn pane_program_resume_records(
+    state: tauri::State<'_, AppState>,
+    pane_id: String,
+) -> Result<serde_json::Value, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || state.program_resume().records(&state, &pane_id))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 async fn list_panes(state: tauri::State<'_, AppState>) -> Result<Vec<PaneInfo>, String> {
     state.list_panes()
@@ -4314,6 +4326,7 @@ fn main() {
             list_claude_skills,
             list_panes,
             control::pane_program_status,
+            pane_program_resume_records,
             list_groups,
             list_research_workspaces,
             ensure_default_research_workspace_command,

@@ -54,6 +54,8 @@ pub struct QmuxConfig {
 #[serde(rename_all = "camelCase")]
 pub struct AdapterConfigs {
     #[serde(default)]
+    pub program_resume: ProgramResumeConfig,
+    #[serde(default)]
     pub claude: ClaudeAdapterConfig,
     #[serde(default)]
     pub codex: CodexAdapterConfig,
@@ -71,6 +73,46 @@ pub struct AdapterConfigs {
     pub devin: DevinAdapterConfig,
     #[serde(default)]
     pub antigravity: AntigravityAdapterConfig,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProgramResumeConfig {
+    /// Advertise OSC 7577 to eligible local PTYs.
+    pub enabled: bool,
+    /// Use a trusted report ahead of an adapter's session hint.
+    pub prefer_validated: bool,
+    /// Emit adapter-generated reports to the owner's terminal.
+    pub emit: bool,
+    /// Disable individual built-ins by their qmux adapter IDs.
+    pub disabled_adapters: Vec<String>,
+    /// Additional trusted Pi profiles. Profile settings can load executable extensions.
+    pub pi_profile_dirs: Vec<PathBuf>,
+    pub custom_rules: Vec<CustomResumeRule>,
+}
+
+impl Default for ProgramResumeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            prefer_validated: true,
+            emit: false,
+            disabled_adapters: Vec::new(),
+            pi_profile_dirs: Vec::new(),
+            custom_rules: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CustomResumeRule {
+    /// Absolute executable path. Every argument must match literally.
+    pub executable: PathBuf,
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// When present, restrict recovery to this directory and its descendants.
+    pub directory: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -542,6 +584,7 @@ impl QmuxConfig {
             workspace_root: data_root.join("workspaces"),
             socket_path: runtime_root.join("qmux.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some("claude".to_string()),
                 },

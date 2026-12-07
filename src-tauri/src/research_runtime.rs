@@ -2305,6 +2305,7 @@ time.sleep(2)
             workspace_root,
             socket_path: PathBuf::from("/tmp/qmux-research-sdk-test.sock"),
             adapters: AdapterConfigs {
+                program_resume: Default::default(),
                 pi: Default::default(),
                 claude: ClaudeAdapterConfig {
                     binary: Some(claude.display().to_string()),

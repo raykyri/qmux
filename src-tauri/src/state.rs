@@ -340,6 +340,8 @@ pub struct ComposerSnapshot {
 }
 
 struct AppStateInner {
+    program_resume: crate::program_resume::ResumeStore,
+    resume_monitor: std::sync::Once,
     config: QmuxConfig,
     pane_tokens: Mutex<HashMap<String, String>>,
     // Credentials exposed across an SSH reverse-forward. Kept distinct from local
@@ -2167,6 +2169,8 @@ impl AppState {
     pub fn new(config: QmuxConfig) -> Self {
         Self {
             inner: Arc::new(AppStateInner {
+                program_resume: Default::default(),
+                resume_monitor: std::sync::Once::new(),
                 config,
                 pane_tokens: Mutex::new(HashMap::new()),
                 remote_tokens: Mutex::new(HashMap::new()),
@@ -2565,6 +2569,27 @@ impl AppState {
             .ok()
             .and_then(|prefs| prefs.use_login_shell)
             .unwrap_or(true)
+    }
+
+    pub fn program_resume(&self) -> &crate::program_resume::ResumeStore {
+        &self.inner.program_resume
+    }
+
+    pub fn start_resume_monitor(&self) {
+        self.inner.resume_monitor.call_once(|| {
+            let weak = Arc::downgrade(&self.inner);
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let Some(inner) = weak.upgrade() else { break };
+                    if inner.exit_teardown_started.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let state = AppState { inner };
+                    state.program_resume().poll(&state);
+                }
+            });
+        });
     }
 
     pub fn config(&self) -> &QmuxConfig {
@@ -3326,6 +3351,7 @@ impl AppState {
     /// blocks on the lock and, on waking, sees the cleared flag and bails — it can
     /// never commit a post-`kill_all_panes` snapshot over this one.
     pub fn finalize_persistence_for_exit(&self) {
+        self.program_resume().freeze(self);
         // Publish this before snapshotting. Once exit begins, a concurrent natural
         // EOF may remove a pane from the in-memory model at any point; preserving an
         // extra journal is harmless, while deleting the journal for a pane that made
@@ -9160,7 +9186,7 @@ fn normalize_prompt(prompt: &str) -> String {
     prompt.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn random_token() -> Result<String, String> {
+pub(crate) fn random_token() -> Result<String, String> {
     // 256 bits from the OS CSPRNG (getentropy/getrandom on macOS and Linux). A
     // failure here is rare (no secure entropy source) but can be transient in some
     // sandboxes, so retry a few times before giving up. We never fall back to a

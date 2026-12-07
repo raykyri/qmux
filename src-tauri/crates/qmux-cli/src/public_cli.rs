@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 pub const SKILL: &str = include_str!("qmux_skill.md");
 
-pub const HELP: &str = "usage: qmux <command> [options]\n\nControl commands:\n  send [options] <message>\n  context\n  workspace <list|get|create|rename>\n  pane <list|current|get|program-status|read|create|send|run|wait-output|rename|focus|close>\n  agent <list|get|read|start|fork|prompt|wait|focus|release>\n  artifact <list|open>\n  split <list|join|leave|resize>\n\nIntegrations:\n  mcp, open, fork, claude, codex, grok, muse\n\nRun `qmux <group> --help` for group commands or `qmux --skill` for agent instructions.";
+pub const HELP: &str = "usage: qmux <command> [options]\n\nControl commands:\n  send [options] <message>\n  context\n  workspace <list|get|create|rename>\n  pane <list|current|get|program-status|read|create|send|run|wait-output|program-resume-records|rename|focus|close>\n  agent <list|get|read|start|fork|prompt|wait|focus|release>\n  artifact <list|open>\n  split <list|join|leave|resize>\n\nIntegrations:\n  mcp, open, fork, claude, codex, grok, muse\n\nRun `qmux <group> --help` for group commands or `qmux --skill` for agent instructions.";
 
 pub fn run(command: &str, args: Vec<String>) -> Result<bool, String> {
     if let Some(help) = group_help(command)
@@ -39,7 +39,7 @@ fn group_help(command: &str) -> Option<&'static str> {
             "usage: qmux workspace <command>\n\n  list\n  get <workspace-id>\n  create [--name <name>] [--dir <path>]\n  rename <workspace-id> <name>",
         ),
         "pane" => Some(
-            "usage: qmux pane <command>\n\n  list\n  current\n  get <pane-id>\n  program-status <pane-id>\n  read <pane-id> [--source terminal|viewport] [--lines <count>]\n  create [--current-workspace] [--cwd <path>] [--no-focus]\n  send <pane-id> <text> [--submit]\n  run <pane-id> <command>\n  wait-output <pane-id> (--match <text>|--regex <pattern>) [--timeout <duration>]\n  rename <pane-id> <name>\n  focus <pane-id>\n  close <pane-id>",
+            "usage: qmux pane <command>\n\n  list\n  current\n  get <pane-id>\n  program-status <pane-id>\n  read <pane-id> [--source terminal|viewport] [--lines <count>]\n  create [--current-workspace] [--cwd <path>] [--no-focus]\n  send <pane-id> <text> [--submit]\n  run <pane-id> <command>\n  wait-output <pane-id> (--match <text>|--regex <pattern>) [--timeout <duration>]\n  rename <pane-id> <name>\n  focus <pane-id>\n  close <pane-id>\n  program-resume-records <pane-id>",
         ),
         "agent" => Some(
             "usage: qmux agent <command>\n\n  list\n  get <agent-id>\n  read <agent-id> [--source transcript|terminal] [--turns <count>] [--lines <count>]\n  start [name] [--adapter <id>] [--prompt <text>] [--worktree] [--model <id>] [--effort <level>] [--cwd <path>] [--no-focus]\n  fork <agent-id> [--prompt <text>] [--worktree] [--no-focus]\n  prompt <agent-id> <text>\n  wait <agent-id> [--until <state>] [--timeout <duration>] (done includes failure)\n  focus <agent-id>\n  release <agent-id>",
@@ -90,6 +90,11 @@ fn parse_pane(mut args: Vec<String>) -> Result<(String, Value), String> {
         "rename" => parse_rename("pane", args),
         "focus" => one_id("pane focus", args, "pane.focus"),
         "close" => one_id("pane close", args, "pane.close"),
+        "program-resume-records" => one_id(
+            "pane program-resume-records",
+            args,
+            "pane.programResumeRecords",
+        ),
         other => Err(format!("unknown pane command '{other}'")),
     }
 }
