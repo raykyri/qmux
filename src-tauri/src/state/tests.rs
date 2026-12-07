@@ -4757,7 +4757,7 @@ impl Child for FakeChild {
     }
 }
 
-fn sample_pane_runtime(id: &str) -> PaneRuntime {
+pub(crate) fn sample_pane_runtime(id: &str) -> PaneRuntime {
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 24,

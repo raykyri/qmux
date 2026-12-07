@@ -5175,6 +5175,8 @@ fn running_process_from_line(line: &str) -> Option<RunningProcess> {
 
 #[cfg(test)]
 mod tests {
+    mod program_protocols;
+
     use super::*;
     use crate::config::{
         AdapterConfigs, ClaudeAdapterConfig, CodexAdapterConfig, GrokAdapterConfig,

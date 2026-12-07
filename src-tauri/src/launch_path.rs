@@ -58,6 +58,13 @@ pub(crate) fn warm_login_shell_path() {
 /// doubles as the CLI), while a remote target must instead resolve a
 /// standalone `qmux-cli` shipped to its host.
 pub(crate) fn qmux_cli_path() -> Result<PathBuf, String> {
+    // The isolated recovery acceptance test respawns a real interactive shell.
+    // Its helper commands must run the built CLI instead of Rust's test runner.
+    #[cfg(test)]
+    if let Some(cli) = env::var_os("QMUX_PROTOCOL_TEST_CLI") {
+        return Ok(PathBuf::from(cli));
+    }
+
     env::current_exe().map_err(|err| format!("failed to resolve the qmux executable: {err}"))
 }
 

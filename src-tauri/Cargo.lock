@@ -3012,6 +3012,7 @@ dependencies = [
 name = "qmux-cli"
 version = "0.6.0"
 dependencies = [
+ "base64 0.22.1",
  "dirs",
  "libc",
  "qmux-proto",
