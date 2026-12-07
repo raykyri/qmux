@@ -8,7 +8,9 @@
   height: calc(100% - var(--app-titlebar-height, 40px) - 32px);
   max-width: calc(100% - var(--browser-overlay-left, 64px) - var(--turn-pane-width, 0px) - 20px);
   max-height: calc(100% - var(--app-titlebar-height, 40px) - 32px);
-  z-index: 8;
+  /* Keep the entire browser above floating artifact trays (12). Its native
+     WebKit page already paints above DOM controls, so the chrome must match. */
+  z-index: 13;
   display: flex;
   flex-direction: column;
   overflow: hidden;
