@@ -602,7 +602,7 @@ export default function NativeInput({
     onClose: () => setSlashDismissedValue(value),
     triggerRef: textareaRef,
     popoverRef: slashPopoverRef,
-    preferredWidth: measuredComposerPopoverWidth,
+    preferredWidth: "trigger",
     paneRect: turnPaneRectFrom,
     prefer: "above",
     // The textarea owns slash-menu keys, including Tab to expand a prompt.
@@ -1485,6 +1485,7 @@ export default function NativeInput({
                     ? {
                         left: slashPos.left,
                         top: slashPos.top,
+                        width: slashPos.width,
                         maxHeight: slashPos.maxHeight,
                         maxWidth: slashPos.maxWidth,
                       }
