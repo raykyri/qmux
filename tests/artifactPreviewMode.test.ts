@@ -17,8 +17,8 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true,
 const { createRoot } = await import("react-dom/client");
 const container = document.getElementById("root")!;
 let root = createRoot(container);
-const info: ArtifactPreviewInfo = { source: "/project/site/index.html", folder: "/project/site",
-  settings: { staticSite: false, allowJson: false, allowNetwork: false }, remembered: false, blockedAssets: 6 };
+const info: ArtifactPreviewInfo = { source: "/project/site/index.html", folder: "~/project/site",
+  settings: { staticSite: false, allowJson: false, allowNetwork: false }, remembered: false, blockedAssets: 6, networkBlocked: false };
 let applied: { settings: ArtifactPreviewSettings; remember: boolean } | null = null;
 function Harness({ busy = false, suggest = false }) {
   const [open, setOpen] = useState(suggest);
@@ -29,23 +29,43 @@ const click = async (element: Element) => { await act(() => element.dispatchEven
 afterEach(async () => { await act(() => root.unmount()); root = createRoot(container); applied = null; });
 after(async () => { await act(() => root.unmount()); dom.window.close(); });
 
-test("preview controls stage settings until Apply and disable JSON in single-file mode", async () => {
+test("static site always allows JSON and network; remember defaults on", async () => {
   await act(() => root.render(h(Harness)));
+  assert.equal(container.querySelector("button")!.textContent, "View as file");
   await click(container.querySelector("button")!);
   const dialog = document.querySelector('[role="dialog"]')!;
   assert.equal(document.activeElement, dialog.querySelector('input:checked'));
-  const switches = dialog.querySelectorAll<HTMLButtonElement>('[role="switch"]');
-  assert.equal(switches[0].disabled, true);
+  assert.deepEqual([...dialog.querySelectorAll(".segmented-control-option")].map((option) => option.textContent),
+    ["View as file", "View as site"]);
+  const switchLabels = () => [...dialog.querySelectorAll<HTMLLabelElement>(".artifact-preview-mode-option")]
+    .map((label) => label.textContent);
+  // View as file offers only the network choice; JSON can never be read.
+  assert.deepEqual(switchLabels(), ["Allow network requests", "Remember for this folder"]);
+  assert.equal(dialog.querySelector<HTMLButtonElement>(`[id$="-remember"]`)!.getAttribute("aria-checked"), "true");
   await click(dialog.querySelector('input[value="site"]')!);
-  assert.equal(switches[0].disabled, false);
-  await click(switches[0]);
-  await click(switches[2]);
+  assert.deepEqual(switchLabels(), ["Remember for this folder"]);
+  const summary = dialog.querySelector(".artifact-preview-mode-summary")!;
+  assert.equal(summary.textContent,
+    "Loads pages, CSS, JavaScript, JSON, images, fonts and WebAssembly from ~/project/site.");
+  assert.equal(summary.querySelector("code"), null);
+  assert.equal(summary.querySelector(".artifact-preview-mode-folder")!.textContent, "~/project/site");
+  assert.ok([...dialog.querySelectorAll("p")].some((p) => p.textContent === "Access to files outside this folder is blocked."));
   assert.equal(applied, null);
   await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Apply & reload")!);
-  assert.deepEqual(applied, { settings: { staticSite: true, allowJson: true, allowNetwork: false }, remember: true });
+  assert.deepEqual(applied, { settings: { staticSite: true, allowJson: true, allowNetwork: true }, remember: true });
 });
 
-test("Escape dismisses and restores focus; blocked-asset entry preselects Static site", async () => {
+test("single file can opt out of remembering and keeps its network choice", async () => {
+  await act(() => root.render(h(Harness)));
+  await click(container.querySelector("button")!);
+  const dialog = document.querySelector('[role="dialog"]')!;
+  await click(dialog.querySelector(`[id$="-network"]`)!);
+  await click(dialog.querySelector(`[id$="-remember"]`)!);
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Apply & reload")!);
+  assert.deepEqual(applied, { settings: { staticSite: false, allowJson: false, allowNetwork: true }, remember: false });
+});
+
+test("Escape dismisses and restores focus; blocked-asset entry preselects View as site", async () => {
   await act(() => root.render(h(Harness, { suggest: true })));
   assert.equal(document.querySelector<HTMLInputElement>('input[value="site"]')!.checked, true);
   await act(async () => {

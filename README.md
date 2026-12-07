@@ -326,13 +326,16 @@ hosted view can show proposal status without a separate collaboration database.
   from the internal `qmux notify <event>` hook protocol above.
 - A loopback-only HTTP server backs local artifact previews. Each preview has
   its own random `.localhost` origin and capability, with isolated browser storage.
-  Local HTML opens in **Single file** mode, with external network access off.
-  The toolbar's **Static site** mode serves pages, CSS, JavaScript, common images,
-  fonts, and WebAssembly from the HTML's parent folder, including root-relative
-  URLs. Hidden files, source maps, other file types, traversal, and symlink escapes
-  are blocked. JSON and HTTPS/WSS access are separate opt-ins. Settings can be
-  remembered for that canonical folder; changing policy rotates the preview origin.
-  A blocked-assets banner opens these controls when a page needs sibling files.
+  Local HTML opens as **View as file**, with external network access off.
+  The toolbar's **View as site** mode serves pages, CSS, JavaScript, JSON, common
+  images, fonts, and WebAssembly from the HTML's parent folder, including root-relative
+  URLs and folder `index.html` pages, and always allows HTTPS/WSS requests. Hidden files, source maps, other
+  file types, traversal, and symlink escapes are blocked. **View as file** can
+  opt into network access separately. Settings are remembered for that
+  canonical folder unless that is switched off; changing policy rotates the
+  preview origin.
+  A banner opens these controls when a page needs sibling files or a blocked
+  network request is reported.
   The explicit CLI bundle command (`qmux open --bundle-root ./report ./report/index.html`)
   retains its broader policy: every file in the bundle is readable by its scripts,
   including external CDN scripts. Keep bundles separate from private project data.

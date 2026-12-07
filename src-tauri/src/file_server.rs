@@ -443,7 +443,16 @@ fn resolve_file_request_path(
     let root = state.preview_resource_scope(token)?;
     // The grant is already canonical. Never resolve it again: a replaced root
     // symlink must not redirect the capability to a different directory.
-    let canonical = fs::canonicalize(requested).ok()?;
+    let mut requested = requested.to_path_buf();
+    let mut canonical = fs::canonicalize(&requested).ok()?;
+    if canonical.is_dir()
+        && state
+            .preview_settings(token)
+            .is_some_and(|settings| settings.static_site)
+    {
+        requested.push("index.html");
+        canonical = fs::canonicalize(&requested).ok()?;
+    }
     if !canonical.starts_with(&root) {
         return None;
     }
@@ -695,6 +704,15 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     if head.service_worker || head.fetch_dest.as_deref() == Some("serviceworker") {
         return Response::error(403, "Forbidden");
     }
+    if head.method == "POST"
+        && head.target.split(['?', '#']).next() == Some(crate::artifact_preview::CSP_REPORT_PATH)
+    {
+        if let Some(host) = head.host.as_deref() {
+            let hostname = host.split_once(':').map_or(host, |(name, _)| name);
+            state.record_blocked_preview_network(hostname);
+        }
+        return Response::error(204, "No Content");
+    }
     if head.method != "GET" && head.method != "HEAD" {
         return Response::error(405, "Method Not Allowed");
     }
@@ -707,6 +725,7 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         Some((path, query)) => (path, Some(query)),
         None => (without_fragment, None),
     };
+    let request_path = path;
     // These public, bundled assets contain no pane data and need no capability token.
     // These assets contain no private state; protected documents use their own host.
     if let Some(response) = embedded_font_response(path, is_head) {
@@ -778,6 +797,7 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
     {
         return Response::error(404, "Not Found");
     }
+    state.retire_replaced_preview(token);
     // WebKit deliberately hides user-installed fonts from ordinary web origins.
     // Serve only the allowlisted face files used by qmux's display-font picker, and
     // keep them behind the preview capability already present in the page URL.
@@ -797,6 +817,15 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         state.record_blocked_preview_asset(token, Path::new(&decoded));
         return Response::error(403, "Forbidden");
     };
+    if !decoded.ends_with('/') && Path::new(&decoded).is_dir() && !canonical.is_dir() {
+        let mut response = Response::error(301, "Moved Permanently");
+        let location = match query {
+            Some(query) => format!("{request_path}/?{query}"),
+            None => format!("{request_path}/"),
+        };
+        response.header("Location", &location);
+        return response;
+    }
 
     let Ok(file) = open_authorized_file(&canonical) else {
         return Response::error(404, "Not Found");
@@ -826,6 +855,8 @@ fn build_response(state: &AppState, head: &RequestHead) -> Response {
         .is_some_and(|settings| !settings.allow_network)
     {
         policy = policy.replace(" https:", "").replace(" wss:", "");
+        policy.push_str("; report-uri ");
+        policy.push_str(crate::artifact_preview::CSP_REPORT_PATH);
     }
     let csp = Some(policy);
 
@@ -2453,11 +2484,14 @@ mod tests {
         let next = state
             .configure_artifact_preview(&old, settings.clone(), true)
             .unwrap();
-        assert!(state.exact_file_for_preview_token(&old).is_none());
+        assert!(state.exact_file_for_preview_token(&old).is_some());
         let token = state
             .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
             .unwrap();
         request.host = Some(preview_hostname(&token));
+        request.target = "/".into();
+        assert_eq!(build_response(&state, &request).status, 200);
+        assert!(state.exact_file_for_preview_token(&old).is_none());
         for name in [
             "style.css",
             "app.js",
@@ -2465,6 +2499,7 @@ mod tests {
             "font.woff2",
             "photo.png",
             "app.wasm",
+            "data.json",
             "other.html",
         ] {
             request.target = format!("/{name}");
@@ -2476,11 +2511,11 @@ mod tests {
                 .find(|(name, _)| name == "Content-Security-Policy")
                 .unwrap()
                 .1;
-            assert!(!csp.contains("https:"));
-            assert!(!csp.contains("wss:"));
+            // Static sites always receive network access.
+            assert!(csp.contains("https:"));
+            assert!(csp.contains("wss:"));
         }
         for name in [
-            "data.json",
             "secrets.env",
             "source.ts",
             "app.js.map",
@@ -2506,7 +2541,14 @@ mod tests {
         let second_token = state
             .exact_file_preview_token("static-pane", &second)
             .unwrap();
-        assert_eq!(state.preview_settings(&second_token), Some(settings));
+        assert_eq!(
+            state.preview_settings(&second_token),
+            Some(Settings {
+                static_site: true,
+                allow_json: true,
+                allow_network: true,
+            })
+        );
         let next = state
             .configure_artifact_preview(
                 &token,
@@ -2533,12 +2575,21 @@ mod tests {
                 .any(|(name, value)| name == "Content-Security-Policy" && value.contains("https:"))
         );
         assert!(!state.artifact_preview_info(&token).unwrap().remembered);
+        // A single file never reads JSON, even if a caller asks for it.
         let next = state
-            .configure_artifact_preview(&token, Settings::default(), false)
+            .configure_artifact_preview(
+                &token,
+                Settings {
+                    allow_json: true,
+                    ..Default::default()
+                },
+                false,
+            )
             .unwrap();
         let token = state
             .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
             .unwrap();
+        assert_eq!(state.preview_settings(&token), Some(Settings::default()));
         request.host = Some(preview_hostname(&token));
         request.target = url_path(0, &token, &root.join("app.js"));
         assert_eq!(build_response(&state, &request).status, 403);
@@ -2558,6 +2609,179 @@ mod tests {
                 )
                 .is_err()
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn artifact_preview_reports_current_page_and_revokes_superseded_grants() {
+        use crate::artifact_preview::Settings;
+        let base = non_temp_test_dir("static-site-follow-ups");
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("site");
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("index.html");
+        let other = root.join("other.html");
+        fs::write(&source, "index").unwrap();
+        fs::write(&other, "other").unwrap();
+        let state = test_state(&root, &base, "follow-pane");
+        state.set_file_server(12345);
+        let token = state
+            .exact_file_preview_token("follow-pane", &source)
+            .unwrap();
+        let mut request = RequestHead {
+            method: "GET".into(),
+            target: "/missing.css".into(),
+            range: None,
+            host: Some(preview_hostname(&token)),
+            fetch_dest: Some("style".into()),
+            service_worker: false,
+        };
+        assert_eq!(build_response(&state, &request).status, 404);
+        request.target = url_path(0, &token, &root.join("missing.css"));
+        assert_eq!(build_response(&state, &request).status, 403);
+        assert_eq!(
+            state.artifact_preview_info(&token).unwrap().blocked_assets,
+            0
+        );
+
+        let visualization = state
+            .visualization_preview_token("follow-pane", &source)
+            .unwrap();
+        assert_ne!(visualization, token);
+        assert!(state.artifact_preview_info(&visualization).is_none());
+        assert!(
+            state
+                .preview_settings(&visualization)
+                .unwrap()
+                .allow_network
+        );
+
+        let next = state
+            .configure_artifact_preview(
+                &token,
+                Settings {
+                    static_site: true,
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap();
+        let site = state
+            .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
+            .unwrap();
+        let other_url = tauri::Url::parse(&file_url(12345, &site, &other)).unwrap();
+        assert_eq!(
+            state
+                .artifact_preview_info_for_url(&other_url)
+                .unwrap()
+                .source,
+            fs::canonicalize(&other).unwrap().to_string_lossy()
+        );
+        let root_relative = tauri::Url::parse(&format!(
+            "http://{}:12345/other.html",
+            preview_hostname(&site)
+        ))
+        .unwrap();
+        assert_eq!(
+            state
+                .artifact_preview_info_for_url(&root_relative)
+                .unwrap()
+                .source,
+            fs::canonicalize(&other).unwrap().to_string_lossy()
+        );
+
+        let reopened = state
+            .exact_file_preview_token("follow-pane", &source)
+            .unwrap();
+        assert_ne!(reopened, site);
+        assert!(state.exact_file_for_preview_token(&site).is_none());
+        assert!(state.exact_file_for_preview_token(&visualization).is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn artifact_preview_serves_folder_indexes_and_reports_blocked_network() {
+        use crate::artifact_preview::{CSP_REPORT_PATH, Settings};
+        let base = non_temp_test_dir("static-site-index");
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("site");
+        fs::create_dir_all(root.join("docs")).unwrap();
+        let source = root.join("index.html");
+        fs::write(&source, "index").unwrap();
+        fs::write(root.join("docs/index.html"), "docs").unwrap();
+        let state = test_state(&root, &base, "index-pane");
+        state.set_file_server(12345);
+        let token = state
+            .exact_file_preview_token("index-pane", &source)
+            .unwrap();
+        let mut request = RequestHead {
+            method: "GET".into(),
+            target: url_path(0, &token, &source),
+            range: None,
+            host: Some(preview_hostname(&token)),
+            fetch_dest: Some("document".into()),
+            service_worker: false,
+        };
+        let response = build_response(&state, &request);
+        assert!(response.headers.iter().any(|(name, value)| {
+            name == "Content-Security-Policy"
+                && value.ends_with(&format!("; report-uri {CSP_REPORT_PATH}"))
+        }));
+        assert!(!state.artifact_preview_info(&token).unwrap().network_blocked);
+        let report = RequestHead {
+            method: "POST".into(),
+            target: CSP_REPORT_PATH.into(),
+            range: None,
+            host: Some(format!("{}:12345", preview_hostname(&token))),
+            fetch_dest: None,
+            service_worker: false,
+        };
+        assert_eq!(build_response(&state, &report).status, 204);
+        assert!(state.artifact_preview_info(&token).unwrap().network_blocked);
+
+        let pending = state
+            .configure_artifact_preview(&token, Settings::default(), false)
+            .unwrap();
+        let pending = state
+            .artifact_policy_token(&tauri::Url::parse(&pending).unwrap())
+            .unwrap();
+        let next = state
+            .configure_artifact_preview(
+                &token,
+                Settings {
+                    static_site: true,
+                    ..Default::default()
+                },
+                false,
+            )
+            .unwrap();
+        assert!(state.exact_file_for_preview_token(&pending).is_none());
+        let site = state
+            .artifact_policy_token(&tauri::Url::parse(&next).unwrap())
+            .unwrap();
+        assert!(!state.artifact_preview_info(&site).unwrap().network_blocked);
+        request.host = Some(preview_hostname(&site));
+        request.target = "/docs".into();
+        let response = build_response(&state, &request);
+        assert_eq!(response.status, 301);
+        assert!(
+            response
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Location" && value == "/docs/")
+        );
+        assert!(state.exact_file_for_preview_token(&token).is_none());
+        request.target = "/docs/".into();
+        let response = build_response(&state, &request);
+        assert_eq!(response.status, 200);
+        assert!(String::from_utf8_lossy(&response.body).contains("docs"));
+        assert!(!response.headers.iter().any(|(name, value)| {
+            name == "Content-Security-Policy" && value.contains("report-uri")
+        }));
+        request.target = "/".into();
+        assert!(String::from_utf8_lossy(&build_response(&state, &request).body).contains("index"));
+        assert_eq!(build_response(&state, &report).status, 204);
+        assert!(!state.artifact_preview_info(&site).unwrap().network_blocked);
         let _ = fs::remove_dir_all(&base);
     }
 

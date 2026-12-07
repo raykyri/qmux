@@ -46,9 +46,9 @@ export default function ComponentCatalog() {
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const [previewInfo, setPreviewInfo] = useState<ArtifactPreviewInfo>({
-    source: "/project/interactive-mock/index.html", folder: "/project/interactive-mock",
+    source: "/Users/you/project/interactive-mock/index.html", folder: "~/project/interactive-mock",
     settings: { staticSite: false, allowJson: false, allowNetwork: false },
-    remembered: false, blockedAssets: 6,
+    remembered: false, blockedAssets: 6, networkBlocked: true,
   });
   const [selectValue, setSelectValue] = useState("current");
   const [branchValue, setBranchValue] = useState("current");

@@ -37,6 +37,14 @@ impl AppState {
         self.file_preview_token_with_policy(pane_id, path, None, true)
     }
 
+    pub fn visualization_preview_token(
+        &self,
+        pane_id: &str,
+        path: &std::path::Path,
+    ) -> Result<String, String> {
+        self.file_preview_token_with_policy(pane_id, path, None, false)
+    }
+
     /// A snapshot capability never inherits the viewing pane's filesystem roots.
     pub fn strict_file_preview_token(
         &self,
@@ -167,6 +175,7 @@ impl AppState {
                             .get(&canonical.parent()?.to_string_lossy().to_string())
                             .cloned()
                     })
+                    .map(crate::artifact_preview::Settings::normalized)
             } else {
                 None
             };
@@ -190,6 +199,12 @@ impl AppState {
             .exact_file_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner());
+        if configurable {
+            tokens.retain(|_, grant| {
+                !(grant.configurable && grant.owner == pane_id && grant.source == canonical)
+                    || (grant.root == bundle_root && grant.settings == settings)
+            });
+        }
         if let Some(existing) = tokens.iter().find_map(|(token, grant)| {
             (grant.owner == pane_id
                 && grant.source == canonical
@@ -210,6 +225,8 @@ impl AppState {
                 settings,
                 configurable,
                 blocked: HashSet::new(),
+                network_blocked: false,
+                replaces: None,
             },
         );
         Ok(token)
@@ -285,8 +302,38 @@ impl AppState {
             && let Some(folder) = grant.source.parent()
             && let Ok(relative) = path.strip_prefix(folder)
             && crate::artifact_preview::asset_allowed(relative, true)
+            && path.is_file()
         {
             grant.blocked.insert(path.to_path_buf());
+        }
+    }
+
+    pub fn record_blocked_preview_network(&self, host: &str) {
+        let mut tokens = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(grant) = tokens.iter_mut().find_map(|(token, grant)| {
+            crate::file_server::is_preview_host(host, token).then_some(grant)
+        }) && grant.configurable
+            && grant.settings.as_ref().is_some_and(|s| !s.allow_network)
+        {
+            grant.network_blocked = true;
+        }
+    }
+
+    pub fn retire_replaced_preview(&self, token: &str) {
+        let mut tokens = self
+            .inner
+            .exact_file_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut replaced = tokens
+            .get_mut(token)
+            .and_then(|grant| grant.replaces.take());
+        while let Some(old) = replaced {
+            replaced = tokens.remove(&old).and_then(|grant| grant.replaces);
         }
     }
 
@@ -315,6 +362,18 @@ impl AppState {
         }
     }
 
+    pub fn artifact_preview_info_for_url(
+        &self,
+        url: &tauri::Url,
+    ) -> Option<crate::artifact_preview::Info> {
+        let token = self.artifact_policy_token(url)?;
+        let mut info = self.artifact_preview_info(&token)?;
+        if let Ok(current) = crate::file_server::resolve_preview_url(self, url) {
+            info.source = current.to_string_lossy().to_string();
+        }
+        Some(info)
+    }
+
     pub fn artifact_preview_info(&self, token: &str) -> Option<crate::artifact_preview::Info> {
         let grant = self
             .inner
@@ -330,13 +389,18 @@ impl AppState {
         let folder = grant.source.parent()?.to_string_lossy().to_string();
         let remembered = persistence::load_preferences(&self.inner.config.workspace_root)
             .ok()
-            .is_some_and(|p| p.artifact_preview_folders.get(&folder) == Some(&settings));
+            .is_some_and(|p| {
+                p.artifact_preview_folders
+                    .get(&folder)
+                    .is_some_and(|saved| saved.clone().normalized() == settings)
+            });
         Some(crate::artifact_preview::Info {
             source: grant.source.to_string_lossy().to_string(),
-            folder,
+            folder: crate::artifact_preview::display_folder(std::path::Path::new(&folder)),
             settings,
             remembered,
             blocked_assets: grant.blocked.len(),
+            network_blocked: grant.network_blocked,
         })
     }
 
@@ -346,6 +410,7 @@ impl AppState {
         settings: crate::artifact_preview::Settings,
         remember: bool,
     ) -> Result<String, String> {
+        let settings = settings.normalized();
         let mut grant = self
             .inner
             .exact_file_tokens
@@ -372,29 +437,45 @@ impl AppState {
             .file_server_port()
             .ok_or("the file server is not running")?;
         let next = random_token()?;
-        persistence::update_preferences(&self.inner.config.workspace_root, |preferences| {
-            let key = folder.to_string_lossy().to_string();
-            if remember {
-                preferences
-                    .artifact_preview_folders
-                    .insert(key, settings.clone());
-            } else {
-                preferences.artifact_preview_folders.remove(&key);
-            }
-        })?;
+        let key = folder.to_string_lossy().to_string();
         grant.root = settings.static_site.then_some(folder);
-        grant.settings = Some(settings);
+        grant.settings = Some(settings.clone());
         grant.blocked.clear();
-        let mut tokens = self
-            .inner
-            .exact_file_tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        // Rotate the origin and revoke the old capability on every policy change.
-        if tokens.remove(token).is_none() {
-            return Err("preview was closed while applying its settings".into());
+        grant.network_blocked = false;
+        grant.replaces = Some(token.to_string());
+        {
+            let mut tokens = self
+                .inner
+                .exact_file_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            // Rotate the origin on every policy change. The old capability is
+            // revoked once the new origin serves its first request.
+            if !tokens.contains_key(token) {
+                return Err("preview was closed while applying its settings".into());
+            }
+            tokens.retain(|_, pending| pending.replaces.as_deref() != Some(token));
+            tokens.insert(next.clone(), grant);
         }
-        tokens.insert(next.clone(), grant);
+        if let Err(error) =
+            persistence::update_preferences(&self.inner.config.workspace_root, |preferences| {
+                if remember {
+                    preferences
+                        .artifact_preview_folders
+                        .insert(key.clone(), settings.clone());
+                } else {
+                    preferences.artifact_preview_folders.remove(&key);
+                }
+            })
+        {
+            let mut tokens = self
+                .inner
+                .exact_file_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            tokens.remove(&next);
+            return Err(error);
+        }
         Ok(crate::file_server::file_url(port, &next, &canonical))
     }
 

@@ -16,7 +16,7 @@ import type {
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { Button, Input } from "./ui";
 import ArtifactPreviewMode from "./ArtifactPreviewMode";
-import { configureArtifactPreview, getArtifactPreviewInfo, type ArtifactPreviewInfo, type ArtifactPreviewSettings } from "../lib/artifactPreview";
+import { blockedPreviewSummary, configureArtifactPreview, getArtifactPreviewInfo, type ArtifactPreviewInfo, type ArtifactPreviewSettings } from "../lib/artifactPreview";
 import type {
   BrowserOverlaySize,
   BrowserPreviewScrollPosition,
@@ -158,40 +158,56 @@ export default function BrowserOverlay({
   const [previewInfo, setPreviewInfo] = useState<ArtifactPreviewInfo | null>(null);
   const [previewModeOpen, setPreviewModeOpen] = useState(false);
   const [suggestStaticSite, setSuggestStaticSite] = useState(false);
+  const previewOrigin = (() => {
+    if (!url) return null;
+    try { return new URL(url).origin; } catch { return url; }
+  })();
   const previewGeneration = useRef(0);
   useLayoutEffect(() => {
     previewGeneration.current += 1;
     return () => { previewGeneration.current += 1; };
-  }, [url]);
+  }, [previewOrigin]);
   const [previewModeBusy, setPreviewModeBusy] = useState(false);
   const [previewModeError, setPreviewModeError] = useState<string | null>(null);
   const previewUrlRef = useRef(url);
   previewUrlRef.current = url;
+  const refreshPreviewInfoRef = useRef<() => void>(() => {});
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sequence = 0;
     setPreviewInfo(null);
     setPreviewModeOpen(false);
     setPreviewModeBusy(false);
     setPreviewModeError(null);
-    if (!sandbox || !url || sourceLabel) return;
+    if (!sandbox || !previewOrigin || sourceLabel) return;
     const refresh = async () => {
+      const current = ++sequence;
+      clearTimeout(timer);
+      const target = previewUrlRef.current;
+      if (!target) return;
       try {
-        const info = await getArtifactPreviewInfo(url);
-        if (cancelled) return;
+        const info = await getArtifactPreviewInfo(target);
+        if (cancelled || current !== sequence) return;
         setPreviewInfo(info);
-        if (info) timer = setTimeout(refresh, 1500);
+        if (info) timer = setTimeout(() => void refresh(), 1500);
       } catch { /* Non-configurable previews keep their existing controls. */ }
     };
+    refreshPreviewInfoRef.current = () => void refresh();
     void refresh();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [url, sandbox, sourceLabel]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      refreshPreviewInfoRef.current = () => {};
+    };
+  }, [previewOrigin, sandbox, sourceLabel]);
+  useEffect(() => { refreshPreviewInfoRef.current(); }, [url]);
 
   const applyPreviewMode = async (settings: ArtifactPreviewSettings, remember: boolean) => {
     if (!url || previewModeBusy) return;
     const source = url;
     const generation = previewGeneration.current;
-    const isCurrent = () => previewGeneration.current === generation && previewUrlRef.current === source;
+    const isCurrent = () => previewGeneration.current === generation;
     setPreviewModeBusy(true);
     setPreviewModeError(null);
     try {
@@ -668,7 +684,7 @@ export default function BrowserOverlay({
           className="browser-overlay-nav-form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!sourceLabel) onNavigate(draft);
+            if (!sourceLabel && (!previewInfo || addressEditedRef.current)) onNavigate(draft);
             event.currentTarget.querySelector("input")?.blur();
           }}
         >
@@ -676,8 +692,8 @@ export default function BrowserOverlay({
             ref={addressInputRef}
             type="text"
             className="browser-overlay-url"
-            value={sourceLabel ?? previewInfo?.source ?? draft}
-            readOnly={sourceLabel !== undefined || previewInfo !== null}
+            value={sourceLabel ?? (previewInfo && !addressEditedRef.current ? previewInfo.source : draft)}
+            readOnly={sourceLabel !== undefined}
             aria-label={sourceLabel ? "Remote file path" : "Address"}
             onChange={(event) => {
               addressEditedRef.current = true;
@@ -700,7 +716,7 @@ export default function BrowserOverlay({
           />
         </form>
         <div className="browser-overlay-nav-controls">
-          {previewInfo && <ArtifactPreviewMode key={url} info={previewInfo} open={previewModeOpen}
+          {previewInfo && <ArtifactPreviewMode key={previewOrigin ?? undefined} info={previewInfo} open={previewModeOpen}
             suggestStaticSite={suggestStaticSite} onEscapeHandlerChange={onEscapeHandlerChange}
             onOpenChange={(open) => { setSuggestStaticSite(false); setPreviewModeOpen(open); }} onApply={(settings, remember) => void applyPreviewMode(settings, remember)}
             busy={previewModeBusy} error={previewModeError} />}
@@ -740,10 +756,10 @@ export default function BrowserOverlay({
         </div>
       </div>
       {previewStatus}
-      {previewInfo && previewInfo.blockedAssets > 0 && !previewInfo.settings.staticSite &&
+      {previewInfo && !previewInfo.settings.staticSite && (previewInfo.blockedAssets > 0 || previewInfo.networkBlocked) &&
         <div className="browser-preview-blocked" role="status">
-          <span>{previewInfo.blockedAssets} local asset{previewInfo.blockedAssets === 1 ? "" : "s"} blocked</span>
-          <Button size="sm" onClick={() => { setSuggestStaticSite(true); setPreviewModeOpen(true); }}>Enable static site…</Button>
+          <span>{blockedPreviewSummary(previewInfo)}</span>
+          <Button size="sm" onClick={() => { setSuggestStaticSite(true); setPreviewModeOpen(true); }}>View as site…</Button>
         </div>}
       <div ref={bodyRef} className="browser-overlay-body">
         {humanBrowser ? (

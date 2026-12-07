@@ -231,7 +231,7 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
   const navigations: string[] = [];
   mockIPC((command) => {
     if (command === "artifact_preview_info") return { source: "/project/site/index.html", folder: "/project/site",
-      settings: { staticSite: false, allowJson: false, allowNetwork: false }, remembered: false, blockedAssets: 6 };
+      settings: { staticSite: false, allowJson: false, allowNetwork: false }, remembered: false, blockedAssets: 6, networkBlocked: false };
     if (command === "artifact_preview_configure") { applying = true; return apply; }
     if (command === "human_browser_generation") return 1;
     if (command === "human_browser_sync") return { applied: true, snapshot: null };
@@ -248,4 +248,53 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
   await act(() => root.render(null));
   await act(async () => { resolveApply(url + "?new-origin"); await apply; });
   assert.deepEqual(navigations, []);
+});
+
+test("artifact address bar stays editable and survives same-origin navigation", async () => {
+  const token = "c".repeat(64);
+  const origin = `http://${token.slice(0, 32)}.localhost:8123`;
+  const url = `${origin}/${token}/project/site/index.html`;
+  let networkBlocked = false;
+  const infoRequests: string[] = [];
+  const navigations: string[] = [];
+  mockIPC((command, args) => {
+    if (command === "artifact_preview_info") {
+      const requested = (args as { url: string }).url;
+      infoRequests.push(requested);
+      return { source: requested.endsWith("#part") ? "/project/site/index.html#part" : "/project/site/index.html",
+        folder: "~/project/site", settings: { staticSite: false, allowJson: false, allowNetwork: false },
+        remembered: false, blockedAssets: 0, networkBlocked };
+    }
+    if (command === "human_browser_generation") return 1;
+    if (command === "human_browser_sync") return { applied: true, snapshot: null };
+    if (command === "plugin:event|listen") return 1;
+    if (command === "human_browser_hide_all") return true;
+    return null;
+  });
+  const render = (next: string) => root.render(h(BrowserOverlay, { ...props, url: next, sandbox: true,
+    onNavigate: (target: string) => navigations.push(target) }));
+  await act(() => render(url));
+  const address = () => container.querySelector<HTMLInputElement>('[aria-label="Address"]')!;
+  await eventually(() => address().value === "/project/site/index.html");
+  assert.equal(address().readOnly, false);
+  assert.equal(container.querySelector(".browser-preview-blocked"), null);
+
+  await act(() => { address().form!.requestSubmit(); });
+  assert.deepEqual(navigations, []);
+
+  networkBlocked = true;
+  await act(() => render(`${url}#part`));
+  assert.notEqual(address().value, `${url}#part`);
+  await eventually(() => infoRequests.at(-1) === `${url}#part`);
+  await eventually(() => address().value === "/project/site/index.html#part");
+  assert.equal(container.querySelector(".browser-preview-blocked span")!.textContent, "Network requests blocked");
+
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!;
+  await act(() => {
+    setter.call(address(), "localhost:5173");
+    address().dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  });
+  assert.equal(address().value, "localhost:5173");
+  await act(() => { address().form!.requestSubmit(); });
+  assert.deepEqual(navigations, ["localhost:5173"]);
 });

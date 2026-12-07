@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, Folder } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { Button, Popover, PopoverPortal, SegmentedControl, Switch, useAnchoredPopover } from "./ui";
-import type { ArtifactPreviewInfo, ArtifactPreviewSettings } from "../lib/artifactPreview";
+import { normalizeArtifactPreviewSettings, type ArtifactPreviewInfo, type ArtifactPreviewSettings } from "../lib/artifactPreview";
 
 export default function ArtifactPreviewMode({ info, open, onOpenChange, onApply, busy, error, suggestStaticSite = false, onEscapeHandlerChange }: {
   info: ArtifactPreviewInfo;
@@ -17,7 +17,7 @@ export default function ArtifactPreviewMode({ info, open, onOpenChange, onApply,
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(info.settings);
-  const [remember, setRemember] = useState(info.remembered);
+  const [remember, setRemember] = useState(true);
   const close = useCallback(() => { onOpenChange(false); }, [onOpenChange]);
   const position = useAnchoredPopover({ open, onClose: close, triggerRef, popoverRef,
     preferredWidth: 360, align: "end", prefer: "below", closeOnTab: false });
@@ -26,7 +26,8 @@ export default function ArtifactPreviewMode({ info, open, onOpenChange, onApply,
   useLayoutEffect(() => {
     if (open && !wasOpen.current) {
       setDraft({ ...info.settings, staticSite: suggestStaticSite || info.settings.staticSite });
-      setRemember(info.remembered);
+      // Folder settings are remembered unless the user opts out for this Apply.
+      setRemember(true);
       focusPending.current = true;
     }
     wasOpen.current = open;
@@ -46,7 +47,7 @@ export default function ArtifactPreviewMode({ info, open, onOpenChange, onApply,
   return <>
     <Button ref={triggerRef} size="sm" aria-haspopup="dialog" aria-expanded={open}
       aria-controls={open ? id : undefined} onClick={() => onOpenChange(!open)}>
-      {info.settings.staticSite ? "Static site" : "Single file"}<ChevronDown size={14} aria-hidden="true" />
+      {info.settings.staticSite ? "View as site" : "View as file"}<ChevronDown size={14} aria-hidden="true" />
     </Button>
     {open && <PopoverPortal><Popover ref={popoverRef} id={id} role="dialog" aria-label="Preview mode"
       className="artifact-preview-mode" style={position ?? { visibility: "hidden" }}
@@ -60,24 +61,23 @@ export default function ArtifactPreviewMode({ info, open, onOpenChange, onApply,
       }}>
       <strong>Preview mode</strong>
       <SegmentedControl name={`${id}-mode`} aria-label="Preview mode" value={draft.staticSite ? "site" : "file"}
-        disabled={busy} options={[{ value: "file", label: "Single file" }, { value: "site", label: "Static site" }]}
+        disabled={busy} options={[{ value: "file", label: "View as file" }, { value: "site", label: "View as site" }]}
         onChange={(value) => setDraft({ ...draft, staticSite: value === "site" })} />
-      <p>{draft.staticSite ? "Load pages, CSS, JavaScript, images, fonts and WebAssembly from this folder." : "Only this HTML file can be read."}</p>
-      <div className="artifact-preview-mode-folder"><span>Site folder</span><code><Folder size={14} aria-hidden="true" />{info.folder}</code></div>
-      <label className="artifact-preview-mode-option" htmlFor={`${id}-json`}>Allow JSON files
-        <Switch id={`${id}-json`} checked={draft.allowJson} disabled={busy || !draft.staticSite}
-          onChange={(allowJson) => setDraft({ ...draft, allowJson })} /></label>
-      <label className="artifact-preview-mode-option" htmlFor={`${id}-network`}>Allow network requests
+      <p className="artifact-preview-mode-summary">{draft.staticSite
+        ? <>Loads pages, CSS, JavaScript, JSON, images, fonts and WebAssembly from <span className="artifact-preview-mode-folder">{info.folder}</span>.</>
+        : "Only this HTML file can be read."}</p>
+      {draft.staticSite && <p>Network requests are allowed, including HTTPS services on private hosts and secure WebSockets.</p>}
+      {draft.staticSite && <p>Access to files outside this folder is blocked.</p>}
+      {!draft.staticSite && <label className="artifact-preview-mode-option" htmlFor={`${id}-network`}>Allow network requests
         <Switch id={`${id}-network`} checked={draft.allowNetwork} disabled={busy}
-          onChange={(allowNetwork) => setDraft({ ...draft, allowNetwork })} /></label>
-      {draft.allowNetwork && <p>Allows HTTPS services, including private hosts, and secure WebSockets.</p>}
+          onChange={(allowNetwork) => setDraft({ ...draft, allowNetwork })} /></label>}
+      {!draft.staticSite && draft.allowNetwork && <p>Allows HTTPS services, including private hosts, and secure WebSockets.</p>}
       <label className="artifact-preview-mode-option" htmlFor={`${id}-remember`}>Remember for this folder
         <Switch id={`${id}-remember`} checked={remember} disabled={busy} onChange={setRemember} /></label>
-      <p>Files outside this folder stay blocked.</p>
       {error && <p role="alert">{error}</p>}
       <div className="artifact-preview-mode-actions">
         <Button size="sm" disabled={busy} onClick={dismiss}>Cancel</Button>
-        <Button size="sm" tone="primary" disabled={busy} onClick={() => onApply(draft, remember)}>{busy ? "Applying…" : "Apply & reload"}</Button>
+        <Button size="sm" tone="primary" disabled={busy} onClick={() => onApply(normalizeArtifactPreviewSettings(draft), remember)}>{busy ? "Applying…" : "Apply & reload"}</Button>
       </div>
     </Popover></PopoverPortal>}
   </>;

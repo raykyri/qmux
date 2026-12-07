@@ -922,9 +922,7 @@ fn artifact_preview_info(
         .file_server_port()
         .ok_or("the file server is not running")?;
     let parsed = validated_preview_url(&url, port)?;
-    Ok(state
-        .artifact_policy_token(&parsed)
-        .and_then(|token| state.artifact_preview_info(&token)))
+    Ok(state.artifact_preview_info_for_url(&parsed))
 }
 
 #[tauri::command(async)]
@@ -947,6 +945,7 @@ fn artifact_preview_configure(
         .ok_or("unknown preview")?;
     let next = state.configure_artifact_preview(&token, settings, remember)?;
     let mut next = Url::parse(&next).map_err(|e| e.to_string())?;
+    next.set_query(parsed.query());
     next.set_fragment(parsed.fragment());
     Ok(next.to_string())
 }
@@ -1475,7 +1474,7 @@ async fn browser_open_codex_inline_visualization(
         let port = state
             .file_server_port()
             .ok_or_else(|| "the file server is not running".to_string())?;
-        let token = state.exact_file_preview_token(&pane_id, &canonical)?;
+        let token = state.visualization_preview_token(&pane_id, &canonical)?;
         let url = format!(
             "{}?codex-inline-vis=1",
             file_server::file_url(port, &token, &canonical)
@@ -1528,7 +1527,7 @@ async fn browser_open_codex_visualization_reference(
         let port = state
             .file_server_port()
             .ok_or_else(|| "the file server is not running".to_string())?;
-        let token = state.exact_file_preview_token(&pane_id, &canonical)?;
+        let token = state.visualization_preview_token(&pane_id, &canonical)?;
         let url = format!(
             "{}?codex-inline-vis=1",
             file_server::file_url(port, &token, &canonical)
