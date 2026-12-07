@@ -342,9 +342,9 @@ pub fn resolve_exact_file(requested: &Path, granted: &[PathBuf]) -> Option<PathB
 }
 
 /// Resolves the encoded path portion of a token-bearing preview URL back to the
-/// canonical source file it is currently authorized to serve. External-open
-/// commands use this instead of handing the capability-bearing localhost URL to
-/// another application.
+/// canonical source file it is currently authorized to serve in capability tests.
+/// Production callers validate the full origin through `resolve_preview_url`.
+#[cfg(test)]
 pub fn resolve_tokenized_file_path(
     state: &AppState,
     encoded_url_path: &str,

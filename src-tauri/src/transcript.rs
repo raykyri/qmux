@@ -1732,46 +1732,6 @@ fn unwrap_named_tagged_block(text: &str, open: &str, close: &str) -> String {
     result
 }
 
-pub(crate) fn is_tagged_user_instruction(text: &str) -> bool {
-    let text = unwrap_user_query_envelope(text);
-    let Some(content_start) = tagged_instruction_content_start(&text) else {
-        return false;
-    };
-
-    if is_inline_tagged_instruction_sequence(&text[content_start..]) {
-        return true;
-    }
-
-    let content = &text[content_start..];
-    let Some(first_line_end) = content.find('\n') else {
-        return false;
-    };
-    let first_line =
-        trim_horizontal_whitespace(strip_trailing_carriage_return(&content[..first_line_end]));
-    let last_line_start = text.rfind('\n').map(|index| index + 1).unwrap_or(0);
-    let last_line =
-        trim_horizontal_whitespace(strip_trailing_carriage_return(&text[last_line_start..]));
-    let Some(opening_tag) = parse_opening_tag(first_line) else {
-        return false;
-    };
-    parse_closing_tag(last_line) == Some(opening_tag)
-}
-
-fn is_inline_tagged_instruction_sequence(text: &str) -> bool {
-    let mut saw_tag = false;
-    for raw_line in text.split('\n') {
-        let line = trim_horizontal_whitespace(strip_trailing_carriage_return(raw_line));
-        if line.is_empty() {
-            continue;
-        }
-        if parse_inline_tag(line).is_none() {
-            return false;
-        }
-        saw_tag = true;
-    }
-    saw_tag
-}
-
 fn tagged_instruction_content_start(text: &str) -> Option<usize> {
     let mut start = 0;
     while start < text.len() {
@@ -3307,9 +3267,12 @@ mod tests {
             ),
             "can you cherry pick those 7 commits onto HEAD, except 3b22fc07"
         );
-        assert!(!is_tagged_user_instruction(
-            "<timestamp>Wednesday, Aug 19, 2026, 3:52 PM (UTC-4)</timestamp>\n<user_query>\ninspect the repo\n</user_query>"
-        ));
+        assert_eq!(
+            unwrap_user_query_envelope(
+                "<timestamp>Wednesday, Aug 19, 2026, 3:52 PM (UTC-4)</timestamp>\n<user_query>\ninspect the repo\n</user_query>"
+            ),
+            "inspect the repo"
+        );
     }
 
     #[test]

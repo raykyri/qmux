@@ -502,10 +502,6 @@ impl AppState {
             })
     }
 
-    pub fn preview_token_allows_subresources(&self, token: &str) -> bool {
-        self.preview_resource_scope(token).is_some()
-    }
-
     pub fn revoke_snapshot_preview(&self, path: &std::path::Path) {
         self.inner
             .exact_file_tokens

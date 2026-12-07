@@ -145,7 +145,7 @@ fn research_file_links_use_durable_node_context_and_strict_grants() {
         .split('/')
         .next()
         .unwrap();
-    assert!(!state.preview_token_allows_subresources(token));
+    assert!(state.preview_resource_scope(token).is_none());
     assert_eq!(
         crate::file_server::resolve_tokenized_file_path(&state, url.path()).unwrap(),
         canonical
@@ -10184,7 +10184,7 @@ fn preview_bundle_scope_is_explicit_and_not_inherited_by_loose_files() {
         .exact_file_preview_token("pane-bundle", &source)
         .unwrap();
     assert_eq!(state.preview_resource_scope(&loose), None);
-    assert!(!state.preview_token_allows_subresources(&loose));
+    assert!(state.preview_resource_scope(&loose).is_none());
     let scoped = state
         .bundle_file_preview_token("pane-bundle", &source, &bundle)
         .unwrap();

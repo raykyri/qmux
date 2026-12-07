@@ -2980,7 +2980,7 @@ mod tests {
             .split('/')
             .next()
             .unwrap();
-        assert!(!state.preview_token_allows_subresources(preview_token));
+        assert!(state.preview_resource_scope(preview_token).is_none());
         let sibling = grants[0].with_file_name("other.html");
         fs::write(&sibling, "private snapshot").unwrap();
         assert!(
