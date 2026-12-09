@@ -1,5 +1,6 @@
 import { ComposerDrafts, remainingComposerDraft, type ComposerDraftRevision } from "../lib/composerDrafts";
 import {
+  Fragment,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -11,7 +12,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Button, Menu, MenuItem, useAnchoredPopover } from "./ui";
+import { Button, Menu, MenuDivider, MenuItem, useAnchoredPopover } from "./ui";
 import { createPortal } from "react-dom";
 import {
   BookMarked,
@@ -1517,28 +1518,35 @@ export default function NativeInput({
                       prompt?.content.trim().split("\n", 1)[0] ??
                       "Saved prompt";
                     const token = command?.token ?? `/${prompt?.name ?? ""}`;
+                    const rowKey = command ? `command:${command.name}` : `prompt:${prompt?.name}`;
+                    const startsUserCommands =
+                      index > 0 &&
+                      slashMatches[index - 1]?.kind === "command" &&
+                      match.kind === "prompt";
                     return (
-                      <button
-                        key={command ? `command:${command.name}` : `prompt:${prompt?.name}`}
-                        id={`${slashListId}-option-${index}`}
-                        type="button"
-                        role="option"
-                        aria-selected={index === activeSlashIndex}
-                        className={`composer-slash-option${
-                          index === activeSlashIndex ? " is-selected" : ""
-                        }`}
-                        disabled={Boolean(blocked)}
-                        title={blocked ?? command?.description ?? summary}
-                        onMouseDown={(event) => event.preventDefault()}
-                        onMouseMove={() => setSlashSelectedIndex(index)}
-                        onClick={() => completeSlashMatch(match)}
-                      >
-                        <span className="composer-slash-icon" aria-hidden="true">
-                          <Icon size={12} strokeWidth={1.75} />
-                        </span>
-                        <span className="composer-slash-token">{token}</span>
-                        <span className="composer-slash-summary">{summary}</span>
-                      </button>
+                      <Fragment key={rowKey}>
+                        {startsUserCommands ? <MenuDivider aria-hidden="true" /> : null}
+                        <button
+                          id={`${slashListId}-option-${index}`}
+                          type="button"
+                          role="option"
+                          aria-selected={index === activeSlashIndex}
+                          className={`composer-slash-option${
+                            index === activeSlashIndex ? " is-selected" : ""
+                          }`}
+                          disabled={Boolean(blocked)}
+                          title={blocked ?? command?.description ?? summary}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onMouseMove={() => setSlashSelectedIndex(index)}
+                          onClick={() => completeSlashMatch(match)}
+                        >
+                          <span className="composer-slash-icon" aria-hidden="true">
+                            <Icon size={12} strokeWidth={1.75} />
+                          </span>
+                          <span className="composer-slash-token">{token}</span>
+                          <span className="composer-slash-summary">{summary}</span>
+                        </button>
+                      </Fragment>
                     );
                   })}
                 </div>

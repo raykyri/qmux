@@ -43,7 +43,9 @@ test("DM Sans adds one optical half-pixel to UI type but not monospace text", ()
   const code = ruleBody(transcriptCss, ".turn-markdown code");
   assert.doesNotMatch(code, /font-ui-size-offset/);
 
-  // Monospace text sized off the shared scale takes the offset back out.
+  // Slash command names use the UI face, so they keep the shared UI size.
   const slashToken = ruleBody(composerCss, ".composer-slash-token");
-  assert.match(slashToken, /font-size:[^;]+- var\(--font-ui-size-offset\)/);
+  assert.match(slashToken, /font-family:\s*var\(--font-ui\)/);
+  assert.doesNotMatch(slashToken, /font-mono/);
+  assert.match(slashToken, /font-size:\s*var\(--fs-base\)/);
 });
