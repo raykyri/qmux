@@ -34,6 +34,7 @@ import {
   DialogTitle,
   Input,
   Menu,
+  MenuDivider,
   MenuItem,
   PopoverPortal,
   useAnchoredPopover,
@@ -664,6 +665,7 @@ export default function ResearchFeed({
                 <span>Archive</span>
               </MenuItem>
             )}
+            <MenuDivider />
             <MenuItem
               tone="danger"
               disabled={menuTree.runningCount > 0}

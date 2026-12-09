@@ -373,9 +373,10 @@ export default function NewResearchDialog({
             <div className="command-launcher-options new-research-model-controls">
               <LauncherSelect
                 value={selectedModel}
-                options={modelPresets.map((preset) => ({
+                options={modelPresets.map((preset, index) => ({
                   value: preset,
                   label: formatLauncherModelLabel(adapter, preset),
+                  dividerBefore: preset === CUSTOM_MODEL && index > 0,
                 }))}
                 ariaLabel="Model"
                 onChange={(choice) => {

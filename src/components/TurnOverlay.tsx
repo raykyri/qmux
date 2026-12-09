@@ -1393,6 +1393,16 @@ export default function TurnOverlay({
   }, [stickyUserEnabled, timelineItems, composerHeight, effectiveQueueSplitHeight, agentId, thinking]);
 
   const visibleHeader = readerMode ? null : header;
+  const sideBranchPopupBottom =
+    readerMode || !input
+      ? undefined
+      : `${
+          (queueSplit
+            ? effectiveQueueSplitHeight
+            : composerHeight > 0
+              ? composerHeight
+              : DEFAULT_COMPOSER_RESERVE) + 8
+        }px`;
 
   return (
     <section
@@ -1400,6 +1410,11 @@ export default function TurnOverlay({
       className={`turn-sidebar${visibleHeader ? " has-header" : ""}${
         !readerMode && queueSplit ? " has-queue-split" : ""
       }${readerMode ? " is-reader-mode" : ""}`}
+      style={
+        sideBranchPopupBottom
+          ? ({ "--sb-popup-bottom": sideBranchPopupBottom } as CSSProperties)
+          : undefined
+      }
       tabIndex={readerMode && !showReaderCloseButton ? -1 : undefined}
       role={readerMode ? "dialog" : undefined}
       aria-modal={readerMode || undefined}
@@ -2348,11 +2363,11 @@ function MessageActionsMenu({
               {typeof timestamp === "number" && Number.isFinite(new Date(timestamp).getTime()) ? (
                 <>
                   <MenuDivider />
-                  <MenuItem disabled className="turn-message-menu-item">
+                  <div className="turn-message-menu-time">
                     <time dateTime={new Date(timestamp).toISOString()}>
                       {formatAbsoluteMessageTimestamp(timestamp)}
                     </time>
-                  </MenuItem>
+                  </div>
                 </>
               ) : null}
             </div>,

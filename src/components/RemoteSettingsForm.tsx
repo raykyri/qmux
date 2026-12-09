@@ -212,6 +212,7 @@ export default function RemoteSettingsForm({
           <Button
             type="button"
             className="settings-remote-remove"
+            tone="danger"
             disabled={remoteSettingsSaving}
             onClick={() => {
               setRemoteSettingsError(null);
@@ -241,7 +242,7 @@ export default function RemoteSettingsForm({
         )}
         <Button
           type="button"
-          className="settings-remote-save"
+          tone="primary"
           disabled={remoteSettingsSaving}
           onClick={() => void saveRemoteSettings()}
         >

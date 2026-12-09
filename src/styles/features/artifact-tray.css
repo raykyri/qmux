@@ -124,14 +124,16 @@
   box-shadow: 0 0 0 2px var(--accent-shadow);
 }
 
-/* Rows from sibling panes in the workspace: muted, no badge — hovering one
-   previews its source tab with the queue menu's wait-target treatment. */
-.artifact-tray-row.is-other {
-  opacity: 0.5;
+.artifact-tray-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--menu-divider-bg);
 }
 
-.artifact-tray-row.is-other:hover {
-  opacity: 1;
+.artifact-tray-section {
+  padding: 4px 8px 2px;
+  color: var(--text-faint);
+  font-size: calc(10px + var(--font-ui-size-offset));
 }
 
 .artifact-tray-name {

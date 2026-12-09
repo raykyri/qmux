@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Input } from "./ui";
 
 // One runnable entry in the ⌘K palette. Commands are grouped by section in the
@@ -26,6 +26,7 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const listId = useId();
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -119,12 +120,19 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
         <Input
           ref={inputRef}
           type="text"
+          role="combobox"
           className="command-palette-input"
           placeholder="Type a command or search…"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-activedescendant={
+            filtered.length > 0 ? `${listId}-option-${selectedIndex}` : undefined
+          }
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <div className="command-palette-list" ref={listRef} role="listbox">
+        <div className="command-palette-list" ref={listRef} id={listId} role="listbox">
           {filtered.length === 0 ? (
             <div className="command-palette-empty">No matching commands</div>
           ) : (
@@ -142,6 +150,7 @@ export default function CommandPalette({ open, onClose, commands }: CommandPalet
                   <button
                     type="button"
                     role="option"
+                    id={`${listId}-option-${index}`}
                     aria-selected={index === selectedIndex}
                     data-palette-index={index}
                     className={`control-button command-palette-item${

@@ -12,6 +12,73 @@ type Props = {
   formatPaneDir: (path: string) => string;
 };
 
+function branchSubtitle(
+  branch: RepositoryBranch,
+  formatPaneDir: (path: string) => string,
+) {
+  if (branch.remote) {
+    return "Remote branch";
+  }
+  if (branch.checkedOutPath) {
+    return `Checked out at ${formatPaneDir(branch.checkedOutPath)}`;
+  }
+  if (branch.upstream) {
+    return `Tracks ${branch.upstream.replace(/^refs\/remotes\//, "")}`;
+  }
+  return "Local branch";
+}
+
+function RepositoryBranchList({
+  branches,
+  opening,
+  names,
+  formatPaneDir,
+  onNameChange,
+  onOpen,
+}: {
+  branches: RepositoryBranch[];
+  opening: string | null;
+  names: Record<string, string>;
+  formatPaneDir: (path: string) => string;
+  onNameChange: (fullRef: string, name: string) => void;
+  onOpen: (branch: RepositoryBranch) => void;
+}) {
+  return (
+    <div className="repository-browser-list">
+      {branches.map((branch) => (
+        <div className="repository-browser-row" key={branch.fullRef}>
+          <div className="repository-browser-row-copy">
+            <strong>{branch.name}</strong>
+            <span>{branchSubtitle(branch, formatPaneDir)}</span>
+          </div>
+          {!branch.checkedOutPath ? (
+            <Input
+              className="repository-browser-name"
+              aria-label={`Worktree name for ${branch.name}`}
+              value={names[branch.fullRef] ?? ""}
+              disabled={Boolean(opening)}
+              maxLength={240}
+              spellCheck={false}
+              onChange={(event) => onNameChange(branch.fullRef, event.currentTarget.value)}
+            />
+          ) : null}
+          <Button
+            className="control-button"
+            type="button"
+            disabled={
+              Boolean(opening) ||
+              (!branch.checkedOutPath && !names[branch.fullRef]?.trim())
+            }
+            onClick={() => void onOpen(branch)}
+          >
+            {opening === branch.fullRef ? "Opening…" : "Open"}
+          </Button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function RepositoryBrowserDialog({
   repositoryBrowser,
   setRepositoryBrowser,
@@ -19,6 +86,28 @@ export default function RepositoryBrowserDialog({
   openInventoryBranch,
   formatPaneDir,
 }: Props) {
+  const branches = repositoryBrowser.inventory?.branches ?? [];
+  const localBranches = branches.filter((branch) => !branch.remote);
+  const remoteBranches = branches.filter((branch) => branch.remote);
+  const branchListProps = {
+    opening: repositoryBrowser.opening,
+    names: repositoryBrowser.names,
+    formatPaneDir,
+    onNameChange: (fullRef: string, name: string) => {
+      setRepositoryBrowser((current) =>
+        current
+          ? {
+              ...current,
+              names: {
+                ...current.names,
+                [fullRef]: name,
+              },
+            }
+          : current,
+      );
+    },
+    onOpen: openInventoryBranch,
+  };
   return (
     <DialogRoot
       onDismiss={() => setRepositoryBrowser(null)}
@@ -91,65 +180,18 @@ export default function RepositoryBrowserDialog({
                 ))}
               </div>
             </section>
-            <section>
-              <h3>Branches</h3>
-              <div className="repository-browser-list">
-                {repositoryBrowser.inventory.branches.map((branch) => (
-                  <div className="repository-browser-row" key={branch.fullRef}>
-                    <div className="repository-browser-row-copy">
-                      <strong>{branch.name}</strong>
-                      <span>
-                        {branch.remote
-                          ? "Remote branch"
-                          : branch.checkedOutPath
-                            ? `Checked out at ${formatPaneDir(branch.checkedOutPath)}`
-                            : branch.upstream
-                              ? `Tracks ${branch.upstream.replace(/^refs\/remotes\//, "")}`
-                              : "Local branch"}
-                      </span>
-                    </div>
-                    {!branch.checkedOutPath ? (
-                      <Input
-                        className="repository-browser-name"
-                        aria-label={`Worktree name for ${branch.name}`}
-                        value={repositoryBrowser.names[branch.fullRef] ?? ""}
-                        disabled={Boolean(repositoryBrowser.opening)}
-                        maxLength={240}
-                        spellCheck={false}
-                        onChange={(event) => {
-                          const name = event.currentTarget.value;
-                          setRepositoryBrowser((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  names: {
-                                    ...current.names,
-                                    [branch.fullRef]: name,
-                                  },
-                                }
-                              : current,
-                          );
-                        }}
-                      />
-                    ) : null}
-                    <Button
-                      className="control-button"
-                      type="button"
-                      disabled={
-                        Boolean(repositoryBrowser.opening) ||
-                        (!branch.checkedOutPath &&
-                          !repositoryBrowser.names[branch.fullRef]?.trim())
-                      }
-                      onClick={() => void openInventoryBranch(branch)}
-                    >
-                      {repositoryBrowser.opening === branch.fullRef
-                        ? "Opening…"
-                        : "Open"}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </section>
+            {localBranches.length > 0 ? (
+              <section>
+                <h3>Local branches</h3>
+                <RepositoryBranchList branches={localBranches} {...branchListProps} />
+              </section>
+            ) : null}
+            {remoteBranches.length > 0 ? (
+              <section>
+                <h3>Remote branches</h3>
+                <RepositoryBranchList branches={remoteBranches} {...branchListProps} />
+              </section>
+            ) : null}
           </div>
         ) : null}
       </Dialog>

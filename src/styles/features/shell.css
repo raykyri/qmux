@@ -2556,11 +2556,15 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
   min-height: 27px;
   gap: 5px;
   padding: 0 9px;
-  border: 1px solid var(--control-border);
   border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+}
+
+.settings-remote-add,
+.settings-remote-actions .control-button:not(.is-primary):not(.danger) {
+  border: 1px solid var(--control-border);
   color: var(--control-fg-muted);
   background: var(--control-bg);
-  font-size: var(--fs-sm);
 }
 
 .settings-remote-add-group {
@@ -2716,12 +2720,6 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
   margin-right: auto;
 }
 
-.settings-remote-save {
-  color: var(--button-primary-fg, white) !important;
-  border-color: var(--accent-strong) !important;
-  background: var(--accent-strong) !important;
-}
-
 /* Stacked over the settings modal, which already occupies --z-dialog. */
 .settings-remote-delete-dialog {
   z-index: calc(var(--z-dialog) + 1);
@@ -2804,8 +2802,8 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
 .settings-remote-check small {
   overflow-wrap: anywhere;
   color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: calc(var(--fs-xs) - var(--font-ui-size-offset));
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
 }
 
 .settings-remote-provider-results {
@@ -3026,8 +3024,8 @@ html[data-body-font="anthropic-sans-text"] .native-input textarea {
   border-radius: 999px;
   background: var(--control-bg);
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: calc(var(--fs-xs) - var(--font-ui-size-offset));
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 

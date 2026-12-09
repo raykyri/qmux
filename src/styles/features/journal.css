@@ -239,6 +239,15 @@
   padding: 12px 14px;
 }
 
+/* The hover menu sits in the card's top-right. Tweet headers already clear it;
+   notes, links, and placeholders do not have that header. */
+.journal-entry.is-note,
+.journal-entry.is-link,
+.journal-entry.is-tweet-failed,
+.journal-entry.is-tweet-pending {
+  padding-right: 36px;
+}
+
 .journal-entry-menu-trigger {
   position: absolute;
   top: 5px;

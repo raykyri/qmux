@@ -3060,13 +3060,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         onKeyDown={(event) => handleThemeOptionKeyDown(event, pickerAppearance, themeId)}
       >
         <span className="settings-theme-option-name">{label}</span>
-        {theme ? (
-          <span className="settings-theme-option-preview" aria-hidden="true">
-            {themePreviewColors(theme).map((color, index) => (
-              <span key={index} style={{ background: color }} />
-            ))}
-          </span>
-        ) : null}
+        <span className="settings-theme-option-preview" aria-hidden="true">
+          {theme
+            ? themePreviewColors(theme).map((color, index) => (
+                <span key={index} style={{ background: color }} />
+              ))
+            : null}
+        </span>
         <Check
           size={13}
           className="settings-theme-option-check"
@@ -17254,7 +17254,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               <SquareTerminal size={13} aria-hidden="true" />
               <span>New shell</span>
             </button>
-            <div className="context-menu-divider" role="separator" />
             <button
               type="button"
               role="menuitem"
@@ -17269,6 +17268,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               <span>Open local folder...</span>
               <kbd className="context-menu-shortcut">⌘⇧N</kbd>
             </button>
+            <div className="context-menu-divider" role="separator" />
             <button
               type="button"
               role="menuitem"
@@ -17806,7 +17806,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 ? `Remove ${displayGroupName(closeDialog.workspace)}?`
                 : closeDialog.groupClose
                 ? `Close ${closeDialog.groupClose.groupName}?`
-                : `Close "${closeDialog.pane.title}?"`}
+                : `Close "${closeDialog.pane.title}"?`}
             </DialogTitle>
             {closeDialog.kind !== "researchFolderRemove" && closeDialog.groupClose ? (
               <p>

@@ -842,6 +842,12 @@ html:has(.assistant-reader) body {
   white-space: nowrap;
 }
 
+.turn-message-menu-time {
+  padding: 4px 8px 6px;
+  color: var(--text-faint);
+  font-size: calc(11px + var(--font-ui-size-offset));
+}
+
 /* The label takes the free space so the badge sits flush right; without it the
    two spans sit next to each other mid-row. */
 .turn-message-menu-label {
@@ -1444,6 +1450,8 @@ header + .turn-blocks {
 
 .turn-markdown-code-block pre {
   margin: 0;
+  /* Clear the absolutely placed actions button in the block's top-right. */
+  padding-right: 32px;
 }
 
 /* Global preference (html.wrap-code-blocks), toggled from any code-block menu.
@@ -1469,7 +1477,7 @@ html.wrap-code-blocks .turn-markdown-code-block pre code {
   padding: 2px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: transparent;
+  background: var(--transcript-code-bg);
   color: color-mix(in srgb, var(--text-body-soft) 42%, transparent);
   cursor: pointer;
 }
@@ -1484,7 +1492,7 @@ html.wrap-code-blocks .turn-markdown-code-block pre code {
 .turn-markdown-code-menu-trigger:focus-visible,
 .turn-markdown-code-menu-trigger[aria-expanded="true"] {
   border: 0;
-  background: transparent;
+  background: color-mix(in srgb, var(--text-body-soft) 12%, var(--transcript-code-bg));
   color: var(--text-body-soft);
 }
 

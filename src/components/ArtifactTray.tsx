@@ -199,8 +199,111 @@ export default function ArtifactTray({
   }
 
   // Newest first: the freshest artifact is the one the user is most likely
-  // reaching for, and the tray grows downward from its titlebar.
+  // reaching for, and the tray grows downward from its titlebar. This pane's
+  // rows stay together; live rows from other panes follow under their own label.
   const rows = [...artifacts].reverse();
+  const paneRows: ArtifactInfo[] = [];
+  const otherRows: ArtifactInfo[] = [];
+  for (const artifact of rows) {
+    if (artifact.paneId !== paneId && paneExists(artifact.paneId)) {
+      otherRows.push(artifact);
+    } else {
+      paneRows.push(artifact);
+    }
+  }
+
+  const renderArtifactRow = (artifact: ArtifactInfo) => {
+    const kind = artifactKind(artifact);
+    const thumbUrl = kind === "image" ? thumbUrlById[artifact.id] : null;
+    return (
+      <div
+        key={artifact.id}
+        role="button"
+        tabIndex={0}
+        className="artifact-tray-row"
+        onMouseEnter={() => onHoverArtifact(artifact)}
+        onMouseLeave={() => onHoverArtifact(null)}
+        onClick={(event) => event.metaKey ? onOpenExternal(artifact) : onOpen(artifact)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            onOpen(artifact);
+          }
+        }}
+      >
+        <span className="artifact-tray-thumb">
+          {thumbUrl ? (
+            <img src={thumbUrl} alt="" loading="lazy" />
+          ) : kind === "url" ? (
+            <Globe size={11} aria-hidden="true" />
+          ) : kind === "image" ? (
+            <ImageIcon size={11} aria-hidden="true" />
+          ) : (
+            <FileText size={11} aria-hidden="true" />
+          )}
+        </span>
+        <span
+          className="artifact-tray-name"
+          title={artifact.path ?? artifact.url ?? undefined}
+        >
+          {artifactName(artifact)}
+        </span>
+        <span className="artifact-tray-meta">
+          {formatRelativeTime(artifact.createdAt)}
+        </span>
+        <span className="artifact-tray-actions">
+          <button
+            type="button"
+            title="Open in qmux browser"
+            aria-label="Open in qmux browser"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpen(artifact);
+            }}
+          >
+            <FileSearchCorner size={11} aria-hidden="true" />
+          </button>
+          {kind !== "image" ? (
+            <button
+              type="button"
+              title="Open in external browser"
+              aria-label="Open in external browser"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenExternal(artifact);
+              }}
+            >
+              <ExternalLink size={11} aria-hidden="true" />
+            </button>
+          ) : null}
+          {kind !== "url" ? (
+            <button
+              type="button"
+              title="Open folder"
+              aria-label="Open folder"
+              onClick={(event) => {
+                event.stopPropagation();
+                onReveal(artifact);
+              }}
+            >
+              <Folder size={11} aria-hidden="true" />
+            </button>
+          ) : null}
+          <button
+            type="button"
+            title="Remove"
+            aria-label="Remove"
+            onClick={(event) => {
+              event.stopPropagation();
+              onRemove(artifact);
+            }}
+          >
+            <X size={11} aria-hidden="true" />
+          </button>
+        </span>
+      </div>
+    );
+  };
 
   return (
     <div
@@ -247,99 +350,16 @@ export default function ArtifactTray({
       </div>
       {collapsed ? null : (
         <div className="artifact-tray-body">
-          {rows.map((artifact) => {
-            const kind = artifactKind(artifact);
-            const other = artifact.paneId !== paneId && paneExists(artifact.paneId);
-            const thumbUrl = kind === "image" ? thumbUrlById[artifact.id] : null;
-            return (
-              <div
-                key={artifact.id}
-                role="button"
-                tabIndex={0}
-                className={`artifact-tray-row${other ? " is-other" : ""}`}
-                onMouseEnter={() => onHoverArtifact(artifact)}
-                onMouseLeave={() => onHoverArtifact(null)}
-                onClick={(event) => event.metaKey ? onOpenExternal(artifact) : onOpen(artifact)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onOpen(artifact);
-                  }
-                }}
-              >
-                <span className="artifact-tray-thumb">
-                  {thumbUrl ? (
-                    <img src={thumbUrl} alt="" loading="lazy" />
-                  ) : kind === "url" ? (
-                    <Globe size={11} aria-hidden="true" />
-                  ) : kind === "image" ? (
-                    <ImageIcon size={11} aria-hidden="true" />
-                  ) : (
-                    <FileText size={11} aria-hidden="true" />
-                  )}
-                </span>
-                <span
-                  className="artifact-tray-name"
-                  title={artifact.path ?? artifact.url ?? undefined}
-                >
-                  {artifactName(artifact)}
-                </span>
-                <span className="artifact-tray-meta">
-                  {formatRelativeTime(artifact.createdAt)}
-                </span>
-                <span className="artifact-tray-actions">
-                  <button
-                    type="button"
-                    title="Open in qmux browser"
-                    aria-label="Open in qmux browser"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpen(artifact);
-                    }}
-                  >
-                    <FileSearchCorner size={11} aria-hidden="true" />
-                  </button>
-                  {kind !== "image" ? (
-                    <button
-                      type="button"
-                      title="Open in external browser"
-                      aria-label="Open in external browser"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onOpenExternal(artifact);
-                      }}
-                    >
-                      <ExternalLink size={11} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  {kind !== "url" ? (
-                    <button
-                      type="button"
-                      title="Open folder"
-                      aria-label="Open folder"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onReveal(artifact);
-                      }}
-                    >
-                      <Folder size={11} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    title="Remove"
-                    aria-label="Remove"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onRemove(artifact);
-                    }}
-                  >
-                    <X size={11} aria-hidden="true" />
-                  </button>
-                </span>
-              </div>
-            );
-          })}
+          {paneRows.map(renderArtifactRow)}
+          {otherRows.length > 0 ? (
+            <>
+              {paneRows.length > 0 ? (
+                <div className="artifact-tray-divider" role="separator" />
+              ) : null}
+              <div className="artifact-tray-section">Other panes</div>
+              {otherRows.map(renderArtifactRow)}
+            </>
+          ) : null}
           {undo ? (
             <div className="artifact-tray-undo">
               <Undo2 size={10} aria-hidden="true" />
