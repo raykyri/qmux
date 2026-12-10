@@ -3670,10 +3670,14 @@ html.mock-replay-boot .app-mockup [data-replay-pending],
 .app-mockup .research-breadcrumb .control-button {
   display: block;
   min-width: 0;
+  height: 24px;
   min-height: 24px;
   padding: 0 3px;
   overflow: hidden;
   border: 0;
+  line-height: 24px;
+  appearance: none;
+  -webkit-appearance: none;
   color: var(--text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
