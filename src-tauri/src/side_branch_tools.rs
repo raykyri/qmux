@@ -128,7 +128,10 @@ pub fn resolve_confined_path(root: &Path, requested: &str) -> Result<PathBuf, St
 
 /// Resolves a path inside `root` even if the leaf file was deleted (for `git_diff`),
 /// validating that the nearest existing ancestor is confined inside `root`.
-fn resolve_confined_relative_allow_missing(root: &Path, requested: &str) -> Result<PathBuf, String> {
+fn resolve_confined_relative_allow_missing(
+    root: &Path,
+    requested: &str,
+) -> Result<PathBuf, String> {
     if requested.contains('\0') {
         return Err("invalid path containing null byte".to_string());
     }
@@ -196,14 +199,23 @@ pub fn execute_read_only_tool(
     let (summary, outcome) = match name {
         "read_file" => {
             let path = args.get("path").and_then(Value::as_str).unwrap_or("");
-            let start = args.get("start_line").and_then(Value::as_u64).map(|v| v as usize);
-            let end = args.get("end_line").and_then(Value::as_u64).map(|v| v as usize);
+            let start = args
+                .get("start_line")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
+            let end = args
+                .get("end_line")
+                .and_then(Value::as_u64)
+                .map(|v| v as usize);
             let range = match (start, end) {
                 (Some(s), Some(e)) => format!("{path}:{s}-{e}"),
                 (Some(s), None) => format!("{path}:{s}-"),
                 _ => path.to_string(),
             };
-            (format!("read_file {range}"), tool_read_file(root_dir, path, start, end))
+            (
+                format!("read_file {range}"),
+                tool_read_file(root_dir, path, start, end),
+            )
         }
         "rg_search" => {
             let pattern = args.get("pattern").and_then(Value::as_str).unwrap_or("");
@@ -222,7 +234,10 @@ pub fn execute_read_only_tool(
                 .and_then(Value::as_u64)
                 .map(|v| (v as usize).clamp(1, MAX_LIST_DEPTH))
                 .unwrap_or(2);
-            (format!("list_dir {path}"), tool_list_dir(root_dir, path, depth))
+            (
+                format!("list_dir {path}"),
+                tool_list_dir(root_dir, path, depth),
+            )
         }
         "git_status" => ("git_status".to_string(), tool_git_status(root_dir)),
         "git_diff" => {
@@ -319,7 +334,9 @@ fn tool_read_file(
     }
 
     if start > line_no && line_no > 0 {
-        return Ok(format!("File has {line_no} lines; start_line {start} is past EOF."));
+        return Ok(format!(
+            "File has {line_no} lines; start_line {start} is past EOF."
+        ));
     }
     if has_more_lines && !truncated_bytes {
         out.push_str(&format!("… [showing lines {start}-{capped_end}]"));
@@ -356,15 +373,10 @@ fn tool_rg_search(
             } else if code == 1 {
                 Ok("No matches found.".to_string())
             } else {
-                Err(format!(
-                    "rg_search failed (exit {code}): {}",
-                    stderr.trim()
-                ))
+                Err(format!("rg_search failed (exit {code}): {}", stderr.trim()))
             }
         }
-        Err(err) if err.contains("No such file") => {
-            fallback_literal_search(root, &target, pattern)
-        }
+        Err(err) if err.contains("No such file") => fallback_literal_search(root, &target, pattern),
         Err(err) => Err(err),
     }
 }
@@ -480,12 +492,19 @@ fn walk_dir(base: &Path, current: &Path, depth: usize, max_depth: usize, out: &m
             continue;
         };
         let name = entry.file_name().to_string_lossy().to_string();
-        if matches!(name.as_str(), ".git" | "node_modules" | "target" | "dist" | ".DS_Store") {
+        if matches!(
+            name.as_str(),
+            ".git" | "node_modules" | "target" | "dist" | ".DS_Store"
+        ) {
             continue;
         }
         let path = entry.path();
         let is_dir = ft.is_dir();
-        let rel = path.strip_prefix(base).unwrap_or(&path).display().to_string();
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .display()
+            .to_string();
         out.push(if is_dir { format!("{rel}/") } else { rel });
         if is_dir && !ft.is_symlink() && depth < max_depth {
             walk_dir(base, &path, depth + 1, max_depth, out);

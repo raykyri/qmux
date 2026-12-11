@@ -1321,10 +1321,17 @@ test("the landing page renders the app replica and its own image policy", async 
     "Pi",
     "Cursor",
     "Devin",
+    "Antigravity",
+    "fx",
   ]) {
     assert.match(body, new RegExp(`class="visually-hidden">${label}<`));
     assert.match(body, new RegExp(`data-label="${label}"`));
   }
+  assert.match(body, /class="page-stage"/);
+  assert.match(body, /class="hero-stage"/);
+  assert.match(body, /class="hero-actions"/);
+  assert.match(body, /class="cta-pill" href="https:\/\/github\.com\/raykyri\/qmux\/releases"/);
+  assert.match(body, /class="cta-ghost" href="https:\/\/github\.com\/raykyri\/qmux"/);
   const heroAgentMarkup = (label: string) => {
     const markup = body.match(new RegExp(`<li data-label="${label}">[\\s\\S]*?</li>`))?.[0];
     assert.ok(markup, `missing hero mark for ${label}`);

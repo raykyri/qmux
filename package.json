@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 1420",
-    "dev:site": "tsx --tsconfig web/tsconfig.json watch --include web/client/publication.js web/server.tsx",
+    "dev:site": "tsx watch --tsconfig web/tsconfig.json --include web/client/publication.js web/server.tsx",
     "dev:tauri": "tauri dev",
     "build": "bash scripts/build.sh",
     "build:aarch": "npm run build",

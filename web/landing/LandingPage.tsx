@@ -24,14 +24,12 @@ function SiteHeader() {
   return (
     <header className="site-header">
       <a className="brand" href="/" aria-label="qmux home">
-        <img src="/logo.png" alt="" width={36} height={36} decoding="async" />
+        <img src="/logo.png" alt="" width={32} height={32} decoding="async" />
+        <span>qmux</span>
       </a>
       <nav className="site-nav" aria-label="Main navigation">
         <a className="nav-external" href={GITHUB_URL}>
           GitHub
-        </a>
-        <a className="nav-external" href={RELEASES_URL}>
-          Download
         </a>
         <span className="subtle-link">MIT License</span>
       </nav>
@@ -41,7 +39,7 @@ function SiteHeader() {
 
 function Hero() {
   return (
-    <section className="grid-section" aria-labelledby="hero-title">
+    <section className="hero-stage" aria-labelledby="hero-title">
       <div className="hero-lead">
         <h1 className="hero-title" id="hero-title">
           <span className="hero-title-visual" aria-hidden="true">
@@ -61,6 +59,14 @@ function Hero() {
             A multi-tab coding agent terminal that renders transcripts in full
             detail, so you can use CLIs like desktop agents.
           </p>
+        </div>
+        <div className="hero-actions">
+          <a className="cta-pill" href={RELEASES_URL}>
+            Download for macOS ↗
+          </a>
+          <a className="cta-ghost" href={GITHUB_URL}>
+            Learn more on GitHub ↗
+          </a>
         </div>
         <HeroAgents />
       </div>
@@ -130,9 +136,9 @@ function SiteFooter() {
 
 export function LandingPage() {
   return (
-    <div className="page-grid">
+    <div className="page-stage">
       <SiteHeader />
-      <main className="main-grid" id="main">
+      <main className="main-stage" id="main">
         <Hero />
       </main>
       <SiteFooter />

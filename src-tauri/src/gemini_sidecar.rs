@@ -133,10 +133,16 @@ fn load_keychain_key() -> Result<Option<String>, String> {
     match keychain_entry()?.get_password() {
         Ok(raw) => {
             let trimmed = raw.trim().to_string();
-            Ok(if trimmed.is_empty() { None } else { Some(trimmed) })
+            Ok(if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            })
         }
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(err) => Err(format!("failed to read Gemini key from macOS Keychain: {err}")),
+        Err(err) => Err(format!(
+            "failed to read Gemini key from macOS Keychain: {err}"
+        )),
     }
 }
 
@@ -161,7 +167,9 @@ fn save_keychain_key(_key: &str) -> Result<(), String> {
 fn delete_keychain_key() -> Result<(), String> {
     match keychain_entry()?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(err) => Err(format!("failed to remove Gemini key from macOS Keychain: {err}")),
+        Err(err) => Err(format!(
+            "failed to remove Gemini key from macOS Keychain: {err}"
+        )),
     }
 }
 
@@ -215,7 +223,10 @@ pub fn normalize_model_id(raw: &str) -> Result<String, String> {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     {
-        return Err("Model name may only contain letters, numbers, hyphens, underscores, and dots.".to_string());
+        return Err(
+            "Model name may only contain letters, numbers, hyphens, underscores, and dots."
+                .to_string(),
+        );
     }
     Ok(stripped.to_string())
 }
@@ -448,7 +459,12 @@ impl SseParser {
     }
 }
 
-fn emit_side_branch_event(app: &AppHandle, event_type: &str, pane_id: Option<&str>, payload: Value) {
+fn emit_side_branch_event(
+    app: &AppHandle,
+    event_type: &str,
+    pane_id: Option<&str>,
+    payload: Value,
+) {
     let event = QmuxEvent::new(event_type, pane_id.map(str::to_string), None, payload);
     let _ = app.emit("qmux-event", event);
 }
@@ -492,12 +508,18 @@ fn resolve_scope_key(scope_key: &str) -> String {
 
 fn is_active_run(branch_id: &str, run_id: u64) -> bool {
     let map = ACTIVE_RUNS.lock().unwrap_or_else(|p| p.into_inner());
-    map.get(branch_id).map(|r| r.run_id == run_id).unwrap_or(false)
+    map.get(branch_id)
+        .map(|r| r.run_id == run_id)
+        .unwrap_or(false)
 }
 
 fn unregister_run(branch_id: &str, run_id: u64) -> bool {
     let mut map = ACTIVE_RUNS.lock().unwrap_or_else(|p| p.into_inner());
-    if map.get(branch_id).map(|r| r.run_id == run_id).unwrap_or(false) {
+    if map
+        .get(branch_id)
+        .map(|r| r.run_id == run_id)
+        .unwrap_or(false)
+    {
         map.remove(branch_id);
         true
     } else {
@@ -605,12 +627,8 @@ async fn ensure_explicit_cache(
     sibling_count: usize,
 ) -> Option<String> {
     let tools_str = l1_tools.to_string();
-    let est_tokens = estimate_prefix_tokens(
-        l1_system,
-        &tools_str,
-        &prefix.l2_snapshot,
-        &prefix.l3_turns,
-    );
+    let est_tokens =
+        estimate_prefix_tokens(l1_system, &tools_str, &prefix.l2_snapshot, &prefix.l3_turns);
     if !should_promote_explicit_cache(sibling_count, est_tokens) {
         return None;
     }
@@ -1230,7 +1248,10 @@ fn process_sse_data(
             out.model_parts.push(part.clone());
 
             if let Some(text) = part.get("text").and_then(Value::as_str) {
-                let is_thought = part.get("thought").and_then(Value::as_bool).unwrap_or(false);
+                let is_thought = part
+                    .get("thought")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 if !text.is_empty() && !is_thought {
                     let delta = if needs_round_separator && !out.emitted_text {
                         format!("\n\n{text}")
@@ -1669,7 +1690,8 @@ pub fn side_branch_delete(
     branch_id: String,
 ) -> Result<Vec<String>, String> {
     let resolved_scope = resolve_scope_key(&scope_key);
-    let removed = delete_branch_cascade(&state.config().workspace_root, &resolved_scope, &branch_id)?;
+    let removed =
+        delete_branch_cascade(&state.config().workspace_root, &resolved_scope, &branch_id)?;
     for id in &removed {
         let _ = side_branch_cancel(id.clone());
     }

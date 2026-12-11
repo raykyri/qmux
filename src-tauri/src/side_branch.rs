@@ -240,11 +240,7 @@ fn run_short_git(root: &Path, args: &[&str]) -> Option<String> {
         return None;
     }
     let text = stdout.trim().to_string();
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
+    if text.is_empty() { None } else { Some(text) }
 }
 
 /// L3: Canonicalize parent transcript turns so volatile whitespace/sizing
@@ -280,11 +276,11 @@ fn truncate_middle(input: &str, max_chars: usize) -> String {
     let head_len = (max_chars * 2) / 3;
     let tail_len = max_chars.saturating_sub(head_len).saturating_sub(32);
     let head: String = input.chars().take(head_len).collect();
-    let tail: String = input
-        .chars()
-        .skip(count.saturating_sub(tail_len))
-        .collect();
-    format!("{head}\n… [truncated {} chars] …\n{tail}", count - head_len - tail_len)
+    let tail: String = input.chars().skip(count.saturating_sub(tail_len)).collect();
+    format!(
+        "{head}\n… [truncated {} chars] …\n{tail}",
+        count - head_len - tail_len
+    )
 }
 
 /// Computes a deterministic SHA-256 hex digest over L1 + L2 + L3.
@@ -352,7 +348,12 @@ pub fn derive_branch_title(prompt: &str, quote: Option<&str>, existing_count: us
     let words: Vec<&str> = normalized.split_whitespace().take(6).collect();
     let mut title = words.join(" ");
     if title.chars().count() > 38 {
-        title = title.chars().take(37).collect::<String>().trim_end().to_string();
+        title = title
+            .chars()
+            .take(37)
+            .collect::<String>()
+            .trim_end()
+            .to_string();
         title.push('…');
     }
     title
@@ -465,8 +466,8 @@ fn read_branches_unlocked(
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(format!("failed to read side branches: {err}")),
     };
-    let parsed: ScopeBranchFile =
-        serde_json::from_str(&raw).map_err(|err| format!("failed to parse side branches: {err}"))?;
+    let parsed: ScopeBranchFile = serde_json::from_str(&raw)
+        .map_err(|err| format!("failed to parse side branches: {err}"))?;
     Ok(parsed.branches)
 }
 
@@ -648,8 +649,18 @@ mod tests {
                 text: "Looking at src/auth/jwt.ts".to_string(),
             },
         ]);
-        let h1 = compute_prefix_hash(build_l1_system_instruction(), "[]", "Workspace: /repo", &turns_a);
-        let h2 = compute_prefix_hash(build_l1_system_instruction(), "[]", "Workspace: /repo", &turns_b);
+        let h1 = compute_prefix_hash(
+            build_l1_system_instruction(),
+            "[]",
+            "Workspace: /repo",
+            &turns_a,
+        );
+        let h2 = compute_prefix_hash(
+            build_l1_system_instruction(),
+            "[]",
+            "Workspace: /repo",
+            &turns_b,
+        );
         assert_eq!(h1, h2);
     }
 

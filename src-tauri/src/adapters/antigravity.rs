@@ -126,9 +126,11 @@ impl AntigravityAdapter {
         };
 
         if let Some(session_id) = resume_session_id.as_deref() {
-            let transcript_path = antigravity_home()
-                .ok()
-                .map(|home| transcript_path_for_session(&home, session_id).display().to_string());
+            let transcript_path = antigravity_home().ok().map(|home| {
+                transcript_path_for_session(&home, session_id)
+                    .display()
+                    .to_string()
+            });
             let _ = state.mutate_agent(&agent.id, |live| {
                 live.session_id = Some(session_id.to_string());
                 if let Some(path) = transcript_path.clone() {
@@ -513,10 +515,8 @@ impl AntigravityAdapter {
                     ignored_subagent = true;
                     return;
                 }
-                let can_bind = antigravity_hook_can_bind_session(
-                    &notification.event,
-                    &notification.payload,
-                );
+                let can_bind =
+                    antigravity_hook_can_bind_session(&notification.event, &notification.payload);
                 if agent.session_id.is_none()
                     && can_bind
                     && let Some(sid) = session_id.clone()
@@ -1795,7 +1795,12 @@ mod tests {
         assert_eq!(evt.event_type, "agent.prompt_submitted");
         assert_eq!(evt.payload["prompt"], "main prompt");
         assert_eq!(
-            state.agent("agent-1").unwrap().unwrap().session_id.as_deref(),
+            state
+                .agent("agent-1")
+                .unwrap()
+                .unwrap()
+                .session_id
+                .as_deref(),
             Some("parent-conv")
         );
 
@@ -1936,7 +1941,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            state.agent("agent-1").unwrap().unwrap().session_id.as_deref(),
+            state
+                .agent("agent-1")
+                .unwrap()
+                .unwrap()
+                .session_id
+                .as_deref(),
             Some("parent-conv")
         );
     }
