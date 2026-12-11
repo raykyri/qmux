@@ -91,7 +91,7 @@ interface TerminalPaneProps {
 export interface TerminalPaneHandle {
   focus: () => void;
   openSearch: () => void;
-  requestPaste: (text?: string | null) => void;
+  requestPaste: (text?: string | null, hasImage?: boolean) => void;
   reportUserInput: () => void;
 }
 
@@ -287,7 +287,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   // clipboard from here is programmatic access, which macOS 15+ answers with
   // its pasteboard privacy alert on every paste. The read fallback covers
   // callers that have no native capture.
-  const requestPaste = useCallback((capturedText?: string | null) => {
+  const requestPaste = useCallback((capturedText?: string | null, hasImage = false) => {
     if (inputBlockedRef.current || readOnlyRef.current) {
       return;
     }
@@ -295,22 +295,24 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
       typeof capturedText === "string" ? Promise.resolve(capturedText) : readClipboardText();
     void textPromise
       .then(async (text) => {
-        if (!text) {
+        if (!text && !hasImage) {
           return;
         }
-        const verdict = inspectPaste(text, pasteProtectionRef.current);
-        if (verdict.action === "reject") {
-          await confirmRef.current({ message: verdict.message, confirmLabel: "OK" });
-          return;
-        }
-        if (
-          verdict.action === "confirm" &&
-          !(await confirmRef.current({ message: verdict.message, confirmLabel: "Paste" }))
-        ) {
-          return;
+        if (text) {
+          const verdict = inspectPaste(text, pasteProtectionRef.current);
+          if (verdict.action === "reject") {
+            await confirmRef.current({ message: verdict.message, confirmLabel: "OK" });
+            return;
+          }
+          if (
+            verdict.action === "confirm" &&
+            !(await confirmRef.current({ message: verdict.message, confirmLabel: "Paste" }))
+          ) {
+            return;
+          }
         }
         reportUserInput();
-        await pasteApprovedNativeTerminalText(pane.id, text);
+        await pasteApprovedNativeTerminalText(pane.id, text, hasImage);
       })
       .catch(() => undefined);
   }, [pane.id, reportUserInput]);

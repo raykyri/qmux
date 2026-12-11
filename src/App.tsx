@@ -7894,9 +7894,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const openNativeTerminalSearch = useCallback((paneId: string) => {
     terminalPaneRefs.current.get(paneId)?.openSearch();
   }, []);
-  const requestNativeTerminalPaste = useCallback((paneId: string, text: string | null) => {
-    terminalPaneRefs.current.get(paneId)?.requestPaste(text);
-  }, []);
+  const requestNativeTerminalPaste = useCallback(
+    (paneId: string, text: string | null, hasImage = false) => {
+      terminalPaneRefs.current.get(paneId)?.requestPaste(text, hasImage);
+    },
+    [],
+  );
   const reportNativeTerminalInput = useCallback((paneId: string) => {
     terminalPaneRefs.current.get(paneId)?.reportUserInput();
   }, []);

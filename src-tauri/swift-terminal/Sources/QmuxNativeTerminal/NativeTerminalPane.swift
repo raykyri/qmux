@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GhosttyTerminal
+import UniformTypeIdentifiers
 
 @_silgen_name("qmux_native_terminal_did_close")
 private func nativeTerminalDidClose(_ paneID: UnsafePointer<CChar>, _ processAlive: Int32)
@@ -39,7 +40,8 @@ private func nativeTerminalDidRequestSearch(_ paneID: UnsafePointer<CChar>)
 @_silgen_name("qmux_native_terminal_did_request_paste")
 private func nativeTerminalDidRequestPaste(
     _ paneID: UnsafePointer<CChar>,
-    _ text: UnsafePointer<CChar>
+    _ text: UnsafePointer<CChar>,
+    _ hasImage: Int32
 )
 
 @_silgen_name("qmux_native_terminal_did_receive_user_input")
@@ -87,10 +89,22 @@ final class NativeTerminalPane: NSObject,
 {
     static let gridPadding = 10
     static let gridPaddingPoints = CGPoint(x: gridPadding, y: gridPadding)
+    static let maxCapturedPasteImageBytes = 50 * 1024 * 1024
+    private static let capturedPasteImageTTL: TimeInterval = 60
+    private static let nonPNGImagePasteboardTypes: [NSPasteboard.PasteboardType] = [
+        .tiff,
+        NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+        NSPasteboard.PasteboardType(UTType.gif.identifier),
+        NSPasteboard.PasteboardType(UTType.webP.identifier),
+        NSPasteboard.PasteboardType(UTType.heic.identifier),
+        NSPasteboard.PasteboardType(UTType.bmp.identifier),
+    ]
     let paneID: String
     let view: QmuxTerminalView
     let controller: TerminalController
     let terminalSession: InMemoryTerminalSession
+    private var capturedPasteImagePNG: Data?
+    private var capturedPasteImageCapturedAt: TimeInterval = 0
     var acceptsPointerInput = true
     /// True only while this pane is the applied keyboard owner. Logical
     /// ownership is revisioned separately in NativeTerminalHost; geometry
@@ -179,6 +193,10 @@ final class NativeTerminalPane: NSObject,
             builder.withWindowPaddingY(Self.gridPadding)
             builder.withCustom("shell-integration", "none")
             builder.withCustom("confirm-close-surface", "false")
+            // Keep clipboard-read on "ask" so Ghostty admits OTP-authenticated
+            // mode 5522 paste-event reads while diverting any unsolicited OSC 52
+            // or OSC 5522 read into confirmReadClipboard (where qmux denies it).
+            builder.withCustom("clipboard-read", "ask")
             // Keep Shift as an unconditional escape hatch from application
             // mouse reporting. The default permits a TUI to request Shift
             // capture with XTSHIFTESCAPE, which can make Shift-scroll reach
@@ -469,14 +487,48 @@ final class NativeTerminalPane: NSObject,
         paneID.withCString { nativeTerminalDidRequestSearch($0) }
     }
 
-    func requestPaste() {
+    static func readPasteboardPNG(from pasteboard: NSPasteboard = .general) -> Data? {
+        if let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
+            return pngData.count <= maxCapturedPasteImageBytes ? pngData : nil
+        }
+        // Finder file copies attach a generic file icon as TIFF alongside
+        // fileURL; only convert non-PNG image bitmaps when the pasteboard holds
+        // an image copy rather than a file reference.
+        guard pasteboard.availableType(from: [.fileURL]) == nil,
+              pasteboard.availableType(from: Self.nonPNGImagePasteboardTypes) != nil
+        else {
+            return nil
+        }
+        let bitmapRep: NSBitmapImageRep?
+        if let tiffData = pasteboard.data(forType: .tiff), !tiffData.isEmpty {
+            bitmapRep = NSBitmapImageRep(data: tiffData)
+        } else if let image = NSImage(pasteboard: pasteboard),
+                  let tiffData = image.tiffRepresentation
+        {
+            bitmapRep = NSBitmapImageRep(data: tiffData)
+        } else {
+            bitmapRep = nil
+        }
+        guard let pngData = bitmapRep?.representation(using: .png, properties: [:]),
+              !pngData.isEmpty,
+              pngData.count <= maxCapturedPasteImageBytes
+        else {
+            return nil
+        }
+        return pngData
+    }
+
+    func requestPaste(from pasteboard: NSPasteboard = .general) {
         // Read the pasteboard here, inside the user's ⌘V / menu / middle-click
         // event, so macOS attributes the read to a real paste. A deferred read
         // from the webview counts as programmatic access and trips the
         // pasteboard privacy alert on every paste.
-        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        let text = pasteboard.string(forType: .string) ?? ""
+        let imagePNG = Self.readPasteboardPNG(from: pasteboard)
+        capturedPasteImagePNG = imagePNG
+        capturedPasteImageCapturedAt = imagePNG != nil ? ProcessInfo.processInfo.systemUptime : 0
         paneID.withCString { paneID in
-            text.withCString { nativeTerminalDidRequestPaste(paneID, $0) }
+            text.withCString { nativeTerminalDidRequestPaste(paneID, $0, imagePNG != nil ? 1 : 0) }
         }
     }
 
@@ -533,8 +585,26 @@ final class NativeTerminalPane: NSObject,
         reportActivation()
     }
 
-    func pasteApprovedText(_ text: String) -> Bool {
-        view.pasteApprovedText(text)
+    func pasteApprovedText(_ text: String, includeCapturedImage: Bool = false) -> Bool {
+        let imagePNG: Data?
+        if includeCapturedImage {
+            let captured = capturedPasteImagePNG
+            let age = ProcessInfo.processInfo.systemUptime - capturedPasteImageCapturedAt
+            capturedPasteImagePNG = nil
+            capturedPasteImageCapturedAt = 0
+            imagePNG = (captured != nil && age <= Self.capturedPasteImageTTL) ? captured : nil
+        } else {
+            imagePNG = nil
+        }
+        let payload = TerminalApprovedPastePayload(
+            text: (text.isEmpty && imagePNG != nil) ? nil : text,
+            imagePNG: imagePNG
+        )
+        return view.pasteApproved(payload)
+    }
+
+    func pasteApproved(_ payload: TerminalApprovedPastePayload) -> Bool {
+        view.pasteApproved(payload)
     }
 
     func terminalDidAttachSurface(_ surface: TerminalSurface) {

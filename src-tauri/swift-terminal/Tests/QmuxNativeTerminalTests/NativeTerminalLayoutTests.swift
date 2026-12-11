@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import GhosttyTerminal
 import XCTest
 @testable import QmuxNativeTerminal
 
@@ -24,6 +25,210 @@ final class NativeTerminalLayoutTests: XCTestCase {
                 XCTAssertEqual(pasted, expected)
             }
         }
+    }
+
+    private func waitForWrites(
+        matching predicate: (String) -> Bool,
+        timeout: TimeInterval = 2
+    ) async throws -> String {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var output = ""
+        repeat {
+            try await Task.sleep(for: .milliseconds(10))
+            output = String(
+                decoding: NativeTerminalCallbackRecorder.shared.writes.flatMap { $0 },
+                as: UTF8.self
+            )
+            if predicate(output) {
+                return output
+            }
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        return output
+    }
+
+    private func parseOSC5522Packets(_ raw: String) -> [(metadata: String, payload: String)] {
+        let prefix = "\u{1B}]5522;"
+        let terminator = "\u{1B}\\"
+        var packets: [(String, String)] = []
+        var searchStart = raw.startIndex
+        while let start = raw.range(of: prefix, range: searchStart..<raw.endIndex),
+              let end = raw.range(of: terminator, range: start.upperBound..<raw.endIndex)
+        {
+            let body = raw[start.upperBound..<end.lowerBound]
+            if let semi = body.firstIndex(of: ";") {
+                packets.append((
+                    String(body[..<semi]),
+                    String(body[body.index(after: semi)...])
+                ))
+            } else {
+                packets.append((String(body), ""))
+            }
+            searchStart = end.upperBound
+        }
+        return packets
+    }
+
+    private func extractOSC5522Password(from packets: [(metadata: String, payload: String)]) -> String? {
+        for packet in packets {
+            for field in packet.metadata.split(separator: ":") {
+                if field.hasPrefix("pw=") {
+                    return String(field.dropFirst(3))
+                }
+            }
+        }
+        return nil
+    }
+
+    private func decodeOSC5522Data(
+        from packets: [(metadata: String, payload: String)],
+        mimeBase64: String? = nil
+    ) -> Data {
+        var decoded = Data()
+        for packet in packets where packet.metadata.contains("status=DATA") {
+            if let mimeBase64, !packet.metadata.contains("mime=\(mimeBase64)") {
+                continue
+            }
+            if !packet.payload.isEmpty, let chunk = Data(base64Encoded: packet.payload) {
+                decoded.append(chunk)
+            }
+        }
+        return decoded
+    }
+
+    func testMode5522TextPasteCompletesTwoStepHandshake() async throws {
+        try await Self.withPane { paneID, _ in
+            let session = try XCTUnwrap(TerminalSessionRegistry.shared.session(for: paneID))
+            session.receive("\u{1B}[?2004h\u{1B}[?5522h")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let payload = "qmux-approved 🔹\nsecond line"
+            XCTAssertTrue(NativeTerminalHost.shared.pasteApprovedText(id: paneID, text: payload))
+
+            let listingRaw = try await waitForWrites { $0.contains("status=DONE") }
+            let listingPackets = parseOSC5522Packets(listingRaw)
+            let password = try XCTUnwrap(extractOSC5522Password(from: listingPackets))
+            let listedMimes = String(
+                decoding: decodeOSC5522Data(from: listingPackets, mimeBase64: "Lg=="),
+                as: UTF8.self
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(listedMimes, "text/plain")
+
+            NativeTerminalCallbackRecorder.shared.reset()
+            session.receive("\u{1B}]5522;type=read:pw=\(password):name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==\u{1B}\\")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let replyRaw = try await waitForWrites { $0.contains("status=DONE") }
+            let replyPackets = parseOSC5522Packets(replyRaw)
+            let decodedText = String(decoding: decodeOSC5522Data(from: replyPackets), as: UTF8.self)
+            XCTAssertEqual(decodedText, payload)
+
+            // The one-shot grant must be consumed after the follow-up read completes.
+            NativeTerminalCallbackRecorder.shared.reset()
+            session.receive("\u{1B}]5522;type=read:pw=\(password);dGV4dC9wbGFpbg==\u{1B}\\")
+            await Task.detached { session.waitForPendingOutput() }.value
+            let secondRaw = try await waitForWrites { $0.contains("status=DONE") || $0.contains("status=EPERM") }
+            let secondDecoded = decodeOSC5522Data(from: parseOSC5522Packets(secondRaw))
+            XCTAssertTrue(secondDecoded.isEmpty)
+        }
+    }
+
+    func testMode5522ImageOnlyPasteDeliversPNGBytes() async throws {
+        try await Self.withPane { paneID, _ in
+            let session = try XCTUnwrap(TerminalSessionRegistry.shared.session(for: paneID))
+            session.receive("\u{1B}[?5522h")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03, 0x04])
+            let payload = TerminalApprovedPastePayload(text: nil, imagePNG: pngBytes)
+            XCTAssertTrue(NativeTerminalHost.shared.pasteApproved(id: paneID, payload: payload))
+
+            let listingRaw = try await waitForWrites { $0.contains("status=DONE") }
+            let listingPackets = parseOSC5522Packets(listingRaw)
+            let password = try XCTUnwrap(extractOSC5522Password(from: listingPackets))
+            let listedMimes = String(
+                decoding: decodeOSC5522Data(from: listingPackets, mimeBase64: "Lg=="),
+                as: UTF8.self
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            XCTAssertEqual(listedMimes, "image/png")
+
+            NativeTerminalCallbackRecorder.shared.reset()
+            session.receive("\u{1B}]5522;type=read:pw=\(password):name=UGFzdGUgZXZlbnQ=;aW1hZ2UvcG5n\u{1B}\\")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let replyRaw = try await waitForWrites { $0.contains("status=DONE") }
+            let replyPackets = parseOSC5522Packets(replyRaw)
+            let decodedPNG = decodeOSC5522Data(from: replyPackets)
+            XCTAssertEqual(decodedPNG, pngBytes)
+        }
+    }
+
+    func testMode5522UnsolicitedReadDeniedWithoutConsumingPendingGrant() async throws {
+        try await Self.withPane { paneID, _ in
+            let session = try XCTUnwrap(TerminalSessionRegistry.shared.session(for: paneID))
+            session.receive("\u{1B}[?5522h")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let secret = "qmux-otp-protected-paste"
+            XCTAssertTrue(NativeTerminalHost.shared.pasteApprovedText(id: paneID, text: secret))
+
+            let listingRaw = try await waitForWrites { $0.contains("status=DONE") }
+            let password = try XCTUnwrap(extractOSC5522Password(from: parseOSC5522Packets(listingRaw)))
+
+            // An unsolicited OSC 5522 read without the one-time password must be denied
+            // with EPERM and must not disclose or consume the pending paste grant.
+            NativeTerminalCallbackRecorder.shared.reset()
+            session.receive("\u{1B}]5522;type=read;dGV4dC9wbGFpbg==\u{1B}\\")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let deniedRaw = try await waitForWrites { $0.contains("status=EPERM") }
+            XCTAssertTrue(deniedRaw.contains("status=EPERM"))
+            XCTAssertTrue(decodeOSC5522Data(from: parseOSC5522Packets(deniedRaw)).isEmpty)
+
+            // The legitimate OTP-authenticated follow-up read must still succeed.
+            NativeTerminalCallbackRecorder.shared.reset()
+            session.receive("\u{1B}]5522;type=read:pw=\(password):name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==\u{1B}\\")
+            await Task.detached { session.waitForPendingOutput() }.value
+
+            let replyRaw = try await waitForWrites { $0.contains("status=DONE") }
+            let decodedText = String(decoding: decodeOSC5522Data(from: parseOSC5522Packets(replyRaw)), as: UTF8.self)
+            XCTAssertEqual(decodedText, secret)
+        }
+    }
+
+    func testReadPasteboardPNGHandlesDirectPNGTIFFAndIgnoresFinderFileIcons() throws {
+        let pasteboard = NSPasteboard(name: .init("qmux.test.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+
+        let samplePNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        pasteboard.clearContents()
+        pasteboard.setData(samplePNG, forType: .png)
+        XCTAssertEqual(NativeTerminalPane.readPasteboardPNG(from: pasteboard), samplePNG)
+
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 2,
+            pixelsHigh: 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let tiffData = try XCTUnwrap(rep.tiffRepresentation)
+
+        // Plain image TIFF converts to valid PNG bytes.
+        pasteboard.clearContents()
+        pasteboard.setData(tiffData, forType: .tiff)
+        let converted = try XCTUnwrap(NativeTerminalPane.readPasteboardPNG(from: pasteboard))
+        XCTAssertTrue(converted.starts(with: [0x89, 0x50, 0x4E, 0x47]))
+
+        // TIFF paired with a Finder file URL is treated as a file icon, not an image paste.
+        pasteboard.clearContents()
+        pasteboard.setData(tiffData, forType: .tiff)
+        pasteboard.setString(URL(fileURLWithPath: "/tmp/example.txt").absoluteString, forType: .fileURL)
+        XCTAssertNil(NativeTerminalPane.readPasteboardPNG(from: pasteboard))
     }
 
     func testSubmitUsesKittyKeyPressAndRelease() async throws {

@@ -128,7 +128,7 @@ export interface UseQmuxEventsHandlers {
   onPaneFocusRequested?: (paneId: string) => void;
   onPaneSplitsChanged?: (splits: PaneSplitInfo[]) => void;
   onTerminalSearchRequested?: (paneId: string) => void;
-  onTerminalPasteRequested?: (paneId: string, text: string | null) => void;
+  onTerminalPasteRequested?: (paneId: string, text: string | null, hasImage?: boolean) => void;
   onTerminalUserInput?: (paneId: string) => void;
   onTerminalActivated?: (paneId: string) => void;
   onTerminalShortcut?: (
@@ -395,7 +395,11 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
         onTerminalSearchRequested?.(event.paneId);
       }
       if (event.type === "terminal.paste_requested" && event.paneId) {
-        onTerminalPasteRequested?.(event.paneId, stringField(event.payload, "text"));
+        onTerminalPasteRequested?.(
+          event.paneId,
+          stringField(event.payload, "text"),
+          event.payload.hasImage === true,
+        );
       }
       if (event.type === "terminal.user_input" && event.paneId) {
         onTerminalUserInput?.(event.paneId);

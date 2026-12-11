@@ -48,7 +48,7 @@ diff --git a/Sources/GhosttyTerminal/Configuration/GhosttyRuntimeResources.swift
 diff --git a/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swift b/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swift
 --- a/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swift
 +++ b/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swift
-@@ -44,16 +44,7 @@
+@@ -44,17 +44,8 @@
          let bridge = Unmanaged<TerminalCallbackBridge>
              .fromOpaque(bridgePtr)
              .takeUnretainedValue()
@@ -66,17 +66,45 @@ diff --git a/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swi
 -                && bridge.delegate is any TerminalSurfaceOpenURLDelegate
          }
      }
-@@ -185,35 +176,18 @@
-             return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
-         }
-
+ 
+@@ -175,46 +166,57 @@
+         // A mode 5522 "list" request must not read any clipboard data — it
+         // only wants the type listing.
+         let wantsListOnly = mimesLen == 0 && listAvailable
+-        // Everything we can serve is plain text; a caller asking only for
+-        // something else has no representation we can fulfill.
+-        let wantsUnsupportedMime = !wantsListOnly
+-            && !requestedMimes.isEmpty
+-            && !requestedMimes.contains(where: isTextLikeMime)
+-        if wantsUnsupportedMime {
+-            TerminalDebugLog.log(.input, "clipboard paste read unsupported mimes=\(requestedMimes)")
+-            return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
+-        }
+ 
 -        guard !wantsListOnly else {
 -            let available = TerminalPasteboardContent.hasText() ? ["text/plain"] : []
 -            TerminalDebugLog.log(.input, "clipboard paste list available=\(available)")
 -            bridge.completeClipboardRead(statePtr: statePtr, contents: [], available: available)
--            return GHOSTTY_CLIPBOARD_READ_STARTED
--        }
--
++        // qmux owns clipboard approval. Never read or list the system
++        // pasteboard here, including for OSC 52 and Kitty clipboard requests.
++        if wantsListOnly {
++            guard let payload = bridge.promoteInFlightApprovedPasteToPasteEvent() else {
++                return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED
++            }
++            let available = payload.availableMimes
++            guard !available.isEmpty else {
++                bridge.clearApprovedPasteState()
++                return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
++            }
++            bridge.completeClipboardRead(
++                statePtr: statePtr,
++                contents: [],
++                available: available,
++                confirmed: true
++            )
+             return GHOSTTY_CLIPBOARD_READ_STARTED
+         }
+ 
 -        // Text and file URLs only, through the shared reader: a file copied
 -        // in Finder or Files pastes as its escaped path, not its display
 -        // name. This also serves a program's OSC 52 read, which must not
@@ -87,36 +115,59 @@ diff --git a/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swi
 -
 -        let hasText = string.map { !$0.isEmpty } ?? false
 -        let available = listAvailable && hasText ? ["text/plain"] : []
--
++        if let payload = bridge.takeInFlightApprovedPaste() {
++            let contents = payload.contents(for: requestedMimes)
++            guard !contents.isEmpty else { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
++            bridge.completeClipboardRead(
++                statePtr: statePtr,
++                contents: contents,
++                available: listAvailable ? payload.availableMimes : [],
++                confirmed: true
++            )
++            return GHOSTTY_CLIPBOARD_READ_STARTED
++        }
+ 
 -        guard let string, hasText else {
 -            TerminalDebugLog.log(.input, "clipboard paste read empty")
--            return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
--        }
++        guard let grant = bridge.peekPendingPasteEventGrant() else {
+             return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
+         }
 -
 -        TerminalDebugLog.log(
 -            .input,
 -            "clipboard paste read bytes=\(string.utf8.count) lines=\(TerminalInputText.lineCount(in: string))"
-+        // qmux owns clipboard approval. Never read or list the system
-+        // pasteboard here, including for OSC 52 and Kitty clipboard requests.
-+        guard !wantsListOnly else { return GHOSTTY_CLIPBOARD_READ_UNSUPPORTED }
-+        let string = bridge.pendingPasteText
-+        bridge.pendingPasteText = nil
-+        guard let string else { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
-+        let content = TerminalClipboardContent(mime: "text/plain", data: Data(string.utf8))
-+        bridge.completeClipboardRead(
++        let contents = grant.payload.contents(for: requestedMimes)
++        let available = listAvailable ? grant.payload.availableMimes : []
++        guard !contents.isEmpty || !available.isEmpty else {
++            return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE
++        }
++        // Pass confirmed: false so Ghostty only delivers the payload when the
++        // request carries the valid one-time password minted for this paste
++        // event. Any ungranted OSC 52 or OSC 5522 read diverts into
++        // confirmReadClipboard (which denies it) and leaves the grant intact.
++        bridge.completePasteEventClipboardRead(
++            grantID: grant.id,
 +            statePtr: statePtr,
-+            contents: [content],
-+            available: listAvailable ? ["text/plain"] : [],
-+            confirmed: true
++            contents: contents,
++            available: available
          )
 -        let content = TerminalClipboardContent(mime: "text/plain", data: Data(string.utf8))
 -        bridge.completeClipboardRead(statePtr: statePtr, contents: [content], available: available)
 -        TerminalDebugLog.log(.input, "clipboard paste complete")
          return GHOSTTY_CLIPBOARD_READ_STARTED
      }
-@@ -383,20 +357,18 @@
+ 
+@@ -234,6 +236,7 @@
+         let bridge = Unmanaged<TerminalCallbackBridge>
+             .fromOpaque(userdata)
+             .takeUnretainedValue()
++        bridge.noteConfirmReadClipboard(statePtr: statePtr)
+ 
+         let raw = confirm.pointee
+         let contents = copyClipboardContents(raw.contents, count: raw.contents_len)
+@@ -383,25 +386,39 @@
  }
-
+ 
  extension TerminalCallbackBridge {
 -    /// Completes a clipboard read from `readClipboard` itself — always
 -    /// `confirmed: false`, since this callback is never told whether the
@@ -139,6 +190,27 @@ diff --git a/Sources/GhosttyTerminal/Controller/TerminalController+Callbacks.swi
              remember: false
          ) { complete in
              ghostty_surface_complete_clipboard_request(surface, complete, statePtr)
+         }
+     }
++
++    nonisolated fileprivate func completePasteEventClipboardRead(
++        grantID: UInt64,
++        statePtr: UnsafeMutableRawPointer,
++        contents: [TerminalClipboardContent],
++        available: [String]
++    ) {
++        withPasteEventCompletionTracking(grantID: grantID, statePtr: statePtr) {
++            completeClipboardRead(
++                statePtr: statePtr,
++                contents: contents,
++                available: available,
++                confirmed: false
++            )
++        }
++    }
+ }
+ 
+ func terminalControllerWakeupCallback(userdata: UnsafeMutableRawPointer?) {
 diff --git a/Sources/GhosttyTerminal/InMemory/InMemoryTerminalPendingOperations.swift b/Sources/GhosttyTerminal/InMemory/InMemoryTerminalPendingOperations.swift
 --- a/Sources/GhosttyTerminal/InMemory/InMemoryTerminalPendingOperations.swift
 +++ b/Sources/GhosttyTerminal/InMemory/InMemoryTerminalPendingOperations.swift
@@ -304,36 +376,145 @@ diff --git a/Sources/GhosttyTerminal/InMemory/InMemoryTerminalSurfaceAccess.swif
 diff --git a/Sources/GhosttyTerminal/InMemory/TerminalCallbackBridge.swift b/Sources/GhosttyTerminal/InMemory/TerminalCallbackBridge.swift
 --- a/Sources/GhosttyTerminal/InMemory/TerminalCallbackBridge.swift
 +++ b/Sources/GhosttyTerminal/InMemory/TerminalCallbackBridge.swift
-@@ -18,6 +18,9 @@
+@@ -18,6 +18,22 @@
      weak var delegate: (any TerminalSurfaceViewDelegate)?
      /// Raw surface pointer for use in C callbacks (e.g. clipboard).
      nonisolated(unsafe) var rawSurface: ghostty_surface_t?
-+    /// One-shot text supplied by a host-approved paste. Clipboard callbacks
-+    /// consume this instead of reading the system pasteboard again.
-+    nonisolated(unsafe) var pendingPasteText: String?
++    private struct PendingPasteEventGrant {
++        let id: UInt64
++        let payload: TerminalApprovedPastePayload
++        let expiresAt: TimeInterval
++    }
++
++    private let approvedPasteLock = NSLock()
++    /// Payload for a synchronous host-approved `paste_from_clipboard` call.
++    nonisolated(unsafe) private var inFlightApprovedPaste: TerminalApprovedPastePayload?
++    /// One-shot payload held between a mode 5522 MIME listing and the
++    /// program's OTP-authenticated follow-up OSC 5522 read.
++    nonisolated(unsafe) private var pendingPasteEventGrant: PendingPasteEventGrant?
++    nonisolated(unsafe) private var nextPasteEventGrantID: UInt64 = 1
++    nonisolated(unsafe) private var activePasteEventCompletionStatePtr: UInt = 0
++    nonisolated(unsafe) private var activePasteEventDivertedToConfirm = false
++    nonisolated static let pasteEventGrantTTL: TimeInterval = 10
      var scrollbar: TerminalScrollbar?
      var onCellSizeChange: ((UInt32, UInt32) -> Void)?
      var onRenderRequest: (() -> Void)?
-@@ -27,7 +30,7 @@
+@@ -27,7 +43,7 @@
          self.delegate = delegate
      }
-
+ 
 -    func handleAction(_ action: ghostty_action_s) {
 +    func handleAction(_ action: ghostty_action_s) -> Bool {
          switch action.tag {
          case GHOSTTY_ACTION_SET_TITLE:
              if let cStr = action.action.set_title.title {
-@@ -188,7 +191,9 @@
+@@ -188,7 +204,9 @@
                  .actions,
                  "callback action=\(TerminalDebugLog.describe(action.tag))"
              )
--        }
 +            return false
-+        }
+         }
 +        return true
      }
-
+ 
      func handleClose(processAlive: Bool) {
+@@ -283,7 +301,96 @@
+     /// answered, so a concurrent `resolve` either wins the race for a given
+     /// entry (and this loop never sees it) or loses it (and its own
+     /// `takePendingClipboardRequest` finds nothing) — never both.
++    nonisolated func beginApprovedPaste(_ payload: TerminalApprovedPastePayload) {
++        approvedPasteLock.lock()
++        inFlightApprovedPaste = payload
++        pendingPasteEventGrant = nil
++        approvedPasteLock.unlock()
++    }
++
++    nonisolated func endApprovedPaste() {
++        approvedPasteLock.lock()
++        inFlightApprovedPaste = nil
++        approvedPasteLock.unlock()
++    }
++
++    nonisolated func clearApprovedPasteState() {
++        approvedPasteLock.lock()
++        inFlightApprovedPaste = nil
++        pendingPasteEventGrant = nil
++        approvedPasteLock.unlock()
++    }
++
++    nonisolated func takeInFlightApprovedPaste() -> TerminalApprovedPastePayload? {
++        approvedPasteLock.lock()
++        defer { approvedPasteLock.unlock() }
++        let payload = inFlightApprovedPaste
++        inFlightApprovedPaste = nil
++        return payload
++    }
++
++    nonisolated func promoteInFlightApprovedPasteToPasteEvent(
++        now: TimeInterval = ProcessInfo.processInfo.systemUptime
++    ) -> TerminalApprovedPastePayload? {
++        approvedPasteLock.lock()
++        defer { approvedPasteLock.unlock() }
++        guard let payload = inFlightApprovedPaste else { return nil }
++        inFlightApprovedPaste = nil
++        let id = nextPasteEventGrantID
++        nextPasteEventGrantID &+= 1
++        pendingPasteEventGrant = PendingPasteEventGrant(
++            id: id,
++            payload: payload,
++            expiresAt: now + Self.pasteEventGrantTTL
++        )
++        return payload
++    }
++
++    nonisolated func peekPendingPasteEventGrant(
++        now: TimeInterval = ProcessInfo.processInfo.systemUptime
++    ) -> (id: UInt64, payload: TerminalApprovedPastePayload)? {
++        approvedPasteLock.lock()
++        defer { approvedPasteLock.unlock() }
++        guard let grant = pendingPasteEventGrant else { return nil }
++        if now > grant.expiresAt {
++            pendingPasteEventGrant = nil
++            return nil
++        }
++        return (grant.id, grant.payload)
++    }
++
++    nonisolated func noteConfirmReadClipboard(statePtr: UnsafeMutableRawPointer) {
++        approvedPasteLock.lock()
++        if activePasteEventCompletionStatePtr == UInt(bitPattern: statePtr) {
++            activePasteEventDivertedToConfirm = true
++        }
++        approvedPasteLock.unlock()
++    }
++
++    nonisolated func withPasteEventCompletionTracking(
++        grantID: UInt64,
++        statePtr: UnsafeMutableRawPointer,
++        _ complete: () -> Void
++    ) {
++        approvedPasteLock.lock()
++        activePasteEventCompletionStatePtr = UInt(bitPattern: statePtr)
++        activePasteEventDivertedToConfirm = false
++        approvedPasteLock.unlock()
++
++        complete()
++
++        approvedPasteLock.lock()
++        let wasDiverted = activePasteEventDivertedToConfirm
++        activePasteEventCompletionStatePtr = 0
++        activePasteEventDivertedToConfirm = false
++        if !wasDiverted, pendingPasteEventGrant?.id == grantID {
++            pendingPasteEventGrant = nil
++        }
++        approvedPasteLock.unlock()
++    }
++
+     nonisolated func denyAllPendingClipboardRequests() {
++        clearApprovedPasteState()
+         pendingClipboardRequestsLock.lock()
+         guard !pendingClipboardRequests.isEmpty else {
+             pendingClipboardRequestsLock.unlock()
 diff --git a/Sources/GhosttyTerminal/Platform/AppKit/AppTerminalView+Input.swift b/Sources/GhosttyTerminal/Platform/AppKit/AppTerminalView+Input.swift
 --- a/Sources/GhosttyTerminal/Platform/AppKit/AppTerminalView+Input.swift
 +++ b/Sources/GhosttyTerminal/Platform/AppKit/AppTerminalView+Input.swift
@@ -487,10 +668,71 @@ diff --git a/Sources/GhosttyTerminal/Platform/Shared/TerminalMainActor.swift b/S
 +    }
 +}
 diff --git a/Sources/GhosttyTerminal/QmuxAnnotationPublic.swift b/Sources/GhosttyTerminal/QmuxAnnotationPublic.swift
+new file mode 100644
 --- /dev/null
 +++ b/Sources/GhosttyTerminal/QmuxAnnotationPublic.swift
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,129 @@
 +import Foundation
++
++/// Host-approved clipboard payload supplied for a single paste gesture.
++///
++/// Supports both ordinary text pastes and Kitty clipboard protocol paste
++/// events (DEC mode 5522), where Ghostty first lists available MIME types and
++/// later fulfills the program's OTP-authenticated follow-up read.
++public struct TerminalApprovedPastePayload: Sendable, Equatable {
++    public let text: String?
++    public let imagePNG: Data?
++
++    public init(text: String? = nil, imagePNG: Data? = nil) {
++        self.text = text
++        self.imagePNG = imagePNG
++    }
++
++    var hasText: Bool {
++        guard let text else { return false }
++        return !text.isEmpty || imagePNG == nil
++    }
++
++    var hasImagePNG: Bool {
++        guard let imagePNG else { return false }
++        return !imagePNG.isEmpty
++    }
++
++    var availableMimes: [String] {
++        var mimes: [String] = []
++        if hasText {
++            mimes.append("text/plain")
++        }
++        if hasImagePNG {
++            mimes.append("image/png")
++        }
++        return mimes
++    }
++
++    func contents(for requestedMimes: [String]) -> [TerminalClipboardContent] {
++        if requestedMimes.isEmpty {
++            guard hasText, let text else { return [] }
++            return [TerminalClipboardContent(mime: "text/plain", data: Data(text.utf8))]
++        }
++        var result: [TerminalClipboardContent] = []
++        var includedText = false
++        var includedPNG = false
++        for mime in requestedMimes {
++            if mime == "text/plain" || mime.hasPrefix("text/plain;") {
++                if !includedText, hasText, let text {
++                    result.append(TerminalClipboardContent(mime: "text/plain", data: Data(text.utf8)))
++                    includedText = true
++                }
++            } else if mime == "image/png" {
++                if !includedPNG, hasImagePNG, let imagePNG {
++                    result.append(TerminalClipboardContent(mime: "image/png", data: imagePNG))
++                    includedPNG = true
++                }
++            }
++        }
++        return result
++    }
++}
 +
 +#if canImport(AppKit) && !canImport(UIKit)
 +    import AppKit
@@ -525,9 +767,17 @@ diff --git a/Sources/GhosttyTerminal/QmuxAnnotationPublic.swift b/Sources/Ghostt
 +        /// Use the exact host-approved text without reading the pasteboard again.
 +        @discardableResult
 +        public func pasteApprovedText(_ text: String) -> Bool {
++            pasteApproved(TerminalApprovedPastePayload(text: text))
++        }
++
++        /// Use the exact host-approved payload (text and/or PNG image) without
++        /// reading the pasteboard again. Supports both direct/bracketed pastes
++        /// and DEC mode 5522 Kitty paste events.
++        @discardableResult
++        public func pasteApproved(_ payload: TerminalApprovedPastePayload) -> Bool {
 +            guard let surface else { return false }
-+            core.bridge.pendingPasteText = text
-+            defer { core.bridge.pendingPasteText = nil }
++            core.bridge.beginApprovedPaste(payload)
++            defer { core.bridge.endApprovedPaste() }
 +            return surface.performBindingAction("paste_from_clipboard")
 +        }
 +

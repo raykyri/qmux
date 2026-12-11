@@ -117,7 +117,8 @@ func nativeTerminalDidRequestSearchStub(_: UnsafePointer<CChar>) {}
 @_cdecl("qmux_native_terminal_did_request_paste")
 func nativeTerminalDidRequestPasteStub(
     _: UnsafePointer<CChar>,
-    _: UnsafePointer<CChar>
+    _: UnsafePointer<CChar>,
+    _: Int32
 ) {}
 
 @_cdecl("qmux_native_terminal_did_receive_user_input")

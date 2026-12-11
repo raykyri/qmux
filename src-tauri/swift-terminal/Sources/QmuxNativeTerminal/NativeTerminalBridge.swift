@@ -477,7 +477,8 @@ public func qmuxNativeTerminalAction(
 public func qmuxNativeTerminalPasteApprovedText(
     _ paneID: UnsafePointer<CChar>?,
     _ text: UnsafePointer<UInt8>?,
-    _ textLength: Int
+    _ textLength: Int,
+    _ includeCapturedImage: Int32
 ) -> Int32 {
     guard let paneID = terminalString(paneID),
           textLength >= 0,
@@ -489,7 +490,11 @@ public func qmuxNativeTerminalPasteApprovedText(
         String(decoding: UnsafeBufferPointer(start: $0, count: textLength), as: UTF8.self)
     } ?? ""
     return onTerminalMain {
-        NativeTerminalHost.shared.pasteApprovedText(id: paneID, text: text) ? 1 : 0
+        NativeTerminalHost.shared.pasteApprovedText(
+            id: paneID,
+            text: text,
+            includeCapturedImage: includeCapturedImage != 0
+        ) ? 1 : 0
     }
 }
 

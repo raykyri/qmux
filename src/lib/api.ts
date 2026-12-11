@@ -1583,8 +1583,16 @@ export function performNativeTerminalAction(paneId: string, action: string) {
   return invoke<void>("native_terminal_action", { paneId, action });
 }
 
-export function pasteApprovedNativeTerminalText(paneId: string, text: string) {
-  return invoke<void>("native_terminal_paste_approved_text", { paneId, text });
+export function pasteApprovedNativeTerminalText(
+  paneId: string,
+  text: string,
+  includeCapturedImage = false,
+) {
+  return invoke<void>("native_terminal_paste_approved_text", {
+    paneId,
+    text,
+    includeCapturedImage,
+  });
 }
 
 export function updateNativeTerminalSettings(settings: NativeTerminalSettings) {

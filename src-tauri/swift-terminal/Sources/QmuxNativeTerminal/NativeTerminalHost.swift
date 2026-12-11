@@ -749,9 +749,18 @@ final class NativeTerminalHost {
         return true
     }
 
-    func pasteApprovedText(id: String, text: String) -> Bool {
+    func pasteApprovedText(
+        id: String,
+        text: String,
+        includeCapturedImage: Bool = false
+    ) -> Bool {
         guard let pane = panes[id] else { return false }
-        return pane.pasteApprovedText(text)
+        return pane.pasteApprovedText(text, includeCapturedImage: includeCapturedImage)
+    }
+
+    func pasteApproved(id: String, payload: TerminalApprovedPastePayload) -> Bool {
+        guard let pane = panes[id] else { return false }
+        return pane.pasteApproved(payload)
     }
 
     func performAction(id: String, action: String) -> Bool {

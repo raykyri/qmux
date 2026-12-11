@@ -543,6 +543,7 @@ mod imp {
             pane_id: *const c_char,
             text: *const u8,
             text_len: usize,
+            include_captured_image: i32,
         ) -> i32;
         fn qmux_native_terminal_action(pane_id: *const c_char, action: *const c_char) -> i32;
         fn qmux_native_terminal_update_settings(
@@ -1112,6 +1113,14 @@ mod imp {
     }
 
     pub fn paste_approved_text(pane_id: &str, text: &str) -> Result<(), String> {
+        paste_approved(pane_id, text, false)
+    }
+
+    pub fn paste_approved(
+        pane_id: &str,
+        text: &str,
+        include_captured_image: bool,
+    ) -> Result<(), String> {
         let pane_id = cstring(pane_id, "pane id")?;
         // SAFETY: Swift copies the UTF-8 bytes synchronously before returning.
         if unsafe {
@@ -1119,6 +1128,7 @@ mod imp {
                 pane_id.as_ptr(),
                 text.as_bytes().as_ptr(),
                 text.len(),
+                i32::from(include_captured_image),
             )
         } == 1
         {
@@ -1439,6 +1449,14 @@ mod imp {
         Err("native terminals are only available on macOS".to_string())
     }
 
+    pub fn paste_approved(
+        _pane_id: &str,
+        _text: &str,
+        _include_captured_image: bool,
+    ) -> Result<(), String> {
+        Err("native terminals are only available on macOS".to_string())
+    }
+
     pub fn action(_pane_id: &str, _action: &str) -> Result<(), String> {
         Err("native terminals are only available on macOS".to_string())
     }
@@ -1716,6 +1734,7 @@ pub extern "C" fn qmux_native_terminal_did_request_search(pane_id: *const std::f
 pub extern "C" fn qmux_native_terminal_did_request_paste(
     pane_id: *const std::ffi::c_char,
     text: *const std::ffi::c_char,
+    has_image: i32,
 ) {
     let (Some(pane_id), Some(text)) = (callback_string(pane_id), callback_string(text)) else {
         return;
@@ -1725,7 +1744,7 @@ pub extern "C" fn qmux_native_terminal_did_request_paste(
             "terminal.paste_requested",
             Some(pane_id),
             None,
-            serde_json::json!({ "text": text }),
+            serde_json::json!({ "text": text, "hasImage": has_image != 0 }),
         ));
     });
 }
@@ -2118,14 +2137,18 @@ pub fn native_terminal_action(pane_id: String, action: String) -> Result<(), Str
 }
 
 #[tauri::command]
-pub fn native_terminal_paste_approved_text(pane_id: String, text: String) -> Result<(), String> {
+pub fn native_terminal_paste_approved_text(
+    pane_id: String,
+    text: String,
+    include_captured_image: Option<bool>,
+) -> Result<(), String> {
     // The paste boundary must stay unforgeable here just like on the pane_write
     // path: Ghostty frames these bytes in bracketed-paste markers, and the qmux
     // approval dialog this text passed through suppresses Ghostty's own
     // unsafe-paste prompt — so an embedded end marker would terminate the paste
     // early and hand the remainder to the shell as typed input.
     let text = crate::pty::strip_bracketed_paste_markers(&text);
-    imp::paste_approved_text(&pane_id, &text)
+    imp::paste_approved(&pane_id, &text, include_captured_image.unwrap_or(false))
 }
 
 #[tauri::command]
