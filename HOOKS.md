@@ -49,6 +49,20 @@ user's original config is never written. Project `.devin/hooks.v1.json`
 is left alone. For the exact hooks, see
 src-tauri/src/adapters/devin.rs:44.
 
+For fx (Vercel's native coding agent), qmux does not modify
+`~/.fx/settings.json` or install `~/.fx/hooks.json` (which would require
+enabling `experimental.hooks` and interactive `fx hook trust`). Instead,
+qmux uses fx's built-in Herdr lifecycle socket protocol by setting
+`HERDR_SOCKET_PATH` to qmux's control socket and `HERDR_PANE_ID` to a
+dedicated least-privilege per-pane `herdr_token` (accepted only by the
+Herdr JSON-RPC handler in `src-tauri/src/control_socket.rs`, never by
+`ControlRequest`). `pane.report_agent_session` binds the session id and
+tails `$FX_HOME/sessions/v2/<session-id>/log.jsonl`; `pane.report_agent`
+drives `Running`, `AwaitingPermission`, `AwaitingInput`, and `Done`/`Idle`;
+and `pane.clear_agent_authority` settles an interrupted turn on exit.
+Standalone `fx` runs outside qmux do not receive `HERDR_SOCKET_PATH` /
+`HERDR_PANE_ID`. For the implementation, see `src-tauri/src/adapters/fx.rs`.
+
 For Codex, we write a qmux-managed profile under `CODEX_HOME`:
 
 ```

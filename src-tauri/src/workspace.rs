@@ -228,6 +228,7 @@ pub enum ActiveWorkspaceSource {
     Qmux,
     Claude,
     Codex,
+    Fx,
 }
 
 /// Runtime location reported by an agent. It is informational only: no launch,
@@ -1465,6 +1466,8 @@ fn detach_known_pane_agent(
 ) -> Result<Option<AgentInfo>, String> {
     let detached = state.park_agent_from_pane(&current.id, pane_id)?;
     if let Some(detached) = &detached {
+        state.revoke_pane_herdr_token(pane_id);
+        state.clear_fx_agent_runtime_state(&detached.id);
         // Make the source visibly detached before removing its barrier so neither the
         // dispatch owner nor a child-ready hook can resume into the old pane during
         // the cancellation window.
@@ -3308,6 +3311,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: std::path::PathBuf::new(),

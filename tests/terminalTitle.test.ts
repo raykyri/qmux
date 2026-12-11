@@ -24,9 +24,10 @@ test("retains existing Grok title normalization", () => {
   assert.equal(sanitizeTerminalTitle("Fix the build - GROK", "grok"), "Fix the build");
 });
 
-test("enables shell first-message title generation for Codex and Antigravity", () => {
+test("enables shell first-message title generation for Codex, Antigravity, and fx", () => {
   assert.equal(usesShellFirstMessageTitle("codex"), true);
   assert.equal(usesShellFirstMessageTitle("antigravity"), true);
+  assert.equal(usesShellFirstMessageTitle("fx"), true);
   assert.equal(usesShellFirstMessageTitle("claude"), false);
   assert.equal(usesShellFirstMessageTitle("opencode"), false);
 });

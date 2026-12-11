@@ -346,6 +346,16 @@ fn start_transcript_tail_inner(
                         );
                         return;
                     }
+                    // `fx` announces its session id at startup before writing
+                    // `sessions/v2/<id>/log.jsonl` on the first turn. Do not flash
+                    // "Transcript unavailable" while waiting for that first write.
+                    if adapter_id == "fx"
+                        && !have_read_bound_file
+                        && err.kind() == ErrorKind::NotFound
+                    {
+                        thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
                     // A single miss is normal while Claude is mid-write; a file that
                     // stays unreadable means the timeline has quietly stalled, so
                     // surface that once (cleared above when reads recover).
@@ -602,6 +612,13 @@ fn workspace_observation_belongs_to_agent(
     let Some(fork_point) = agent.fork_point.as_deref() else {
         return true;
     };
+    if observation.source == crate::workspace::ActiveWorkspaceSource::Fx
+        && observation.session_id.is_none()
+    {
+        return observation
+            .observed_at_millis
+            .is_some_and(|observed_at| observed_at >= agent.created_at);
+    }
     let belongs_to_child = agent
         .session_id
         .as_deref()
@@ -1066,9 +1083,93 @@ fn transcript_listing_root(agent: &AgentInfo, current_path: &Path) -> Option<Pat
         codex_sessions_root(current_path)
     } else if agent.adapter == "grok" && is_grok_native_transcript(current_path) {
         grok_session_group_root(current_path)
+    } else if agent.adapter == "fx" && is_fx_native_transcript(current_path) {
+        fx_sessions_root(current_path)
     } else {
         current_path.parent().map(Path::to_path_buf)
     }
+}
+
+fn is_fx_native_transcript(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()) == Some("log.jsonl")
+}
+
+fn fx_sessions_root(path: &Path) -> Option<PathBuf> {
+    path.parent()?.parent().map(Path::to_path_buf)
+}
+
+fn fx_transcript_header(path: &Path) -> Option<(String, bool)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut reader = BufReader::new(file);
+    let mut first = Vec::new();
+    let read = reader
+        .by_ref()
+        .take(TRANSCRIPT_META_LINE_LIMIT + 1)
+        .read_until(b'\n', &mut first)
+        .ok()?;
+    if read == 0 || first.len() as u64 > TRANSCRIPT_META_LINE_LIMIT {
+        return None;
+    }
+    let line = std::str::from_utf8(&first).ok()?;
+    let value = serde_json::from_str::<Value>(line.trim_end_matches(['\n', '\r'])).ok()?;
+    if value.get("kind").and_then(Value::as_str) != Some("session_created") {
+        return None;
+    }
+    let cwd = string_field(&value, "workspace")?;
+    let is_root = value.get("role").and_then(Value::as_str) == Some("root");
+    Some((cwd, is_root))
+}
+
+fn gather_fx_transcript_candidates(dir: &Path) -> Result<Vec<TranscriptCandidate>, String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => {
+            return Err(format!(
+                "failed to read fx sessions directory {}: {err}",
+                dir.display()
+            ));
+        }
+    };
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let dir_name = entry.file_name();
+        let Some(session_id) = dir_name
+            .to_str()
+            .and_then(crate::adapters::fx::valid_fx_session_id)
+            .map(ToString::to_string)
+        else {
+            continue;
+        };
+        let log_path = entry.path().join("log.jsonl");
+        let Ok(meta) = fs::symlink_metadata(&log_path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+        candidates.push(TranscriptCandidate {
+            path: log_path,
+            modified,
+            session_id: Some(session_id),
+        });
+    }
+    Ok(candidates)
 }
 
 fn is_grok_native_transcript(path: &Path) -> bool {
@@ -1098,6 +1199,15 @@ fn transcript_session_id(
             .parent()
             .and_then(Path::file_name)
             .and_then(|name| name.to_str())
+            .map(ToString::to_string)
+            .or(fallback);
+    }
+    if agent.adapter == "fx" && is_fx_native_transcript(path) {
+        return path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .and_then(crate::adapters::fx::valid_fx_session_id)
             .map(ToString::to_string)
             .or(fallback);
     }
@@ -1224,6 +1334,27 @@ pub fn list_agent_transcripts(
     } else if agent.adapter == "grok" && is_grok_native_transcript(current) {
         let mut candidates = gather_transcript_candidates_recursive(&dir)?;
         candidates.retain(|candidate| is_grok_native_transcript(&candidate.path));
+        candidates
+    } else if agent.adapter == "fx" && is_fx_native_transcript(current) {
+        let mut candidates = gather_fx_transcript_candidates(&dir)?;
+        let project_cwd = fx_transcript_header(current)
+            .map(|(cwd, _)| cwd)
+            .or_else(|| {
+                (!agent.worktree_dir.trim().is_empty()).then(|| agent.worktree_dir.clone())
+            });
+        let expected_canonical = project_cwd.as_deref().map(canonical_dir_string);
+        candidates.retain(|candidate| {
+            if candidate.path.as_path() == current {
+                return true;
+            }
+            let Some((cwd, is_root)) = fx_transcript_header(&candidate.path) else {
+                return false;
+            };
+            is_root
+                && expected_canonical
+                    .as_deref()
+                    .is_none_or(|expected| expected == canonical_dir_string(&cwd))
+        });
         candidates
     } else {
         gather_transcript_candidates(&dir)?
@@ -1375,6 +1506,8 @@ pub fn set_agent_transcript(
         }
     } else if agent.adapter == "grok" && is_grok_native_transcript(current) {
         validate_grok_transcript_candidate(current, candidate)?;
+    } else if agent.adapter == "fx" && is_fx_native_transcript(current) {
+        validate_fx_transcript_candidate(&agent, current, candidate)?;
     } else if current.parent() != candidate.parent() {
         return Err("transcript is outside the agent's session directory".to_string());
     }
@@ -1417,6 +1550,79 @@ fn validate_grok_transcript_candidate(current: &Path, candidate: &Path) -> Resul
         .ok_or_else(|| "transcript is outside the agent's session directory".to_string())?;
     if candidate_group != root {
         return Err("transcript is outside the agent's session directory".to_string());
+    }
+    Ok(())
+}
+
+fn canonical_dir_string(path: &str) -> String {
+    fs::canonicalize(path)
+        .map(|resolved| resolved.display().to_string())
+        .unwrap_or_else(|_| path.to_string())
+}
+
+fn validate_fx_transcript_candidate(
+    agent: &AgentInfo,
+    current: &Path,
+    candidate: &Path,
+) -> Result<(), String> {
+    if !is_fx_native_transcript(candidate) {
+        return Err("fx transcript must be a log.jsonl file".to_string());
+    }
+    if candidate
+        .components()
+        .any(|c| c == std::path::Component::ParentDir)
+    {
+        return Err("transcript path must not contain parent traversal".to_string());
+    }
+    let raw_meta = fs::symlink_metadata(candidate)
+        .map_err(|err| format!("failed to inspect fx transcript: {err}"))?;
+    if !raw_meta.file_type().is_file() {
+        return Err("fx transcript must be a regular file".to_string());
+    }
+    let raw_parent = candidate
+        .parent()
+        .ok_or_else(|| "transcript is outside the agent's session directory".to_string())?;
+    let parent_meta = fs::symlink_metadata(raw_parent)
+        .map_err(|err| format!("failed to inspect fx session directory: {err}"))?;
+    if !parent_meta.file_type().is_dir() {
+        return Err("fx session directory must not be a symlink".to_string());
+    }
+    let root = fx_sessions_root(current)
+        .ok_or_else(|| "transcript is outside the agent's session directory".to_string())?
+        .canonicalize()
+        .map_err(|err| format!("failed to resolve fx session directory: {err}"))?;
+    let canonical_candidate = candidate
+        .canonicalize()
+        .map_err(|err| format!("failed to resolve fx transcript: {err}"))?;
+    let session_dir = canonical_candidate
+        .parent()
+        .ok_or_else(|| "transcript is outside the agent's session directory".to_string())?;
+    let valid_session_dir = session_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(crate::adapters::fx::valid_fx_session_id)
+        .is_some();
+    if !valid_session_dir {
+        return Err("transcript is not in a valid fx session directory".to_string());
+    }
+    let candidate_root = session_dir
+        .parent()
+        .ok_or_else(|| "transcript is outside the agent's session directory".to_string())?;
+    if candidate_root != root {
+        return Err("transcript is outside the agent's session directory".to_string());
+    }
+    let (candidate_cwd, is_root) = fx_transcript_header(&canonical_candidate)
+        .ok_or_else(|| "failed to read fx session header from transcript".to_string())?;
+    if !is_root {
+        return Err("cannot bind a subagent fx transcript directly".to_string());
+    }
+    let project_cwd = fx_transcript_header(current)
+        .map(|(cwd, _)| cwd)
+        .or_else(|| (!agent.worktree_dir.trim().is_empty()).then(|| agent.worktree_dir.clone()));
+    if let Some(project_cwd) = project_cwd
+        && canonical_dir_string(&project_cwd) != canonical_dir_string(&candidate_cwd)
+    {
+        return Err("transcript belongs to a different project".to_string());
     }
     Ok(())
 }
@@ -1477,8 +1683,13 @@ pub(crate) fn read_transcript_meta(path: &Path) -> (Option<String>, usize) {
         if !is_user {
             continue;
         }
-        if let Some(text) = preview_text_content(message.and_then(|message| message.get("content")))
-        {
+        let fx_user_text = (value.get("kind").and_then(Value::as_str) == Some("item")
+            && value.get("type").and_then(Value::as_str) == Some("user"))
+        .then(|| value.get("data").and_then(|data| data.get("text")))
+        .flatten();
+        if let Some(text) = preview_text_content(
+            fx_user_text.or_else(|| message.and_then(|message| message.get("content"))),
+        ) {
             let unwrapped = unwrap_user_query_envelope(&text);
             let trimmed = unwrapped.trim();
             if !trimmed.is_empty() {
@@ -3728,6 +3939,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: PathBuf::new(),
@@ -3772,5 +3984,91 @@ mod tests {
                 .map(|d| d.as_nanos())
                 .unwrap_or_default()
         ))
+    }
+
+    #[test]
+    fn fx_transcript_validation_enforces_project_and_root_role_even_before_current_exists() {
+        let root = temp_dir();
+        let v2 = root.join("sessions").join("v2");
+        let project_a = root.join("proj-a");
+        let project_b = root.join("proj-b");
+        let current_dir = v2.join("NewSess_0001");
+        let same_proj = v2.join("SameProj_001");
+        let other_proj = v2.join("OtherPrj_002");
+        let child_sess = v2.join("ChildSub_003");
+        let invalid_dir = v2.join(".tmp");
+        for dir in [
+            &project_a,
+            &project_b,
+            &same_proj,
+            &other_proj,
+            &child_sess,
+            &invalid_dir,
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        // `current` does not exist yet on disk (new fx session before first turn).
+        let current = current_dir.join("log.jsonl");
+        let write_log = |dir: &Path, id: &str, cwd: &Path, role: &str| {
+            let p = dir.join("log.jsonl");
+            fs::write(
+                &p,
+                format!(
+                    r#"{{"v":1,"seq":1,"ts":100,"kind":"session_created","id":"{id}","workspace":"{}","role":"{role}","host":"app","crc":"00000000"}}"#,
+                    cwd.display()
+                ),
+            )
+            .unwrap();
+            p
+        };
+        let same_log = write_log(&same_proj, "SameProj_001", &project_a, "root");
+        let other_log = write_log(&other_proj, "OtherPrj_002", &project_b, "root");
+        let child_log = write_log(&child_sess, "ChildSub_003", &project_a, "child");
+        let tmp_log = write_log(&invalid_dir, "BadTmp_004", &project_a, "root");
+
+        let mut agent = sample_agent(AgentStatus::Idle);
+        agent.adapter = "fx".to_string();
+        agent.worktree_dir = project_a.display().to_string();
+        agent.transcript_path = Some(current.display().to_string());
+
+        assert!(validate_fx_transcript_candidate(&agent, &current, &same_log).is_ok());
+        assert!(validate_fx_transcript_candidate(&agent, &current, &other_log).is_err());
+        assert!(validate_fx_transcript_candidate(&agent, &current, &child_log).is_err());
+        assert!(validate_fx_transcript_candidate(&agent, &current, &tmp_log).is_err());
+
+        // Symlinked log.jsonl inside a valid session dir must be rejected.
+        let alias_dir = v2.join("AliasSes_005");
+        fs::create_dir_all(&alias_dir).unwrap();
+        let alias_log = alias_dir.join("log.jsonl");
+        std::os::unix::fs::symlink(&same_log, &alias_log).unwrap();
+        assert!(validate_fx_transcript_candidate(&agent, &current, &alias_log).is_err());
+
+        // `workspace_observation_belongs_to_agent` accepts post-fork fx `set/workspace`
+        // (session_id: None) when observed at/after child creation, and rejects pre-fork.
+        agent.fork_point = Some("Parent_0001".to_string());
+        agent.session_id = Some("NewSess_0001".to_string());
+        agent.created_at = 500;
+        let pre_fork_obs = crate::adapters::WorkspaceObservation {
+            cwd: project_b.display().to_string(),
+            source: crate::workspace::ActiveWorkspaceSource::Fx,
+            session_id: None,
+            observed_at_millis: Some(400),
+        };
+        let post_fork_obs = crate::adapters::WorkspaceObservation {
+            cwd: project_b.display().to_string(),
+            source: crate::workspace::ActiveWorkspaceSource::Fx,
+            session_id: None,
+            observed_at_millis: Some(600),
+        };
+        assert!(!workspace_observation_belongs_to_agent(
+            &pre_fork_obs,
+            Some(&agent)
+        ));
+        assert!(workspace_observation_belongs_to_agent(
+            &post_fork_obs,
+            Some(&agent)
+        ));
+
+        let _ = fs::remove_dir_all(root);
     }
 }

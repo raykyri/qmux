@@ -252,6 +252,7 @@ fn test_config(workspace_root: PathBuf) -> QmuxConfig {
             cursor: Default::default(),
             devin: Default::default(),
             antigravity: Default::default(),
+            fx: Default::default(),
         },
         legacy_claude_binary: None,
         claude_plugin_dir: std::path::PathBuf::new(),

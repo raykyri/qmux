@@ -81,6 +81,7 @@ version, authentication state, and Research compatibility detected by qmux.
 | Pi | `pi` | Configure a provider in Pi | No (0.80.5+) |
 | Cursor | `cursor-agent` | `cursor-agent login` | No |
 | Devin | `devin` | `devin auth login` | No |
+| fx | `fx` | `fx login` | No |
 
 An inconclusive authentication probe is shown as unknown rather than treated
 as logged out, because environment credentials and custom provider endpoints
@@ -375,7 +376,8 @@ hosted view can show proposal status without a separate collaboration database.
     "muse": { "binary": "muse" },
     "pi": { "binary": "pi" },
     "cursor": { "binary": "cursor-agent" },
-    "devin": { "binary": "devin" }
+    "devin": { "binary": "devin" },
+    "fx": { "binary": "fx" }
   }
 }
 ```
@@ -479,6 +481,23 @@ and passes `--config` itself; `--export` writes ATIF JSON under
 
 The qmux launcher can pass `--permission-mode` (`auto`, `accept-edits`,
 `smart`, `dangerous`) and a model when one is selected.
+
+### fx
+
+The native fx adapter launches Vercel's `fx` CLI in a qmux pane with live
+status tracking, visual transcript tailing, conversation history indexing,
+OSC 7501/7577 integration, and native session forking (`fx session fork`).
+
+Interactive `fx` commands typed in a qmux shell (`fx`, `fx -- "<prompt>"`,
+`fx -c`, `fx -r`, `fx session resume`) are supervised like launches from the
+app, while utility subcommands (`ask`, `pr`, `issue`, `sessions`, `session`
+other than `resume`, `login`, `logout`, `provider`, `models`, `status`,
+`doctor`, `mcp`, `hook`, `config`, `theme`, `upgrade`, `acp`, and `--help` /
+`--version`) pass through unchanged.
+
+The qmux launcher can pass `--permission-mode` (`auto`, `ask`, `full-access`),
+`--effort` (`auto`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), and
+a model when selected.
 
 ### Remote groups
 

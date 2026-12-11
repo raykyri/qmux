@@ -896,9 +896,17 @@ fn handle_client_with_timeout(state: AppState, mut stream: UnixStream, read_time
             );
             return;
         }
-        let request = match serde_json::from_str::<ControlRequest>(line.trim_end()) {
+        let trimmed = line.trim_end();
+        let request = match serde_json::from_str::<ControlRequest>(trimmed) {
             Ok(request) => request,
             Err(err) => {
+                if let Ok(herdr) = serde_json::from_str::<HerdrRpcRequest>(trimmed) {
+                    let result = handle_herdr_rpc(&state, herdr.method.as_str(), herdr.params);
+                    if write_herdr_rpc_response(&mut stream, herdr.id, result).is_err() {
+                        return;
+                    }
+                    continue;
+                }
                 let _ = write_response(&mut stream, Err(format!("invalid control request: {err}")));
                 return;
             }
@@ -918,6 +926,133 @@ fn handle_client_with_timeout(state: AppState, mut stream: UnixStream, read_time
             return;
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct HerdrRpcRequest {
+    #[serde(default)]
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+fn write_herdr_rpc_response(
+    stream: &mut UnixStream,
+    id: Option<Value>,
+    result: Result<Value, String>,
+) -> std::io::Result<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let response = match result {
+        Ok(value) => json!({ "id": id, "result": value }),
+        Err(message) => json!({ "id": id, "error": { "code": -32000, "message": message } }),
+    };
+    let encoded = serde_json::to_string(&response)
+        .unwrap_or_else(|_| r#"{"error":{"code":-32000,"message":"encode error"}}"#.to_string());
+    stream.write_all(encoded.as_bytes())?;
+    stream.write_all(b"\n")?;
+    stream.flush()
+}
+
+/// Handles `fx`'s built-in Herdr lifecycle JSON-RPC reports over qmux's control
+/// socket. Authenticates exclusively with the dedicated least-privilege per-pane
+/// `herdr_token` (passed via `HERDR_PANE_ID`), never accepting `QMUX_TOKEN`,
+/// `QMUX_USER_TOKEN`, or remote pane tokens, and never echoes the token back into
+/// emitted events or error messages.
+fn handle_herdr_rpc(state: &AppState, method: &str, params: Value) -> Result<Value, String> {
+    let token_key = if method == "agent.rename" {
+        "target"
+    } else {
+        "pane_id"
+    };
+    let token = params
+        .get(token_key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "missing herdr pane credential".to_string())?;
+    let authed_pane = state
+        .pane_for_herdr_token(token)
+        .ok_or_else(|| "invalid herdr pane credential".to_string())?;
+
+    if matches!(method, "pane.rename" | "agent.rename") {
+        // qmux owns pane and agent labels via OSC 0/2 and first-message titles.
+        return Ok(json!({ "ok": true }));
+    }
+
+    let source = params.get("source").and_then(Value::as_str).unwrap_or("");
+    if source != "custom:fx" {
+        return Err("unsupported herdr source".to_string());
+    }
+    if matches!(method, "pane.report_agent" | "pane.report_agent_session")
+        && params.get("agent").and_then(Value::as_str) != Some("fx")
+    {
+        return Err("unsupported herdr agent".to_string());
+    }
+
+    let Some(agent) = state.agent_by_pane(&authed_pane)? else {
+        return Ok(json!({ "ok": true }));
+    };
+    if agent.adapter != "fx" {
+        return Err("pane is not running an fx agent".to_string());
+    }
+
+    let (event, clean_payload) = match method {
+        "pane.report_agent_session" => {
+            let session_id = params
+                .get("agent_session_id")
+                .and_then(Value::as_str)
+                .and_then(crate::adapters::fx::valid_fx_session_id)
+                .ok_or_else(|| "invalid or missing agent_session_id".to_string())?;
+            ("SessionStart", json!({ "session_id": session_id }))
+        }
+        "pane.report_agent" => {
+            let reported_state = params
+                .get("state")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .map(str::to_ascii_lowercase)
+                .filter(|s| matches!(s.as_str(), "working" | "blocked" | "idle"))
+                .ok_or_else(|| "invalid or missing herdr state".to_string())?;
+            let custom_status = params
+                .get("custom_status")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 64);
+            let mut body = serde_json::Map::new();
+            body.insert("state".to_string(), Value::String(reported_state));
+            if let Some(status) = custom_status {
+                body.insert(
+                    "custom_status".to_string(),
+                    Value::String(status.to_string()),
+                );
+            }
+            ("HerdrState", Value::Object(body))
+        }
+        "pane.clear_agent_authority" => ("SessionEnd", json!({})),
+        _ => return Err("unsupported herdr method".to_string()),
+    };
+
+    let notification = AdapterNotification {
+        adapter_id: Some("fx".to_string()),
+        event: event.to_string(),
+        pane_id: Some(authed_pane),
+        agent_id: Some(agent.id.clone()),
+        payload: clean_payload,
+    };
+    let outcome = ingest_adapter_notification(state, notification)?;
+    for event in outcome.into_events() {
+        state.emit(event);
+    }
+    if let Err(err) = crate::turn_queue::release_ready_fork_barrier_for_child(state, &agent.id) {
+        eprintln!(
+            "qmux: failed to release fork barrier after fx herdr report from agent {}: {err}",
+            agent.id
+        );
+    }
+    Ok(json!({ "ok": true }))
 }
 
 #[cfg(test)]
@@ -1819,6 +1954,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: std::path::PathBuf::new(),
@@ -3829,5 +3965,178 @@ mod tests {
         let agent = state.agent("agent-1").unwrap().unwrap();
         assert_eq!(agent.status, AgentStatus::Done);
         assert_eq!(agent.session_id.as_deref(), Some("parent-conv"));
+    }
+
+    #[test]
+    fn herdr_rpc_authenticates_only_herdr_token_and_drives_fx_lifecycle() {
+        let state = replay08_fixture("fx", AgentStatus::Starting);
+        let pane_token = state.pane_token("pane-1").unwrap();
+        let user_token = state.pane_user_token("pane-1").unwrap();
+        let herdr_token = state.pane_herdr_token("pane-1").unwrap();
+
+        // Herdr token must NOT work on ControlRequest.
+        let control_err = handle_line(
+            &state,
+            &json!({ "token": herdr_token, "command": "ping", "payload": {} }).to_string(),
+        )
+        .unwrap_err();
+        assert!(control_err.contains("invalid QMUX_TOKEN"));
+
+        // ControlRequest tokens must NOT work on Herdr RPC.
+        assert!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent",
+                json!({ "pane_id": pane_token, "source": "custom:fx", "agent": "fx", "state": "working" })
+            )
+            .is_err()
+        );
+        assert!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent",
+                json!({ "pane_id": user_token, "source": "custom:fx", "agent": "fx", "state": "working" })
+            )
+            .is_err()
+        );
+
+        // Wrong source rejected.
+        assert!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent",
+                json!({ "pane_id": herdr_token, "source": "custom:other", "agent": "fx", "state": "working" })
+            )
+            .is_err()
+        );
+
+        // Rename ACKs cleanly.
+        assert_eq!(
+            handle_herdr_rpc(
+                &state,
+                "pane.rename",
+                json!({ "pane_id": herdr_token, "label": "fx" })
+            )
+            .unwrap(),
+            json!({ "ok": true })
+        );
+        assert_eq!(
+            handle_herdr_rpc(
+                &state,
+                "agent.rename",
+                json!({ "target": herdr_token, "name": "fx" })
+            )
+            .unwrap(),
+            json!({ "ok": true })
+        );
+
+        // Session report binds session_id and transcript_path.
+        assert_eq!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent_session",
+                json!({
+                    "pane_id": herdr_token,
+                    "source": "custom:fx",
+                    "agent": "fx",
+                    "agent_session_id": "9oeLHZzk_fs5"
+                })
+            )
+            .unwrap(),
+            json!({ "ok": true })
+        );
+        let agent = state.agent("agent-1").unwrap().unwrap();
+        assert_eq!(agent.session_id.as_deref(), Some("9oeLHZzk_fs5"));
+        assert!(
+            agent
+                .transcript_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("/sessions/v2/9oeLHZzk_fs5/log.jsonl"))
+        );
+
+        // Working -> blocked (permission) -> idle -> Done.
+        handle_herdr_rpc(
+            &state,
+            "pane.report_agent",
+            json!({ "pane_id": herdr_token, "source": "custom:fx", "agent": "fx", "state": "working" }),
+        )
+        .unwrap();
+        assert_eq!(
+            state.agent("agent-1").unwrap().unwrap().status,
+            AgentStatus::Running
+        );
+
+        handle_herdr_rpc(
+            &state,
+            "pane.report_agent",
+            json!({ "pane_id": herdr_token, "source": "custom:fx", "agent": "fx", "state": "blocked", "custom_status": "permission" }),
+        )
+        .unwrap();
+        assert_eq!(
+            state.agent("agent-1").unwrap().unwrap().status,
+            AgentStatus::AwaitingPermission
+        );
+
+        handle_herdr_rpc(
+            &state,
+            "pane.report_agent",
+            json!({ "pane_id": herdr_token, "source": "custom:fx", "agent": "fx", "state": "idle" }),
+        )
+        .unwrap();
+        assert_eq!(
+            state.agent("agent-1").unwrap().unwrap().status,
+            AgentStatus::Done
+        );
+
+        // Non-fx pane rejects Herdr lifecycle updates even with a valid herdr token.
+        let claude_state = replay08_fixture("claude", AgentStatus::Running);
+        let claude_herdr = claude_state.pane_herdr_token("pane-1").unwrap();
+        assert!(
+            handle_herdr_rpc(
+                &claude_state,
+                "pane.report_agent",
+                json!({ "pane_id": claude_herdr, "source": "custom:fx", "agent": "fx", "state": "idle" })
+            )
+            .is_err()
+        );
+
+        // Invalid session IDs (flag injection) and unknown states are rejected at the RPC boundary.
+        assert!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent_session",
+                json!({ "pane_id": herdr_token, "source": "custom:fx", "agent": "fx", "agent_session_id": "--yolo" })
+            )
+            .is_err()
+        );
+        assert!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent",
+                json!({ "pane_id": herdr_token, "source": "custom:fx", "agent": "fx", "state": "bogus" })
+            )
+            .is_err()
+        );
+
+        // Rotating the herdr token immediately invalidates the old token.
+        let rotated = state.rotate_pane_herdr_token("pane-1").unwrap();
+        assert_ne!(rotated, herdr_token);
+        assert!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent",
+                json!({ "pane_id": herdr_token, "source": "custom:fx", "agent": "fx", "state": "idle" })
+            )
+            .is_err()
+        );
+        assert_eq!(
+            handle_herdr_rpc(
+                &state,
+                "pane.report_agent",
+                json!({ "pane_id": rotated, "source": "custom:fx", "agent": "fx", "state": "idle" })
+            )
+            .unwrap(),
+            json!({ "ok": true })
+        );
     }
 }

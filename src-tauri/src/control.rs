@@ -674,7 +674,7 @@ fn agent_start(state: &AppState, context: &ControlContext, arguments: Value) -> 
     }
     let adapter = args.adapter.unwrap_or_else(|| "claude".to_string());
     let options = match (adapter.as_str(), args.effort.as_deref()) {
-        ("claude", Some(effort)) => json!({ "effort": effort }),
+        ("claude" | "fx", Some(effort)) => json!({ "effort": effort }),
         ("codex", Some(effort)) => json!({ "reasoningEffort": effort }),
         _ => Value::Null,
     };

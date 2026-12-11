@@ -3,6 +3,7 @@ pub mod claude;
 pub mod codex;
 pub mod cursor;
 pub mod devin;
+pub mod fx;
 pub mod grok;
 pub mod muse;
 pub mod opencode;
@@ -28,6 +29,7 @@ use claude::ClaudeAdapter;
 use codex::CodexAdapter;
 use cursor::CursorAdapter;
 use devin::DevinAdapter;
+use fx::FxAdapter;
 use grok::GrokAdapter;
 use muse::MuseAdapter;
 use opencode::OpencodeAdapter;
@@ -1112,6 +1114,7 @@ fn adapter_auth_args(adapter_id: &str) -> Option<&'static [&'static str]> {
         "claude" => Some(&["auth", "status", "--json"]),
         "codex" => Some(&["login", "status"]),
         "grok" => Some(&["auth", "status"]),
+        "fx" => Some(&["status", "--json"]),
         _ => None,
     }
 }
@@ -1120,7 +1123,7 @@ fn adapter_login_command(adapter_id: &str, binary: &str) -> Option<String> {
     let binary = shell_quote_arg(binary);
     match adapter_id {
         "claude" => Some(format!("{binary} auth login")),
-        "codex" | "grok" => Some(format!("{binary} login")),
+        "codex" | "grok" | "fx" => Some(format!("{binary} login")),
         "opencode" => Some(format!("{binary} auth login")),
         "cursor" => Some(format!("{binary} login")),
         "devin" => Some(format!("{binary} auth login")),
@@ -1139,6 +1142,7 @@ fn adapter_install_url(adapter_id: &str) -> Option<&'static str> {
         "cursor" => Some("https://cursor.com/docs/cli/overview"),
         "devin" => Some("https://docs.devin.ai/work-with-devin/devin-cli"),
         "antigravity" => Some("https://antigravity.google/docs/cli/reference"),
+        "fx" => Some("https://fx.sh/docs/getting-started/installation"),
         _ => None,
     }
 }
@@ -1148,7 +1152,7 @@ fn adapter_update_command(adapter_id: &str, binary: &str) -> Option<String> {
     match adapter_id {
         "claude" => Some(format!("{binary} update")),
         "codex" => Some("npm install -g @openai/codex@latest".to_string()),
-        "opencode" => Some(format!("{binary} upgrade")),
+        "opencode" | "fx" => Some(format!("{binary} upgrade")),
         "pi" => Some("npm install -g @mariozechner/pi-coding-agent@latest".to_string()),
         _ => None,
     }
@@ -1273,6 +1277,29 @@ fn classify_auth(adapter_id: &str, output: &ProbeOutput) -> AdapterAuthState {
         } else {
             AdapterAuthState::Unauthenticated
         };
+    }
+    if adapter_id == "fx" {
+        let parsed = serde_json::from_str::<Value>(&output.text)
+            .ok()
+            .or_else(|| {
+                output
+                    .text
+                    .lines()
+                    .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+            });
+        if let Some(value) = parsed
+            && let Some(auth) = value.get("auth").and_then(Value::as_str)
+        {
+            let trimmed = auth.trim();
+            if trimmed.eq_ignore_ascii_case("missing") || trimmed.is_empty() {
+                return AdapterAuthState::Unauthenticated;
+            }
+            return if output.success {
+                AdapterAuthState::Authenticated
+            } else {
+                AdapterAuthState::Unknown
+            };
+        }
     }
     let text = output.text.to_ascii_lowercase();
     if text.contains("not logged in")
@@ -1595,6 +1622,7 @@ pub fn adapter_registry(config: &QmuxConfig) -> AdapterRegistry {
         Box::new(CursorAdapter::new(config)),
         Box::new(DevinAdapter::new(config)),
         Box::new(AntigravityAdapter::new(config)),
+        Box::new(FxAdapter::new(config)),
     ])
 }
 
@@ -2204,6 +2232,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: PathBuf::new(),
@@ -2230,7 +2259,7 @@ mod tests {
         let registry = adapter_registry(&test_config());
 
         let metadata = registry.metadata();
-        assert_eq!(metadata.len(), 9);
+        assert_eq!(metadata.len(), 10);
         assert_eq!(metadata[0].id, "claude");
         assert!(metadata[0].default);
         assert_eq!(metadata[1].id, "codex");
@@ -2250,6 +2279,11 @@ mod tests {
         assert_eq!(metadata[8].id, "antigravity");
         assert!(!metadata[8].default);
         assert_eq!(metadata[8].login_command.as_deref(), Some("'agy'"));
+        assert_eq!(metadata[9].id, "fx");
+        assert!(!metadata[9].default);
+        assert!(metadata[9].supports_fork);
+        assert_eq!(metadata[9].login_command.as_deref(), Some("'fx' login"));
+        assert_eq!(metadata[9].update_command.as_deref(), Some("'fx' upgrade"));
         assert!(
             metadata
                 .iter()
@@ -2393,7 +2427,7 @@ mod tests {
 
         let metadata = probe_adapter_metadata_for_config(&config, Some(&remote), true)
             .expect("remote metadata");
-        assert_eq!(metadata.len(), 9);
+        assert_eq!(metadata.len(), 10);
         assert!(metadata.iter().all(|adapter| {
             adapter.target.kind == "remote" && adapter.target.id.as_deref() == Some("build-host")
         }));

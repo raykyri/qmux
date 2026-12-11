@@ -61,6 +61,8 @@ export function directoryHistoryAdapterLabel(adapter: string): string {
       return "Antigravity";
     case "grok":
       return "Grok";
+    case "fx":
+      return "fx";
     default:
       return adapter;
   }

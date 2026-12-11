@@ -82,6 +82,16 @@ test("Antigravity remains resumable without offering unsupported forks", async (
   assert.equal(buttons.filter((button) => button.textContent?.includes("Fork")).every((button) => button.disabled), true);
 });
 
+test("fx conversations support resume and fork in history dialog", async () => {
+  mockIPC((command) => command === "list_conversation_history" ? [entry("fx-sess", "fx")] : null);
+  await render(true);
+  const filterLabels = [...document.querySelectorAll<HTMLButtonElement>(".history-filters button")].map((b) => b.textContent?.trim());
+  assert.ok(filterLabels.includes("fx"));
+  const buttons = [...document.querySelectorAll<HTMLButtonElement>(".history-actions button")];
+  assert.equal(buttons.find((button) => button.textContent?.trim() === "Resume")?.disabled, false);
+  assert.equal(buttons.filter((button) => button.textContent?.includes("Fork")).every((button) => !button.disabled), true);
+});
+
 test("session menu keeps session selection without embedding directory history", async () => {
   const { default: TurnPaneHeader } = await import("../src/components/TurnPaneHeader");
   const selected: (string | null)[] = [];

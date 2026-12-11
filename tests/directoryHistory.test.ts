@@ -21,5 +21,6 @@ test("directoryHistoryAdapterLabel maps supported agent ids", () => {
   assert.equal(directoryHistoryAdapterLabel("codex"), "Codex");
   assert.equal(directoryHistoryAdapterLabel("antigravity"), "Antigravity");
   assert.equal(directoryHistoryAdapterLabel("grok"), "Grok");
+  assert.equal(directoryHistoryAdapterLabel("fx"), "fx");
   assert.equal(directoryHistoryAdapterLabel("custom"), "custom");
 });

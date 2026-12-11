@@ -353,6 +353,21 @@ struct AppStateInner {
     // strip them before exec, keeping cross-pane user control distinct from
     // the pane-scoped token inherited by hooks and MCP servers.
     user_tokens: Mutex<HashMap<String, String>>,
+    // Least-privilege lifecycle-only tokens passed as HERDR_PANE_ID to local fx
+    // panes. Only accepted by the Herdr JSON-RPC bridge, never by ControlRequest.
+    herdr_tokens: Mutex<HashMap<String, String>>,
+    // Tracks fx agents spawned with an initial prompt: suppresses the single startup
+    // `configure()` `idle` report and ensures the first `working` report still triggers
+    // `match_agent_prompt_submit` / `agent.prompt_submitted` (for fork barriers and titles).
+    fx_initial_prompt_pending: Mutex<HashMap<String, FxInitialPromptState>>,
+    // Tracks fx agents currently blocked on a non-permission interactive dialog
+    // (question / recovery), so resuming to `working` continues the active turn
+    // without emitting a duplicate `agent.prompt_submitted`.
+    fx_blocked_on_dialog: Mutex<HashSet<String>>,
+    // Tracks the highest `(transcript_path, seq)` user prompt observed for each
+    // fx agent so `HerdrState("working")` never re-reads a prior turn's prompt
+    // while the new turn's user line is still flushing to `log.jsonl`.
+    fx_last_prompt_seq: Mutex<HashMap<String, (String, u64)>>,
     // Separate read-only credentials used in file-preview URLs. Executable previews
     // get an exact source token; only explicitly opened bundles receive a directory scope.
     file_tokens: Mutex<HashMap<String, String>>,
@@ -449,6 +464,13 @@ struct AppStateInner {
     /// not a full qmux restart. Kept outside Model so persistence snapshots
     /// never make them durable.
     interface_drafts: Mutex<HashMap<String, String>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FxInitialPromptState {
+    suppress_startup_idle: bool,
+    awaiting_first_working: bool,
+    created_at: std::time::Instant,
 }
 
 struct TranscriptTailRegistration {
@@ -2184,6 +2206,10 @@ impl AppState {
                 pane_tokens: Mutex::new(HashMap::new()),
                 remote_tokens: Mutex::new(HashMap::new()),
                 user_tokens: Mutex::new(HashMap::new()),
+                herdr_tokens: Mutex::new(HashMap::new()),
+                fx_initial_prompt_pending: Mutex::new(HashMap::new()),
+                fx_blocked_on_dialog: Mutex::new(HashSet::new()),
+                fx_last_prompt_seq: Mutex::new(HashMap::new()),
                 file_tokens: Mutex::new(HashMap::new()),
                 exact_file_tokens: Mutex::new(HashMap::new()),
                 file_preview_grants: Mutex::new(HashMap::new()),

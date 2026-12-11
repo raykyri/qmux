@@ -4,6 +4,7 @@ import { claudeUiAdapter } from "./claude";
 import { codexUiAdapter } from "./codex";
 import { cursorUiAdapter } from "./cursor";
 import { devinUiAdapter } from "./devin";
+import { fxUiAdapter } from "./fx";
 import { grokUiAdapter } from "./grok";
 import { museUiAdapter } from "./muse";
 import { opencodeUiAdapter } from "./opencode";
@@ -55,6 +56,7 @@ export const agentUiAdapters = [
   cursorUiAdapter,
   devinUiAdapter,
   antigravityUiAdapter,
+  fxUiAdapter,
 ];
 
 export function findAgentUiAdapter(adapterId: string | null | undefined): AgentUiAdapter | null {

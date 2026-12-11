@@ -317,7 +317,7 @@ export interface ActiveWorkspace {
   gitRoot?: string | null;
   branch?: string | null;
   kind: "directory" | "gitCheckout" | "mainCheckout" | "linkedWorktree";
-  source: "qmux" | "claude" | "codex";
+  source: "qmux" | "claude" | "codex" | "fx";
   managedByQmux: boolean;
 }
 

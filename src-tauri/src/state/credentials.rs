@@ -773,6 +773,173 @@ impl AppState {
             .find_map(|(pane_id, pane_token)| (pane_token == token).then(|| pane_id.clone()))
     }
 
+    /// Returns the least-privilege Herdr lifecycle token scoped to one local pane.
+    /// Accepted only by the Herdr JSON-RPC bridge (never by `ControlRequest`).
+    pub fn pane_herdr_token(&self, pane_id: &str) -> Result<String, String> {
+        let mut tokens = self
+            .inner
+            .herdr_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some(existing) = tokens.get(pane_id) {
+            return Ok(existing.clone());
+        }
+        let token = random_token()?;
+        Ok(tokens.entry(pane_id.to_string()).or_insert(token).clone())
+    }
+
+    /// Mints a fresh Herdr lifecycle token for `pane_id`, invalidating any prior
+    /// token issued to an earlier `fx` invocation in the same shell pane.
+    pub fn rotate_pane_herdr_token(&self, pane_id: &str) -> Result<String, String> {
+        let token = random_token()?;
+        let mut tokens = self
+            .inner
+            .herdr_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        tokens.insert(pane_id.to_string(), token.clone());
+        Ok(token)
+    }
+
+    pub fn revoke_pane_herdr_token(&self, pane_id: &str) {
+        if let Ok(mut tokens) = self.inner.herdr_tokens.lock() {
+            tokens.remove(pane_id);
+        }
+    }
+
+    pub fn pane_for_herdr_token(&self, token: &str) -> Option<String> {
+        let tokens = self
+            .inner
+            .herdr_tokens
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        tokens
+            .iter()
+            .find_map(|(pane_id, pane_token)| (pane_token == token).then(|| pane_id.clone()))
+    }
+
+    pub(crate) fn mark_fx_initial_prompt_pending(&self, agent_id: &str) {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+        let now = std::time::Instant::now();
+        let mut pending = self
+            .inner
+            .fx_initial_prompt_pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        pending.retain(|_, state| now.saturating_duration_since(state.created_at) < TTL);
+        pending.insert(
+            agent_id.to_string(),
+            FxInitialPromptState {
+                suppress_startup_idle: true,
+                awaiting_first_working: true,
+                created_at: now,
+            },
+        );
+    }
+
+    /// Consumes the one-shot startup `idle` suppression while preserving
+    /// `awaiting_first_working` so the subsequent `working` report still emits
+    /// `agent.prompt_submitted` and releases any fork barrier.
+    pub(crate) fn consume_fx_startup_idle_suppression(&self, agent_id: &str) -> bool {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+        let now = std::time::Instant::now();
+        let mut pending = self
+            .inner
+            .fx_initial_prompt_pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        pending.retain(|_, state| now.saturating_duration_since(state.created_at) < TTL);
+        if let Some(entry) = pending.get_mut(agent_id)
+            && entry.suppress_startup_idle
+        {
+            entry.suppress_startup_idle = false;
+            return true;
+        }
+        false
+    }
+
+    /// Consumes and clears the initial-prompt pending record when `fx` enters
+    /// `working`, returning `true` if this is the initial prompt's first turn.
+    pub(crate) fn consume_fx_awaiting_first_working(&self, agent_id: &str) -> bool {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+        let now = std::time::Instant::now();
+        let mut pending = self
+            .inner
+            .fx_initial_prompt_pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        pending.retain(|_, state| now.saturating_duration_since(state.created_at) < TTL);
+        pending
+            .remove(agent_id)
+            .is_some_and(|entry| entry.awaiting_first_working)
+    }
+
+    pub(crate) fn clear_fx_initial_prompt_pending(&self, agent_id: &str) {
+        let mut pending = self
+            .inner
+            .fx_initial_prompt_pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        pending.remove(agent_id);
+    }
+
+    pub(crate) fn set_fx_blocked_on_dialog(&self, agent_id: &str, blocked: bool) {
+        let mut set = self
+            .inner
+            .fx_blocked_on_dialog
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if blocked {
+            set.insert(agent_id.to_string());
+        } else {
+            set.remove(agent_id);
+        }
+    }
+
+    pub(crate) fn take_fx_blocked_on_dialog(&self, agent_id: &str) -> bool {
+        let mut set = self
+            .inner
+            .fx_blocked_on_dialog
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        set.remove(agent_id)
+    }
+
+    /// Advances the high-water `seq` for an `fx` agent's observed user prompts on
+    /// `transcript_path`. Returns `true` only when `(transcript_path, seq)` is
+    /// strictly newer than any previously seen prompt on that file.
+    pub(crate) fn advance_fx_last_prompt_seq(
+        &self,
+        agent_id: &str,
+        transcript_path: &str,
+        seq: u64,
+    ) -> bool {
+        let mut map = self
+            .inner
+            .fx_last_prompt_seq
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        if let Some((prev_path, prev_seq)) = map.get(agent_id)
+            && prev_path == transcript_path
+            && seq <= *prev_seq
+        {
+            return false;
+        }
+        map.insert(agent_id.to_string(), (transcript_path.to_string(), seq));
+        true
+    }
+
+    pub(crate) fn clear_fx_agent_runtime_state(&self, agent_id: &str) {
+        self.clear_fx_initial_prompt_pending(agent_id);
+        self.set_fx_blocked_on_dialog(agent_id, false);
+        let mut map = self
+            .inner
+            .fx_last_prompt_seq
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        map.remove(agent_id);
+    }
+
     pub(super) fn revoke_pane_credentials(&self, pane_id: &str) {
         // Pane credentials are captured by in-pane processes; once the pane is gone
         // for good they can never legitimately be used again. Revoke every namespace
@@ -785,6 +952,9 @@ impl AppState {
             tokens.remove(pane_id);
         }
         if let Ok(mut tokens) = self.inner.user_tokens.lock() {
+            tokens.remove(pane_id);
+        }
+        if let Ok(mut tokens) = self.inner.herdr_tokens.lock() {
             tokens.remove(pane_id);
         }
         if let Ok(mut tokens) = self.inner.file_tokens.lock() {

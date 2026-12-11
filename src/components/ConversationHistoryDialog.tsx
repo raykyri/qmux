@@ -31,7 +31,7 @@ interface ConversationHistoryDialogProps {
   ) => Promise<void>;
 }
 
-type AdapterFilter = "all" | "claude" | "codex" | "grok" | "antigravity";
+type AdapterFilter = "all" | "claude" | "codex" | "fx" | "grok" | "antigravity";
 
 function HistoryAgentMark({ adapter, size }: { adapter: string; size: number }) {
   const src = ADAPTER_ICON_BY_ID[adapter];
@@ -191,7 +191,7 @@ export default function ConversationHistoryDialog({
             />
           </label>
           <div className="history-filters" role="group" aria-label="Agent filter">
-            {(["all", "claude", "codex", "grok", "antigravity"] as const).map((value) => (
+            {(["all", "claude", "codex", "fx", "grok", "antigravity"] as const).map((value) => (
               <Button variant="unstyled"
                 key={value}
                 type="button"

@@ -66,6 +66,12 @@ const BUILTINS: &[Builtin] = &[
         selector: "--conversation",
         configured: QmuxConfig::antigravity_binary,
     },
+    Builtin {
+        id: "fx",
+        command: "fx",
+        selector: "--resume",
+        configured: QmuxConfig::fx_binary,
+    },
 ];
 
 fn executable(path: &Path) -> Option<PathBuf> {
@@ -128,13 +134,35 @@ pub(super) fn owner_matches_session(
     let Some((expected, owner)) = configured(config, rule).zip(executable(exe)) else {
         return false;
     };
-    let Some([selector, value, rest @ ..]) = application_args(&expected, &owner, owner_args) else {
+    let Some(app_args) = application_args(&expected, &owner, owner_args) else {
         return false;
     };
-    selector == rule.selector
+    fn strip_fx_prompt<'a>(adapter: &str, rest: &'a [String]) -> &'a [String] {
+        if adapter == "fx"
+            && let Some(sep) = rest.iter().position(|arg| arg == "--")
+        {
+            &rest[..sep]
+        } else {
+            rest
+        }
+    }
+    if let Some([selector, value, rest @ ..]) = Some(app_args)
+        && selector == rule.selector
         && value == session
         && session_id(config, rule, session)
-        && flags(config, rule, rest, None).is_some()
+        && flags(config, rule, strip_fx_prompt(rule.id, rest), None).is_some()
+    {
+        return true;
+    }
+    if rule.id == "fx"
+        && let Some((first, rest)) = app_args.split_first()
+        && let Some(value) = first.strip_prefix("--resume=")
+    {
+        return value == session
+            && session_id(config, rule, session)
+            && flags(config, rule, strip_fx_prompt(rule.id, rest), None).is_some();
+    }
+    false
 }
 
 fn identifier(id: &str) -> bool {
@@ -197,6 +225,9 @@ fn session_id(config: &QmuxConfig, rule: &Builtin, id: &str) -> bool {
             && path.is_file()
             && pi_profile_path(config, path, true);
     }
+    if rule.id == "fx" {
+        return crate::adapters::fx::valid_fx_session_id(id).is_some();
+    }
     if matches!(rule.id, "claude" | "codex" | "pi" | "cursor" | "muse") {
         uuid(id)
     } else {
@@ -222,7 +253,20 @@ fn flag_values(config: &QmuxConfig, adapter: &str, args: &[String]) -> Option<us
             | "-np"
             | "-nc",
         )
-        | ("devin", "--respect-workspace-trust") => Some(0),
+        | ("devin", "--respect-workspace-trust")
+        | ("fx", "--ask" | "--auto" | "--fast" | "--no-fast" | "--ultrafast" | "--no-ultrafast") => {
+            Some(0)
+        }
+        ("fx", "--permission-mode") if matches!(value()?, "ask" | "auto") => Some(1),
+        ("fx", "--effort")
+            if matches!(
+                value()?,
+                "auto" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+            ) =>
+        {
+            Some(1)
+        }
+        ("fx", "--provider") if identifier(value()?) => Some(1),
         ("pi", "--agent-dir" | "--session-dir")
             if {
                 let path = Path::new(value()?);
@@ -365,6 +409,7 @@ fn flags<'a>(
 ) -> Option<Vec<&'a [String]>> {
     let mut flags: Vec<&[String]> = Vec::new();
     let mut saw_selector = false;
+    let mut saw_positional = false;
     while let Some(flag) = args.first() {
         if context.is_some() && flag == "--" {
             if rule.id == "pi" {
@@ -375,11 +420,104 @@ fn flags<'a>(
         if context.is_some()
             && !saw_selector
             && flag == rule.selector
-            && session_id(config, rule, args.get(1)?)
+            && args
+                .get(1)
+                .is_some_and(|next| session_id(config, rule, next))
         {
             saw_selector = true;
             args = &args[2..];
             continue;
+        }
+        if context.is_some() && rule.id == "fx" {
+            if !saw_selector {
+                if let Some(value) = flag
+                    .strip_prefix("--resume=")
+                    .or_else(|| flag.strip_prefix("-r="))
+                {
+                    if value == "last" || session_id(config, rule, value) {
+                        saw_selector = true;
+                        args = &args[1..];
+                        continue;
+                    }
+                    return None;
+                }
+                if matches!(flag.as_str(), "-r" | "--resume") {
+                    if let Some(next) = args.get(1)
+                        && !next.starts_with('-')
+                    {
+                        if next == "last" || session_id(config, rule, next) {
+                            saw_selector = true;
+                            args = &args[2..];
+                            continue;
+                        }
+                        return None;
+                    }
+                    saw_selector = true;
+                    args = &args[1..];
+                    continue;
+                }
+                if matches!(flag.as_str(), "-c" | "--continue") {
+                    saw_selector = true;
+                    args = &args[1..];
+                    continue;
+                }
+                if flag == "session" && args.get(1).map(String::as_str) == Some("resume") {
+                    saw_selector = true;
+                    if let Some(next) = args.get(2)
+                        && !next.starts_with('-')
+                    {
+                        if next == "last" || session_id(config, rule, next) {
+                            args = &args[3..];
+                            continue;
+                        }
+                        return None;
+                    }
+                    args = &args[2..];
+                    continue;
+                }
+            }
+            if !flag.starts_with('-') {
+                if !saw_selector
+                    && !saw_positional
+                    && matches!(
+                        flag.as_str(),
+                        "ask"
+                            | "pr"
+                            | "issue"
+                            | "sessions"
+                            | "session"
+                            | "login"
+                            | "logout"
+                            | "provider"
+                            | "models"
+                            | "teams"
+                            | "credits"
+                            | "balance"
+                            | "usage"
+                            | "status"
+                            | "doctor"
+                            | "mcp"
+                            | "hook"
+                            | "slack"
+                            | "permissions"
+                            | "workspace"
+                            | "config"
+                            | "theme"
+                            | "upgrade"
+                            | "update"
+                            | "acp"
+                            | "completion"
+                            | "help"
+                    )
+                {
+                    return None;
+                }
+                saw_positional = true;
+                // Interactive `fx` accepts a trailing positional prompt; skip it
+                // when validating the live owner invocation.
+                args = &args[1..];
+                continue;
+            }
         }
         if let Some(ctx) = context {
             if rule.id == "pi" && !flag.starts_with(['-', '@']) {
@@ -469,16 +607,24 @@ fn validate_inner(
                 selector_at += 2;
             }
         }
-        if args.get(selector_at)? != rule.selector {
-            return None;
-        }
-        let session = args.get(selector_at + 1)?;
+        let (session, after_selector) =
+            if args.get(selector_at).map(String::as_str) == Some(rule.selector) {
+                (args.get(selector_at + 1)?.as_str(), selector_at + 2)
+            } else if rule.id == "fx"
+                && let Some(value) = args
+                    .get(selector_at)
+                    .and_then(|arg| arg.strip_prefix("--resume="))
+            {
+                (value, selector_at + 1)
+            } else {
+                return None;
+            };
         if !session_id(config, rule, session) {
             return None;
         }
         let report_flags: Vec<_> = args[..selector_at]
             .iter()
-            .chain(&args[selector_at + 2..])
+            .chain(&args[after_selector..])
             .cloned()
             .collect();
         let reported = flags(config, rule, &report_flags, None)?;
@@ -518,7 +664,7 @@ fn validate_inner(
         let mut result = vec![
             expected.to_str()?.to_owned(),
             rule.selector.to_owned(),
-            session.clone(),
+            session.to_owned(),
         ];
         result.extend(kept.into_iter().flatten().cloned());
         return Some(result);
@@ -814,5 +960,122 @@ mod tests {
         let settings: crate::config::ProgramResumeConfig =
             serde_json::from_value(json!({"emit": true, "preferValidated": false})).unwrap();
         assert!(settings.enabled && settings.emit && !settings.prefer_validated);
+    }
+
+    #[test]
+    fn fx_resume_rules_accept_safe_flags_and_reject_privilege_widening() {
+        let exe = env::current_exe().unwrap();
+        let cwd = exe.parent().unwrap();
+        let config: QmuxConfig = serde_json::from_value(json!({
+            "workspaceRoot": "/tmp",
+            "socketPath": "/tmp/qmux.sock",
+            "adapters": { "fx": { "binary": exe } }
+        }))
+        .unwrap();
+
+        let report = args(&["fx", "--resume", "_9oeLHZzk_fs5"]);
+        let owner = args(&[
+            "--resume=_9oeLHZzk_fs5",
+            "--model",
+            "gemini-4-neon",
+            "--effort",
+            "high",
+            "--permission-mode",
+            "auto",
+            "--",
+            "continue",
+        ]);
+        let validated = validate(&config, &report, cwd, &exe, &owner).unwrap();
+        assert_eq!(
+            validated[1..],
+            args(&[
+                "--resume",
+                "_9oeLHZzk_fs5",
+                "--model",
+                "gemini-4-neon",
+                "--effort",
+                "high",
+                "--permission-mode",
+                "auto",
+            ])
+        );
+        assert!(revalidate(&config, &validated, cwd));
+        assert!(owner_matches_session(
+            &config,
+            "fx",
+            "_9oeLHZzk_fs5",
+            &exe,
+            &args(&["--resume=_9oeLHZzk_fs5", "--effort", "high"])
+        ));
+
+        // Privilege-widening flags and flag-like session IDs must be rejected.
+        for disallowed in [
+            &["--full-access"][..],
+            &["--yolo"][..],
+            &["--permission-mode", "full-access"][..],
+        ] {
+            assert!(validate(&config, &report, cwd, &exe, &args(disallowed)).is_none());
+        }
+        assert!(
+            validate(
+                &config,
+                &args(&["fx", "--resume", "--yolo"]),
+                cwd,
+                &exe,
+                &[]
+            )
+            .is_none()
+        );
+        assert!(validate(&config, &args(&["fx", "--resume", "last"]), cwd, &exe, &[]).is_none());
+        assert!(validate(&config, &report, cwd, &exe, &args(&["ask", "hello"])).is_none());
+        assert!(
+            validate(
+                &config,
+                &report,
+                cwd,
+                &exe,
+                &args(&["session", "fork", "last"])
+            )
+            .is_none()
+        );
+
+        // Bare `fx --resume` picker launch and `--resume=<id>` OSC 7577 report both validate.
+        let bare_resume = validate(&config, &report, cwd, &exe, &args(&["--resume"])).unwrap();
+        assert_eq!(bare_resume[1..], args(&["--resume", "_9oeLHZzk_fs5"]));
+        let eq_report = args(&["fx", "--resume=_9oeLHZzk_fs5"]);
+        let from_eq = validate(&config, &eq_report, cwd, &exe, &owner).unwrap();
+        assert_eq!(
+            from_eq[1..],
+            args(&[
+                "--resume",
+                "_9oeLHZzk_fs5",
+                "--model",
+                "gemini-4-neon",
+                "--effort",
+                "high",
+                "--permission-mode",
+                "auto",
+            ])
+        );
+        // `owner_matches_session` matches `--resume=<id> -- <prompt>` as well.
+        assert!(owner_matches_session(
+            &config,
+            "fx",
+            "_9oeLHZzk_fs5",
+            &exe,
+            &args(&["--resume=_9oeLHZzk_fs5", "--effort", "high", "--", "hello"])
+        ));
+        // Interactive prompts containing subcommand words after a selector or first word pass.
+        assert!(
+            validate(
+                &config,
+                &report,
+                cwd,
+                &exe,
+                &args(&["--resume", "_9oeLHZzk_fs5", "status"])
+            )
+            .is_some()
+        );
+        assert!(validate(&config, &report, cwd, &exe, &args(&["check", "status"])).is_some());
     }
 }

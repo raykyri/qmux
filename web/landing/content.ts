@@ -9,7 +9,7 @@ export const SITE_DESCRIPTION =
   "A macOS terminal for coding and research agents, with visual transcripts, cross-agent queues, worktrees, and local artifact previews.";
 
 export interface SupportedAgent {
-  id: "claude" | "codex" | "opencode" | "grok" | "muse" | "pi" | "cursor" | "devin" | "antigravity";
+  id: "claude" | "codex" | "opencode" | "grok" | "muse" | "pi" | "cursor" | "devin" | "antigravity" | "fx";
   label: string;
 }
 
@@ -24,4 +24,5 @@ export const SUPPORTED_AGENTS: SupportedAgent[] = [
   { id: "cursor", label: "Cursor" },
   { id: "devin", label: "Devin" },
   { id: "antigravity", label: "Antigravity" },
+  { id: "fx", label: "fx" },
 ];

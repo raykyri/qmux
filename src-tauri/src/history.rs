@@ -33,8 +33,9 @@ const MAX_CLAUDE_LINE_BYTES: usize = MAX_HEAD_BYTES as usize;
 const MAX_CODEX_LINE_BYTES: usize = 512 * 1024;
 const MAX_GROK_LINE_BYTES: usize = 512 * 1024;
 const MAX_ANTIGRAVITY_LINE_BYTES: usize = 1024 * 1024;
+const MAX_FX_LINE_BYTES: usize = 512 * 1024;
 const MAX_TAIL_BYTES: u64 = 64 * 1024;
-const ADAPTER_ORDER: &[&str] = &["claude", "codex", "antigravity", "grok"];
+const ADAPTER_ORDER: &[&str] = &["claude", "codex", "fx", "antigravity", "grok"];
 
 static INDEX_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static INDEX_CACHE: LazyLock<Mutex<HashMap<PathBuf, IndexCache>>> =
@@ -563,6 +564,18 @@ fn reconcile_global_stores(cache: &mut IndexCache) -> Result<bool, String> {
         dirty = true;
     }
 
+    if let Ok(fx_home) = crate::adapters::fx::fx_home() {
+        let mut seen_fx = HashSet::<String>::new();
+        dirty |= scan_fx_incremental(&fx_home.join("sessions").join("v2"), cache, &mut seen_fx);
+        let before_fx = cache.records_by_path.len();
+        cache
+            .records_by_path
+            .retain(|path, record| record.adapter != "fx" || seen_fx.contains(path));
+        if cache.records_by_path.len() != before_fx {
+            dirty = true;
+        }
+    }
+
     Ok(dirty)
 }
 
@@ -623,11 +636,59 @@ fn scan_claude_incremental(
     dirty
 }
 
-fn scan_codex_incremental(
-    root: &Path,
-    cache: &mut IndexCache,
-    seen: &mut HashSet<String>,
-) -> bool {
+fn scan_fx_incremental(root: &Path, cache: &mut IndexCache, seen: &mut HashSet<String>) -> bool {
+    let mut dirty = false;
+    let Ok(sessions) = fs::read_dir(root) else {
+        return false;
+    };
+    for entry in sessions.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let dir_name = entry.file_name();
+        let Some(dir_str) = dir_name.to_str() else {
+            continue;
+        };
+        if crate::adapters::fx::valid_fx_session_id(dir_str).is_none() {
+            continue;
+        }
+        let path = entry.path().join("log.jsonl");
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let key = path.display().to_string();
+        seen.insert(key.clone());
+        let mtime_ms = millis(meta.modified().ok());
+        let size = meta.len();
+        if cache
+            .records_by_path
+            .get(&key)
+            .is_some_and(|cached| cached.mtime_ms == mtime_ms && cached.size == size)
+            || cache
+                .ignored_files
+                .get(&key)
+                .is_some_and(|cached| *cached == (mtime_ms, size))
+        {
+            continue;
+        }
+        if let Some(record) = parse_fx_record(&path, &meta) {
+            cache.ignored_files.remove(&key);
+            cache.records_by_path.insert(key, record);
+            dirty = true;
+        } else {
+            cache.ignored_files.insert(key, (mtime_ms, size));
+        }
+    }
+    dirty
+}
+
+fn scan_codex_incremental(root: &Path, cache: &mut IndexCache, seen: &mut HashSet<String>) -> bool {
     let mut dirty = false;
     let mut stack = vec![(root.to_path_buf(), 0_u8)];
     while let Some((dir, depth)) = stack.pop() {
@@ -766,12 +827,7 @@ fn reconcile_all_grok_stores(cache: &mut IndexCache) -> bool {
             .ok()
             .map(|s| s.trim_end().to_string())
             .filter(|s| !s.is_empty())
-            .or_else(|| {
-                group
-                    .file_name()
-                    .to_str()
-                    .and_then(percent_decode_grok_cwd)
-            });
+            .or_else(|| group.file_name().to_str().and_then(percent_decode_grok_cwd));
         let Some(cwd) = cwd else {
             continue;
         };
@@ -827,9 +883,7 @@ fn scan_grok_group(
         {
             continue;
         }
-        if let Some(record) =
-            parse_grok_record(&path, &meta, &session_id, cwd, canonical_cwd)
-        {
+        if let Some(record) = parse_grok_record(&path, &meta, &session_id, cwd, canonical_cwd) {
             cache.records_by_path.insert(key, record);
             dirty = true;
         }
@@ -870,14 +924,11 @@ fn reconcile_antigravity_impl(
             if target_canonical_cwd.is_some_and(|target| canonical != target) {
                 continue;
             }
-            let path = agent
-                .transcript_path
-                .map(PathBuf::from)
-                .or_else(|| {
-                    agy_home
-                        .as_deref()
-                        .map(|home| antigravity::transcript_path_for_session(home, &session_id))
-                });
+            let path = agent.transcript_path.map(PathBuf::from).or_else(|| {
+                agy_home
+                    .as_deref()
+                    .map(|home| antigravity::transcript_path_for_session(home, &session_id))
+            });
             if let Some(path) = path
                 && seen_ids.insert(session_id.clone())
             {
@@ -898,14 +949,11 @@ fn reconcile_antigravity_impl(
             if target_canonical_cwd.is_some_and(|target| canonical != target) {
                 continue;
             }
-            let path = session
-                .transcript_path
-                .map(PathBuf::from)
-                .or_else(|| {
-                    agy_home
-                        .as_deref()
-                        .map(|home| antigravity::transcript_path_for_session(home, &session_id))
-                });
+            let path = session.transcript_path.map(PathBuf::from).or_else(|| {
+                agy_home
+                    .as_deref()
+                    .map(|home| antigravity::transcript_path_for_session(home, &session_id))
+            });
             if let Some(path) = path
                 && seen_ids.insert(session_id.clone())
             {
@@ -1024,8 +1072,7 @@ fn read_claude_head(path: &Path) -> Option<(String, Option<String>)> {
         };
         cwd = cwd.or_else(|| string_at(&value, &["cwd"]));
         if preview.is_none() && value.get("type").and_then(Value::as_str) == Some("user") {
-            preview = message_text(&value)
-                .and_then(|text| prompt_preview(&text));
+            preview = message_text(&value).and_then(|text| prompt_preview(&text));
         }
         if cwd.is_some() && preview.is_some() {
             break;
@@ -1050,6 +1097,184 @@ fn latest_claude_title(path: &Path) -> Option<String> {
                 .flatten()
         })
         .last()
+}
+
+fn open_fx_regular_file(path: &Path) -> Option<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    meta.is_file().then_some(file)
+}
+
+fn parse_fx_record(path: &Path, metadata: &fs::Metadata) -> Option<IndexedRecord> {
+    let file = open_fx_regular_file(path)?;
+    let mut reader = BufReader::new(file);
+    let mut consumed = 0_u64;
+    let mut session_id: Option<String> = None;
+    let mut cwd: Option<String> = None;
+    let mut created_at: Option<u128> = None;
+    let mut is_root = false;
+    let mut head_title: Option<String> = None;
+    let mut preview: Option<String> = None;
+    let mut has_user_turn = false;
+
+    while consumed < MAX_HEAD_BYTES {
+        let line = match read_bounded_line(&mut reader, MAX_FX_LINE_BYTES).ok()? {
+            BoundedLine::Eof => break,
+            BoundedLine::TooLong { consumed: read } => {
+                consumed = consumed.saturating_add(read);
+                continue;
+            }
+            BoundedLine::Line {
+                value,
+                consumed: read,
+            } => {
+                consumed = consumed.saturating_add(read);
+                value
+            }
+        };
+        let Ok(value) = (if line.contains("\"session_created\"")
+            || line.contains("\"set\"")
+            || line.contains("\"user\"")
+        {
+            serde_json::from_str::<Value>(line.trim_end())
+        } else {
+            continue;
+        }) else {
+            continue;
+        };
+        match value.get("kind").and_then(Value::as_str) {
+            Some("session_created") => {
+                is_root = value.get("role").and_then(Value::as_str) == Some("root");
+                if !is_root {
+                    return None;
+                }
+                session_id = string_at(&value, &["id"]).and_then(|id| {
+                    crate::adapters::fx::valid_fx_session_id(&id).map(ToString::to_string)
+                });
+                cwd = string_at(&value, &["workspace"]);
+                created_at = value.get("ts").and_then(Value::as_u64).map(u128::from);
+            }
+            Some("set") => match value.get("key").and_then(Value::as_str) {
+                Some("title") => {
+                    if let Some(title) = value
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        head_title = Some(title.to_string());
+                    }
+                }
+                Some("workspace") => {
+                    if let Some(workspace) = value
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        cwd = Some(workspace.to_string());
+                    }
+                }
+                _ => {}
+            },
+            Some("item") if value.get("type").and_then(Value::as_str) == Some("user") => {
+                has_user_turn = true;
+                if preview.is_none()
+                    && let Some(text) = value
+                        .get("data")
+                        .and_then(|data| data.get("text"))
+                        .and_then(Value::as_str)
+                {
+                    preview = prompt_preview(text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if !is_root || !has_user_turn {
+        return None;
+    }
+    let session_id = session_id.or_else(|| {
+        path.parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .and_then(crate::adapters::fx::valid_fx_session_id)
+            .map(ToString::to_string)
+    })?;
+    let mut file = reader.into_inner();
+    let (tail_title, tail_cwd) = latest_fx_tail_metadata_from_file(&mut file, metadata.len());
+    let cwd = tail_cwd.or(cwd)?;
+    let title = tail_title
+        .or(head_title)
+        .or_else(|| preview.clone())
+        .unwrap_or_else(|| "fx conversation".to_string());
+    let canonical_cwd = canonical_cwd_string(Path::new(&cwd));
+    Some(IndexedRecord {
+        path: path.display().to_string(),
+        mtime_ms: millis(metadata.modified().ok()),
+        size: metadata.len(),
+        adapter: "fx".to_string(),
+        session_id,
+        cwd,
+        canonical_cwd,
+        title: compact_preview(&title, 120),
+        preview,
+        created_at: created_at.or_else(|| metadata.created().ok().map(|v| millis(Some(v)))),
+    })
+}
+
+fn latest_fx_tail_metadata_from_file(
+    file: &mut File,
+    len: u64,
+) -> (Option<String>, Option<String>) {
+    let start = len.saturating_sub(MAX_TAIL_BYTES);
+    if file.seek(SeekFrom::Start(start)).is_err() {
+        return (None, None);
+    }
+    let mut bytes = Vec::new();
+    if file.take(MAX_TAIL_BYTES).read_to_end(&mut bytes).is_err() {
+        return (None, None);
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut latest_title = None;
+    let mut latest_workspace = None;
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if value.get("kind").and_then(Value::as_str) != Some("set") {
+            continue;
+        }
+        match value.get("key").and_then(Value::as_str) {
+            Some("title") => {
+                if let Some(title) = value
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    latest_title = Some(title.to_string());
+                }
+            }
+            Some("workspace") => {
+                if let Some(workspace) = value
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    latest_workspace = Some(workspace.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    (latest_title, latest_workspace)
 }
 
 fn parse_codex_record(path: &Path, metadata: &fs::Metadata) -> Option<IndexedRecord> {
@@ -1508,9 +1733,18 @@ mod tests {
 
     #[test]
     fn history_preview_removes_attachment_and_context_prefixes() {
-        let raw = format!("<image path=\"/tmp/{}\"></image> investigate the browser", "a".repeat(300));
-        assert_eq!(prompt_preview(&raw).as_deref(), Some("investigate the browser"));
-        assert_eq!(prompt_preview("<user_info>OS details</user_info> fix the icon").as_deref(), Some("fix the icon"));
+        let raw = format!(
+            "<image path=\"/tmp/{}\"></image> investigate the browser",
+            "a".repeat(300)
+        );
+        assert_eq!(
+            prompt_preview(&raw).as_deref(),
+            Some("investigate the browser")
+        );
+        assert_eq!(
+            prompt_preview("<user_info>OS details</user_info> fix the icon").as_deref(),
+            Some("fix the icon")
+        );
         assert_eq!(prompt_preview("<user_info>OS details</user_info>"), None);
     }
 
@@ -1542,7 +1776,10 @@ mod tests {
         );
         let meta = fs::metadata(&path).unwrap();
         let record = parse_codex_record(&path, &meta).unwrap();
-        assert_eq!(entry_id(&record.adapter, &record.session_id), "codex:sess-1");
+        assert_eq!(
+            entry_id(&record.adapter, &record.session_id),
+            "codex:sess-1"
+        );
         assert_eq!(record.title, "fix the bug");
     }
 
@@ -1796,5 +2033,65 @@ mod tests {
                 consumed: 5,
             }
         );
+    }
+
+    #[test]
+    fn parse_fx_record_indexes_root_sessions_and_uses_latest_title() {
+        let dir = std::env::temp_dir().join(format!(
+            "qmux-history-fx-test-{}-{}",
+            std::process::id(),
+            millis(Some(SystemTime::now()))
+        ));
+        let root_dir = dir.join("9oeLHZzk_fs5");
+        let child_dir = dir.join("ChildSub_123");
+        let empty_dir = dir.join("EmptySess_99");
+        fs::create_dir_all(&root_dir).unwrap();
+        fs::create_dir_all(&child_dir).unwrap();
+        fs::create_dir_all(&empty_dir).unwrap();
+
+        let root_log = root_dir.join("log.jsonl");
+        fs::write(
+            &root_log,
+            concat!(
+                r#"{"v":1,"seq":1,"ts":1700000000000,"kind":"session_created","id":"9oeLHZzk_fs5","workspace":"/tmp/project-a","role":"root","host":"app","crc":"00000000"}"#, "\n",
+                r#"{"v":1,"seq":2,"ts":1700000000100,"kind":"item","turn":1,"type":"user","data":{"text":"Add fx support","images":[],"work_id":null},"crc":"00000000"}"#, "\n",
+                r#"{"v":1,"seq":3,"ts":1700000000200,"kind":"set","key":"title","value":"Initial Title","crc":"00000000"}"#, "\n",
+                r#"{"v":1,"seq":4,"ts":1700000000300,"kind":"set","key":"title","value":"Renamed FX Session","crc":"00000000"}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let meta = fs::metadata(&root_log).unwrap();
+        let record = parse_fx_record(&root_log, &meta).expect("root fx session indexed");
+        assert_eq!(record.adapter, "fx");
+        assert_eq!(record.session_id, "9oeLHZzk_fs5");
+        assert_eq!(record.cwd, "/tmp/project-a");
+        assert_eq!(record.title, "Renamed FX Session");
+        assert_eq!(record.preview.as_deref(), Some("Add fx support"));
+        assert_eq!(record.created_at, Some(1700000000000));
+
+        // Child subagent sessions are excluded.
+        let child_log = child_dir.join("log.jsonl");
+        fs::write(
+            &child_log,
+            concat!(
+                r#"{"v":1,"seq":1,"ts":1700000000000,"kind":"session_created","id":"ChildSub_123","workspace":"/tmp/project-a","role":"child","host":"child","crc":"00000000"}"#, "\n",
+                r#"{"v":1,"seq":2,"ts":1700000000100,"kind":"item","turn":1,"type":"user","data":{"text":"subagent task","images":[]},"crc":"00000000"}"#, "\n",
+            ),
+        )
+        .unwrap();
+        let child_meta = fs::metadata(&child_log).unwrap();
+        assert!(parse_fx_record(&child_log, &child_meta).is_none());
+
+        // Empty sessions with no user turns are excluded.
+        let empty_log = empty_dir.join("log.jsonl");
+        fs::write(
+            &empty_log,
+            r#"{"v":1,"seq":1,"ts":1700000000000,"kind":"session_created","id":"EmptySess_99","workspace":"/tmp/project-a","role":"root","host":"app","crc":"00000000"}"#,
+        )
+        .unwrap();
+        let empty_meta = fs::metadata(&empty_log).unwrap();
+        assert!(parse_fx_record(&empty_log, &empty_meta).is_none());
+
+        let _ = fs::remove_dir_all(dir);
     }
 }

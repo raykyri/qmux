@@ -3525,6 +3525,8 @@ fn attach_remote_generation(
 fn scrub_inherited_qmux_context(command: &mut CommandBuilder) {
     const CONTEXT_KEYS: &[&str] = &[
         "OSC7577_TOKEN",
+        "HERDR_SOCKET_PATH",
+        "HERDR_PANE_ID",
         "QMUX_ENV",
         "QMUX_PANE_ID",
         "QMUX_AGENT_ID",
@@ -5627,6 +5629,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: std::path::PathBuf::new(),
@@ -5663,6 +5666,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: std::path::PathBuf::new(),

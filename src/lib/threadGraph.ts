@@ -294,6 +294,8 @@ export function adapterLabel(adapter: string) {
       return "Devin";
     case "antigravity":
       return "Antigravity";
+    case "fx":
+      return "fx";
     default:
       return "Agent";
   }

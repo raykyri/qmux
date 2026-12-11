@@ -281,6 +281,10 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             run_agent_exec("antigravity".to_string(), args.collect())?;
             Ok(true)
         }
+        "fx" => {
+            run_agent_exec("fx".to_string(), args.collect())?;
+            Ok(true)
+        }
         "mcp" => {
             mcp::run()?;
             Ok(true)

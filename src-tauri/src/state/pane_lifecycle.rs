@@ -198,6 +198,9 @@ impl AppState {
             })
         };
         self.revoke_pane_credentials(pane_id);
+        if let Some((agent_id, _, _)) = departing_agent.as_ref() {
+            self.clear_fx_agent_runtime_state(agent_id);
+        }
         for info in self.unregister_shell_agent_jobs_for_pane(pane_id) {
             crate::shell_jobs::emit_job_removed(self, &info);
         }

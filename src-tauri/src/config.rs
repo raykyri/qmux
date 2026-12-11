@@ -73,6 +73,8 @@ pub struct AdapterConfigs {
     pub devin: DevinAdapterConfig,
     #[serde(default)]
     pub antigravity: AntigravityAdapterConfig,
+    #[serde(default)]
+    pub fx: FxAdapterConfig,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -174,6 +176,13 @@ pub struct DevinAdapterConfig {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AntigravityAdapterConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FxAdapterConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<String>,
 }
@@ -553,6 +562,16 @@ impl QmuxConfig {
         )
     }
 
+    pub fn fx_binary(&self) -> String {
+        expand_binary(
+            self.adapters
+                .fx
+                .binary
+                .clone()
+                .unwrap_or_else(|| "fx".to_string()),
+        )
+    }
+
     fn read_config_file(path: &Path) -> Result<Self, String> {
         let raw = fs::read_to_string(path)
             .map_err(|err| format!("failed to read {}: {err}", path.display()))?;
@@ -611,6 +630,9 @@ impl QmuxConfig {
                 },
                 antigravity: AntigravityAdapterConfig {
                     binary: Some("agy".to_string()),
+                },
+                fx: FxAdapterConfig {
+                    binary: Some("fx".to_string()),
                 },
             },
             remotes: BTreeMap::new(),
@@ -1222,6 +1244,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(configured.antigravity_binary(), "/opt/bin/agy");
+    }
+
+    #[test]
+    fn fx_binary_defaults_and_can_be_configured() {
+        let default_config: QmuxConfig = serde_json::from_str(
+            r#"{
+              "workspaceRoot": ".qmux/workspaces",
+              "socketPath": ".qmux/run/qmux.sock"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(default_config.fx_binary(), "fx");
+
+        let configured: QmuxConfig = serde_json::from_str(
+            r#"{
+              "workspaceRoot": ".qmux/workspaces",
+              "socketPath": ".qmux/run/qmux.sock",
+              "adapters": {
+                "fx": {
+                  "binary": "/opt/bin/fx"
+                }
+              }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(configured.fx_binary(), "/opt/bin/fx");
     }
 
     #[test]

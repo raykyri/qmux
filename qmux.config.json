@@ -9,6 +9,7 @@
     "grok": { "binary": "grok" },
     "muse": { "binary": "muse" },
     "pi": { "binary": "pi" },
-    "cursor": { "binary": "cursor-agent" }
+    "cursor": { "binary": "cursor-agent" },
+    "fx": { "binary": "fx" }
   }
 }

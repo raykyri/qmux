@@ -324,7 +324,9 @@ impl GrokAdapter {
         {
             let transcript_path = grok_home()
                 .ok()
-                .and_then(|home| grok_session_transcript_path(&home, &cwd.display().to_string(), session_id))
+                .and_then(|home| {
+                    grok_session_transcript_path(&home, &cwd.display().to_string(), session_id)
+                })
                 .map(|path| path.display().to_string());
             let _ = state.mutate_agent(&agent.id, |live| {
                 live.session_id = Some(session_id.to_string());
@@ -2199,6 +2201,7 @@ mod tests {
                 cursor: Default::default(),
                 devin: Default::default(),
                 antigravity: Default::default(),
+                fx: Default::default(),
             },
             legacy_claude_binary: None,
             claude_plugin_dir: PathBuf::new(),
