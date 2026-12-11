@@ -8,6 +8,8 @@ pub mod grok;
 pub mod muse;
 pub mod opencode;
 pub mod pi;
+mod readiness;
+mod shell;
 
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -34,14 +36,13 @@ use grok::GrokAdapter;
 use muse::MuseAdapter;
 use opencode::OpencodeAdapter;
 use pi::PiAdapter;
-use serde::{Deserialize, Serialize};
+pub use readiness::AdapterMetadata;
+#[cfg(test)]
+use readiness::AdapterReadiness;
+use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::io::Read;
+use shell::ShellSession;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use claude::{PrepareShellClaudeLaunchRequest, SpawnClaudeRequest};
 
@@ -224,8 +225,7 @@ pub(crate) fn normalize_agent_model(raw: &str) -> Option<String> {
 
 /// Model declared on a Claude-native (or Grok Claude-compatible) transcript
 /// line: `message.model` on assistant records. Ignores other line types.
-pub(crate) fn model_from_claude_native_transcript_line(line: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+pub(crate) fn model_from_claude_native_transcript(value: &Value) -> Option<String> {
     let is_assistant = value.get("type").and_then(Value::as_str) == Some("assistant")
         || value
             .get("message")
@@ -238,13 +238,12 @@ pub(crate) fn model_from_claude_native_transcript_line(line: &str) -> Option<Str
     value
         .get("message")
         .and_then(|message| string_field(message, "model"))
-        .or_else(|| string_field(&value, "model"))
+        .or_else(|| string_field(value, "model"))
 }
 
 /// Model declared on a Codex-style rollout line (`turn_context`,
 /// `session_meta`, or `world_state` payload).
-pub(crate) fn model_from_codex_transcript_line(line: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+pub(crate) fn model_from_codex_transcript(value: &Value) -> Option<String> {
     let payload = value.get("payload")?;
     match value.get("type").and_then(Value::as_str)? {
         "turn_context" | "session_meta" => string_field(payload, "model"),
@@ -264,12 +263,12 @@ pub(crate) fn shell_cli_model(args: &[String]) -> Option<String> {
 /// Apply an explicit `--model` from shell args onto a resolved agent when it
 /// differs from the stored value (covers prepared/resumed agents that did not
 /// receive the model at mint time).
-pub(crate) fn apply_shell_cli_model(
+fn apply_shell_cli_model(
     state: &AppState,
     agent: AgentInfo,
-    args: &[String],
+    model: Option<String>,
 ) -> Result<AgentInfo, String> {
-    let Some(model) = shell_cli_model(args) else {
+    let Some(model) = model else {
         return Ok(agent);
     };
     if agent.model.as_deref() == Some(model.as_str()) {
@@ -470,18 +469,6 @@ fn native_session_selector_matches(agent: &AgentInfo, selector: &str, cwd: &str)
 /// Parse a single line from a Claude-style or Grok-native rollout transcript (the
 /// JSONL format used by Claude Code and by Grok Build's Claude-compatible sessions).
 /// This is used for the `transcript_path` that Grok reports via its SessionStart hook.
-pub(crate) fn parse_claude_native_transcript_line(
-    agent_id: &str,
-    source_index: usize,
-    line: &str,
-) -> Option<Turn> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
-    parse_claude_native_transcript_value(agent_id, source_index, &value)
-}
-
-/// As [`parse_claude_native_transcript_line`], but over an already-parsed value.
-/// Lets a caller that also inspects the same line for other shapes (the Grok
-/// adapter's synthetic-format fallback) parse the JSON once instead of per attempt.
 pub(crate) fn parse_claude_native_transcript_value(
     agent_id: &str,
     source_index: usize,
@@ -546,13 +533,6 @@ pub(crate) fn native_timestamp_ms(value: &Value) -> Option<i64> {
     }
 }
 
-pub(crate) fn parse_claude_native_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
-    parse_claude_native_lifecycle_value(&value)
-}
-
-/// As [`parse_claude_native_lifecycle_event`], but over an already-parsed value (see
-/// [`parse_claude_native_transcript_value`]).
 pub(crate) fn parse_claude_native_lifecycle_value(
     value: &Value,
 ) -> Option<TranscriptLifecycleEvent> {
@@ -737,6 +717,18 @@ pub struct WorkspaceObservation {
     pub observed_at_millis: Option<u128>,
 }
 
+/// Projections of one decoded JSONL record. A linear adapter omits `replay_when`
+/// so its tail can discard raw records immediately. Tree/rollback/streaming
+/// formats retain a window and re-resolve it only on the indicated records.
+#[derive(Clone, Copy, Default)]
+pub struct TranscriptParser {
+    pub turn: Option<fn(&str, usize, &Value) -> Option<Turn>>,
+    pub lifecycle: Option<fn(&Value) -> Option<TranscriptLifecycleEvent>>,
+    pub model: Option<fn(&Value) -> Option<String>>,
+    pub workspace: Option<fn(&Value) -> Option<WorkspaceObservation>>,
+    pub replay_when: Option<fn(&Value) -> bool>,
+}
+
 impl TranscriptLifecycleEvent {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -747,14 +739,28 @@ impl TranscriptLifecycleEvent {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ComposerPolicy {
-    pub ready_statuses: Vec<AgentStatus>,
-    pub queue_statuses: Vec<AgentStatus>,
-    pub steer_statuses: Vec<AgentStatus>,
+    pub ready_statuses: &'static [AgentStatus],
+    queue_statuses: &'static [AgentStatus],
+    steer_statuses: &'static [AgentStatus],
 }
 
 impl ComposerPolicy {
+    pub const STANDARD: Self = Self {
+        ready_statuses: &[
+            AgentStatus::AwaitingInput,
+            AgentStatus::Done,
+            AgentStatus::Idle,
+        ],
+        queue_statuses: &[
+            AgentStatus::Starting,
+            AgentStatus::Running,
+            AgentStatus::AwaitingPermission,
+        ],
+        steer_statuses: &[AgentStatus::Starting, AgentStatus::Running],
+    };
+
     pub fn can_send(&self, status: AgentStatus) -> bool {
         self.ready_statuses.contains(&status)
     }
@@ -789,15 +795,9 @@ pub trait AgentAdapter: Send + Sync {
         request: PrepareShellAgentLaunchRequest,
     ) -> Result<PreparedShellAgentLaunch, String>;
 
-    /// Gives an adapter the first chance to classify a wrapped shell command
-    /// as a utility invocation rather than an interactive agent. A returned
-    /// launch must set `supervised` to false and must not mutate workspace or
-    /// pane state. The default keeps every invocation on the normal supervised
-    /// path, preserving existing adapters' behavior.
-    fn prepare_shell_passthrough(
-        &self,
-        _request: &PrepareShellAgentLaunchRequest,
-    ) -> Result<Option<PreparedShellAgentLaunch>, String> {
+    /// Return the resolved binary for an unsupervised utility invocation.
+    /// The dispatcher forwards argv unchanged, without preparing an agent.
+    fn shell_passthrough_binary(&self, _args: &[String]) -> Result<Option<String>, String> {
         Ok(None)
     }
 
@@ -828,12 +828,7 @@ pub trait AgentAdapter: Send + Sync {
         notification: AdapterNotification,
     ) -> Result<AdapterNotificationOutcome, String>;
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn>;
+    fn transcript_parser(&self) -> TranscriptParser;
 
     fn resolve_transcript_turns(
         &self,
@@ -841,11 +836,15 @@ pub trait AgentAdapter: Send + Sync {
         source_index_offset: usize,
         lines: &[String],
     ) -> Vec<Turn> {
+        let Some(parse) = self.transcript_parser().turn else {
+            return Vec::new();
+        };
         lines
             .iter()
             .enumerate()
             .filter_map(|(index, line)| {
-                self.parse_transcript_line(agent_id, source_index_offset + index, line)
+                let value = serde_json::from_str(line).ok()?;
+                parse(agent_id, source_index_offset + index, &value)
             })
             .collect()
     }
@@ -863,35 +862,12 @@ pub trait AgentAdapter: Send + Sync {
         self.resolve_transcript_turns(agent_id, source_index_offset, lines)
     }
 
-    fn transcript_line_can_update_turn_status(&self, _line: &str) -> bool {
-        false
-    }
-
-    fn parse_transcript_lifecycle_event(&self, _line: &str) -> Option<TranscriptLifecycleEvent> {
-        None
-    }
-
-    /// Best-effort model id carried by a single transcript line, when the
-    /// adapter's native format records one (e.g. Claude `message.model` on
-    /// assistant turns). The transcript tailer uses this to fill in
-    /// `AgentInfo.model` for bare shell launches that never passed `--model`.
-    fn transcript_line_model(&self, _line: &str) -> Option<String> {
-        None
-    }
-
-    /// Display-only command cwd carried by a native transcript record. Only
-    /// adapters whose formats expose an authoritative cwd opt in; lifecycle
-    /// behavior continues to use the agent's qmux-owned launch workspace.
-    fn transcript_workspace_observation(&self, _line: &str) -> Option<WorkspaceObservation> {
-        None
-    }
-
     /// Writes a copy of `transcript_path` truncated to exclude `anchor` and
     /// everything after it, returning the new session's id. The copy lands
     /// beside the source so the CLI discovers it the same way it finds its own
     /// sessions — the id is the only handle a resume needs. Adapters that
     /// cannot be truncated safely keep this default and are reported as such by
-    /// `adapter_supports_fork_at_message`.
+    /// `supports_fork_at_message`.
     fn synthesize_truncated_session(
         &self,
         _transcript_path: &Path,
@@ -943,16 +919,49 @@ pub trait AgentAdapter: Send + Sync {
         Err(FORK_UNSUPPORTED_ERROR.to_string())
     }
 
-    fn composer_policy(&self) -> ComposerPolicy;
+    fn composer_policy(&self) -> ComposerPolicy {
+        ComposerPolicy::STANDARD
+    }
 }
 
+/// Ordered for the launcher. Only immutable configuration lives in the
+/// adapters; executable discovery and availability can change at runtime.
 pub struct AdapterRegistry {
     adapters: Vec<Box<dyn AgentAdapter>>,
+    local_commands: Vec<ShellCommandIntegration>,
+    remote_commands: Vec<ShellCommandIntegration>,
+    probes: readiness::ProbeCache,
 }
 
 impl AdapterRegistry {
-    pub fn new(adapters: Vec<Box<dyn AgentAdapter>>) -> Self {
-        Self { adapters }
+    pub fn new(config: &QmuxConfig) -> Self {
+        let adapters: Vec<Box<dyn AgentAdapter>> = vec![
+            Box::new(ClaudeAdapter::new(config)),
+            Box::new(CodexAdapter::new(config)),
+            Box::new(OpencodeAdapter::new(config)),
+            Box::new(GrokAdapter::new(config)),
+            Box::new(MuseAdapter::new(config)),
+            Box::new(PiAdapter::new(config)),
+            Box::new(CursorAdapter::new(config)),
+            Box::new(DevinAdapter::new(config)),
+            Box::new(AntigravityAdapter::new(config)),
+            Box::new(FxAdapter::new(config)),
+        ];
+        let mut local_commands = Vec::new();
+        let mut remote_commands = Vec::new();
+        for adapter in &adapters {
+            let commands = adapter.shell_commands();
+            if adapter.supports_remote() {
+                remote_commands.extend_from_slice(&commands);
+            }
+            local_commands.extend(commands);
+        }
+        Self {
+            adapters,
+            local_commands,
+            remote_commands,
+            probes: Default::default(),
+        }
     }
 
     pub fn get(&self, adapter_id: &str) -> Result<&dyn AgentAdapter, String> {
@@ -963,667 +972,21 @@ impl AdapterRegistry {
             .ok_or_else(|| format!("unknown agent adapter '{adapter_id}'"))
     }
 
-    pub fn shell_commands(&self, remote: bool) -> Vec<ShellCommandIntegration> {
-        self.adapters
-            .iter()
-            .filter(|adapter| !remote || adapter.supports_remote())
-            .flat_map(|adapter| adapter.shell_commands())
-            .collect()
-    }
-
-    pub fn metadata(&self) -> Vec<AdapterMetadata> {
-        self.adapters
-            .iter()
-            .map(|adapter| {
-                let configured_binary = adapter.configured_binary().to_string();
-                let resolved_binary =
-                    ensure_on_path(&configured_binary).map(|path| path.display().to_string());
-                let installed = resolved_binary.is_some();
-                let login_command = adapter_login_command(adapter.id(), &configured_binary);
-                AdapterMetadata {
-                    id: adapter.id().to_string(),
-                    label: adapter.display_name().to_string(),
-                    default: adapter.id() == "claude",
-                    supports_fork: adapter.supports_fork(),
-                    supports_research: adapter.supports_research(),
-                    supports_fork_at_message: adapter.supports_fork_at_message(),
-                    supports_remote: adapter.supports_remote(),
-                    configured_binary,
-                    resolved_binary,
-                    readiness: if installed {
-                        AdapterReadiness::Ready
-                    } else {
-                        AdapterReadiness::Missing
-                    },
-                    message: (!installed).then(|| {
-                        format!(
-                            "{} was not found. Install it or configure its binary path.",
-                            adapter.display_name()
-                        )
-                    }),
-                    research_readiness: if installed {
-                        AdapterReadiness::Ready
-                    } else {
-                        AdapterReadiness::Missing
-                    },
-                    version: None,
-                    auth: AdapterAuthState::Unknown,
-                    checked_at: None,
-                    login_command,
-                    install_url: adapter_install_url(adapter.id()).map(str::to_string),
-                    update_command: adapter_update_command(
-                        adapter.id(),
-                        adapter.configured_binary(),
-                    ),
-                    instance_id: format!("local:{}", adapter.id()),
-                    target: AdapterTargetMetadata::local(),
-                }
-            })
-            .collect()
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AdapterReadiness {
-    Ready,
-    Missing,
-    NeedsAuth,
-    UnsupportedVersion,
-    Error,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum AdapterAuthState {
-    Authenticated,
-    Unauthenticated,
-    Unknown,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdapterMetadata {
-    pub id: String,
-    pub label: String,
-    pub default: bool,
-    /// Whether the adapter has a native fork command for terminal-session
-    /// branching.
-    pub supports_fork: bool,
-    /// Whether the adapter can run and branch through the research harness.
-    pub supports_research: bool,
-    /// Whether the adapter can fork from a chosen message rather than the
-    /// session head. Gates the transcript's per-message fork action, which is
-    /// hidden rather than disabled for adapters without it.
-    pub supports_fork_at_message: bool,
-    pub supports_remote: bool,
-    /// Executable name/path from qmux.config.json after home expansion.
-    pub configured_binary: String,
-    /// Resolved executable used for launch, absent when it cannot be found.
-    pub resolved_binary: Option<String>,
-    pub readiness: AdapterReadiness,
-    pub message: Option<String>,
-    /// Headless Research can have stricter version/auth requirements than an
-    /// interactive terminal session.
-    pub research_readiness: AdapterReadiness,
-    pub version: Option<String>,
-    pub auth: AdapterAuthState,
-    pub checked_at: Option<u64>,
-    pub login_command: Option<String>,
-    pub install_url: Option<String>,
-    pub update_command: Option<String>,
-    /// Stable provider-instance identity. The first implementation has one
-    /// configured instance per adapter and target; the contract does not need
-    /// to change when account/home profiles are added later.
-    pub instance_id: String,
-    pub target: AdapterTargetMetadata,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdapterTargetMetadata {
-    pub kind: String,
-    pub id: Option<String>,
-    pub label: String,
-}
-
-impl AdapterTargetMetadata {
-    fn local() -> Self {
-        Self {
-            kind: "local".to_string(),
-            id: None,
-            label: "This Mac".to_string(),
-        }
-    }
-}
-
-struct ProbeOutput {
-    success: bool,
-    text: String,
-}
-
-fn adapter_version_args(adapter_id: &str) -> &'static [&'static str] {
-    match adapter_id {
-        "claude" => &["-v"],
-        _ => &["--version"],
-    }
-}
-
-fn adapter_auth_args(adapter_id: &str) -> Option<&'static [&'static str]> {
-    match adapter_id {
-        "claude" => Some(&["auth", "status", "--json"]),
-        "codex" => Some(&["login", "status"]),
-        "grok" => Some(&["auth", "status"]),
-        "fx" => Some(&["status", "--json"]),
-        _ => None,
-    }
-}
-
-fn adapter_login_command(adapter_id: &str, binary: &str) -> Option<String> {
-    let binary = shell_quote_arg(binary);
-    match adapter_id {
-        "claude" => Some(format!("{binary} auth login")),
-        "codex" | "grok" | "fx" => Some(format!("{binary} login")),
-        "opencode" => Some(format!("{binary} auth login")),
-        "cursor" => Some(format!("{binary} login")),
-        "devin" => Some(format!("{binary} auth login")),
-        "antigravity" => Some(binary),
-        _ => None,
-    }
-}
-
-fn adapter_install_url(adapter_id: &str) -> Option<&'static str> {
-    match adapter_id {
-        "claude" => Some("https://docs.anthropic.com/en/docs/claude-code/setup"),
-        "codex" => Some("https://developers.openai.com/codex/cli"),
-        "opencode" => Some("https://opencode.ai/docs/"),
-        "grok" => Some("https://docs.x.ai/docs/grok-code-fast-1"),
-        "pi" => Some("https://github.com/badlogic/pi-mono"),
-        "cursor" => Some("https://cursor.com/docs/cli/overview"),
-        "devin" => Some("https://docs.devin.ai/work-with-devin/devin-cli"),
-        "antigravity" => Some("https://antigravity.google/docs/cli/reference"),
-        "fx" => Some("https://fx.sh/docs/getting-started/installation"),
-        _ => None,
-    }
-}
-
-fn adapter_update_command(adapter_id: &str, binary: &str) -> Option<String> {
-    let binary = shell_quote_arg(binary);
-    match adapter_id {
-        "claude" => Some(format!("{binary} update")),
-        "codex" => Some("npm install -g @openai/codex@latest".to_string()),
-        "opencode" | "fx" => Some(format!("{binary} upgrade")),
-        "pi" => Some("npm install -g @mariozechner/pi-coding-agent@latest".to_string()),
-        _ => None,
-    }
-}
-
-fn run_adapter_probe(binary: &str, args: &[&str]) -> Result<ProbeOutput, String> {
-    let command = format!("{binary} {}", args.join(" "));
-    let mut process = Command::new(binary);
-    process.args(args);
-    run_adapter_probe_command(process, &command)
-}
-
-fn run_remote_adapter_probe(
-    host: &crate::host::Host,
-    binary: &str,
-    args: &[&str],
-) -> Result<ProbeOutput, String> {
-    let command = format!("{binary} {} on {}", args.join(" "), host.label());
-    let process = host.command(crate::host::RemoteCommand {
-        program: binary,
-        args: args.iter().map(|arg| (*arg).to_string()).collect(),
-        ..Default::default()
-    });
-    run_adapter_probe_command(process, &command)
-}
-
-fn run_remote_command_presence_probe(
-    host: &crate::host::Host,
-    program: &str,
-) -> Result<ProbeOutput, String> {
-    let command = format!("find {program} on {}", host.label());
-    let process = host.command(crate::host::RemoteCommand {
-        program: "sh",
-        args: vec![
-            "-c".to_string(),
-            "command -v \"$1\" >/dev/null 2>&1".to_string(),
-            "qmux-remote-probe".to_string(),
-            program.to_string(),
-        ],
-        ..Default::default()
-    });
-    run_adapter_probe_command(process, &command)
-}
-
-fn run_adapter_probe_command(mut process: Command, command: &str) -> Result<ProbeOutput, String> {
-    let mut child = process
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("failed to run `{command}`: {err}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| format!("`{command}` stdout was not piped"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| format!("`{command}` stderr was not piped"))?;
-    let stdout_reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stdout.take(64 * 1024).read_to_end(&mut bytes);
-        bytes
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = stderr.take(64 * 1024).read_to_end(&mut bytes);
-        bytes
-    });
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                return Err(format!("`{command}` timed out"));
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_reader.join();
-                let _ = stderr_reader.join();
-                return Err(format!("failed to wait for `{command}`: {err}"));
-            }
-        }
-    };
-    let mut bytes = stdout_reader.join().unwrap_or_default();
-    bytes.extend(stderr_reader.join().unwrap_or_default());
-    Ok(ProbeOutput {
-        success: status.success(),
-        text: String::from_utf8_lossy(&bytes).trim().to_string(),
-    })
-}
-
-fn first_probe_line(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| {
-            line.chars()
-                .filter(|character| !character.is_control())
-                .take(160)
-                .collect()
-        })
-}
-
-fn classify_auth(adapter_id: &str, output: &ProbeOutput) -> AdapterAuthState {
-    if adapter_id == "claude"
-        && let Ok(value) = serde_json::from_str::<Value>(&output.text)
-        && let Some(authenticated) = value
-            .get("loggedIn")
-            .or_else(|| value.get("authenticated"))
-            .and_then(Value::as_bool)
-    {
-        return if authenticated {
-            AdapterAuthState::Authenticated
+    pub fn shell_commands(&self, remote: bool) -> &[ShellCommandIntegration] {
+        if remote {
+            &self.remote_commands
         } else {
-            AdapterAuthState::Unauthenticated
-        };
-    }
-    if adapter_id == "fx" {
-        let parsed = serde_json::from_str::<Value>(&output.text)
-            .ok()
-            .or_else(|| {
-                output
-                    .text
-                    .lines()
-                    .find_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-            });
-        if let Some(value) = parsed
-            && let Some(auth) = value.get("auth").and_then(Value::as_str)
-        {
-            let trimmed = auth.trim();
-            if trimmed.eq_ignore_ascii_case("missing") || trimmed.is_empty() {
-                return AdapterAuthState::Unauthenticated;
-            }
-            return if output.success {
-                AdapterAuthState::Authenticated
-            } else {
-                AdapterAuthState::Unknown
-            };
+            &self.local_commands
         }
     }
-    let text = output.text.to_ascii_lowercase();
-    if text.contains("not logged in")
-        || text.contains("not authenticated")
-        || text.contains("unauthenticated")
-        || text.contains("login required")
-        || text.contains("no credentials")
-    {
-        return AdapterAuthState::Unauthenticated;
-    }
-    if output.success
-        && (text.contains("logged in")
-            || text.contains("authenticated")
-            || text.contains("authentication: valid"))
-    {
-        return AdapterAuthState::Authenticated;
-    }
-    AdapterAuthState::Unknown
-}
 
-fn probe_adapter_metadata(mut metadata: AdapterMetadata) -> AdapterMetadata {
-    metadata.checked_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| u64::try_from(duration.as_millis()).ok());
-    let Some(binary) = metadata.resolved_binary.clone() else {
-        return metadata;
-    };
-    let version_output = match run_adapter_probe(&binary, adapter_version_args(&metadata.id)) {
-        Ok(output) if output.success => output,
-        Ok(output) => {
-            metadata.readiness = AdapterReadiness::Error;
-            metadata.research_readiness = AdapterReadiness::Error;
-            metadata.message = Some(
-                first_probe_line(&output.text)
-                    .unwrap_or_else(|| format!("{} version check failed", metadata.label)),
-            );
-            return metadata;
-        }
-        Err(err) => {
-            metadata.readiness = AdapterReadiness::Error;
-            metadata.research_readiness = AdapterReadiness::Error;
-            metadata.message = Some(err);
-            return metadata;
-        }
-    };
-    metadata.version = first_probe_line(&version_output.text);
-    metadata.message = None;
-
-    if metadata.id == "claude"
-        && let Some(version) = crate::claude_sdk::parse_claude_version(&version_output.text)
-        && !version.meets_floor()
-    {
-        metadata.research_readiness = AdapterReadiness::UnsupportedVersion;
-        metadata.message = Some(format!(
-            "Claude Code {} can open a terminal, but Research requires 2.1.0 or newer.",
-            version.display()
-        ));
+    pub fn supports_fork(&self, id: &str) -> bool {
+        self.get(id).is_ok_and(AgentAdapter::supports_fork)
     }
 
-    if let Some(args) = adapter_auth_args(&metadata.id)
-        && let Ok(output) = run_adapter_probe(&binary, args)
-    {
-        metadata.auth = classify_auth(&metadata.id, &output);
-        if metadata.auth == AdapterAuthState::Unauthenticated {
-            metadata.readiness = AdapterReadiness::NeedsAuth;
-            metadata.research_readiness = AdapterReadiness::NeedsAuth;
-            metadata.message = metadata.login_command.as_ref().map(|command| {
-                format!(
-                    "{} is not signed in. Run `{command}` and check again.",
-                    metadata.label
-                )
-            });
-        }
+    pub fn supports_research(&self, id: &str) -> bool {
+        self.get(id).is_ok_and(AgentAdapter::supports_research)
     }
-    metadata
-}
-
-fn probe_remote_adapter_metadata(
-    mut metadata: AdapterMetadata,
-    host: &crate::host::Host,
-) -> AdapterMetadata {
-    metadata.checked_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| u64::try_from(duration.as_millis()).ok());
-    let binary = metadata.configured_binary.trim().to_string();
-    if binary.is_empty() {
-        metadata.resolved_binary = None;
-        metadata.readiness = AdapterReadiness::Missing;
-        metadata.research_readiness = AdapterReadiness::Error;
-        metadata.message = Some(format!(
-            "{} has no binary configured for {}.",
-            metadata.label,
-            host.label()
-        ));
-        return metadata;
-    }
-    metadata.resolved_binary = Some(binary.clone());
-    metadata.readiness = AdapterReadiness::Ready;
-    // This increment supports interactive remote terminals. Research still
-    // launches through a local SDK/transcript path and must not be advertised
-    // merely because the remote CLI itself is installed.
-    metadata.research_readiness = AdapterReadiness::Error;
-    metadata.message = Some("Remote terminal ready; Research remains local-only.".to_string());
-
-    let version_output =
-        match run_remote_adapter_probe(host, &binary, adapter_version_args(&metadata.id)) {
-            Ok(output) if output.success => output,
-            Ok(output) => {
-                metadata.readiness = AdapterReadiness::Error;
-                metadata.message = Some(first_probe_line(&output.text).unwrap_or_else(|| {
-                    format!(
-                        "{} version check failed on {}",
-                        metadata.label,
-                        host.label()
-                    )
-                }));
-                return metadata;
-            }
-            Err(err) => {
-                metadata.readiness = AdapterReadiness::Error;
-                metadata.message = Some(err);
-                return metadata;
-            }
-        };
-    metadata.version = first_probe_line(&version_output.text);
-
-    if let Some(args) = adapter_auth_args(&metadata.id)
-        && let Ok(output) = run_remote_adapter_probe(host, &binary, args)
-    {
-        metadata.auth = classify_auth(&metadata.id, &output);
-        if metadata.auth == AdapterAuthState::Unauthenticated {
-            metadata.readiness = AdapterReadiness::NeedsAuth;
-            metadata.message = metadata.login_command.as_ref().map(|command| {
-                format!(
-                    "{} is not signed in on {}. Run `{command}` in a remote shell and check again.",
-                    metadata.label,
-                    host.label()
-                )
-            });
-        }
-    }
-    metadata
-}
-
-/// Runs provider probes concurrently so one slow CLI consumes only its own
-/// timeout rather than serially delaying every status card and launcher.
-struct AdapterProbeCacheEntry {
-    stored_at: Instant,
-    metadata: Vec<AdapterMetadata>,
-}
-
-static ADAPTER_PROBE_CACHE: OnceLock<Mutex<HashMap<String, AdapterProbeCacheEntry>>> =
-    OnceLock::new();
-const ADAPTER_PROBE_CACHE_TTL: Duration = Duration::from_secs(30);
-
-fn adapter_probe_cache() -> &'static Mutex<HashMap<String, AdapterProbeCacheEntry>> {
-    ADAPTER_PROBE_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn adapter_probe_cache_key(metadata: &[AdapterMetadata], remote_id: Option<&str>) -> String {
-    let target = remote_id.unwrap_or("local");
-    format!(
-        "{target}\n{}",
-        metadata
-            .iter()
-            .map(|adapter| format!("{}={}", adapter.id, adapter.configured_binary))
-            .collect::<Vec<_>>()
-            .join("\n")
-    )
-}
-
-fn cached_adapter_metadata(key: &str) -> Option<Vec<AdapterMetadata>> {
-    let cache = adapter_probe_cache().lock().ok()?;
-    let entry = cache.get(key)?;
-    (entry.stored_at.elapsed() <= ADAPTER_PROBE_CACHE_TTL).then(|| entry.metadata.clone())
-}
-
-pub fn probe_adapter_metadata_for_config(
-    config: &QmuxConfig,
-    remote_target: Option<&crate::workspace::RemoteRef>,
-    force: bool,
-) -> Result<Vec<AdapterMetadata>, String> {
-    let mut base = adapter_registry(config).metadata();
-    let remote_cache_target = remote_target.map(|remote| format!("{}@{}", remote.id, remote.host));
-    let key = adapter_probe_cache_key(&base, remote_cache_target.as_deref());
-    if !force && let Some(metadata) = cached_adapter_metadata(&key) {
-        return Ok(metadata);
-    }
-
-    let metadata: Vec<AdapterMetadata> = if let Some(remote) = remote_target {
-        let remote_id = remote.id.as_str();
-        let remote_label = remote.label.as_str();
-        let checked_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .and_then(|duration| u64::try_from(duration.as_millis()).ok());
-        for adapter in &mut base {
-            adapter.target = AdapterTargetMetadata {
-                kind: "remote".to_string(),
-                id: Some(remote_id.to_string()),
-                label: remote_label.to_string(),
-            };
-            adapter.instance_id = format!("remote:{remote_id}:{}", adapter.id);
-            adapter.checked_at = checked_at;
-            if !adapter.supports_remote {
-                adapter.readiness = AdapterReadiness::Error;
-                adapter.research_readiness = AdapterReadiness::Error;
-                adapter.message = Some(format!(
-                    "{} cannot run on remote '{}' yet; its integration currently requires local paths and hooks.",
-                    adapter.label, remote_label
-                ));
-            } else {
-                // Establish a remote-safe fallback before the probe thread is
-                // spawned. If that worker panics, never leak the registry's
-                // local PATH/auth result into a remote launcher.
-                adapter.resolved_binary = None;
-                adapter.readiness = AdapterReadiness::Error;
-                adapter.research_readiness = AdapterReadiness::Error;
-                adapter.message = Some(format!(
-                    "Could not verify {} on remote '{}'.",
-                    adapter.label, remote_label
-                ));
-            }
-        }
-        // Probe the group's snapshotted binding, not the current saved-remote
-        // entry. Editing or removing a config entry must never silently move or
-        // disable an existing workspace that still points at its original host.
-        let host = crate::host::for_group(Some(remote));
-        let qmux_cli_error = host
-            .remote()
-            .map(|target| target.qmux_cli.as_str())
-            .and_then(|qmux_cli| match run_remote_command_presence_probe(&host, qmux_cli) {
-                Ok(output) if output.success => None,
-                Ok(_) => Some(format!(
-                    "Remote '{}' does not provide the configured qmuxCli '{}'; install qmux-cli there or update the remote configuration.",
-                    remote_label, qmux_cli
-                )),
-                Err(err) => Some(err),
-            });
-        let handles = base
-            .into_iter()
-            .map(|metadata| {
-                if !metadata.supports_remote {
-                    return (metadata, None);
-                }
-                if let Some(err) = qmux_cli_error.as_ref() {
-                    let mut metadata = metadata;
-                    metadata.message = Some(err.clone());
-                    return (metadata, None);
-                }
-                let fallback = metadata.clone();
-                let host = host.clone();
-                let handle =
-                    std::thread::spawn(move || probe_remote_adapter_metadata(metadata, &host));
-                (fallback, Some(handle))
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|(fallback, handle)| {
-                handle
-                    .and_then(|handle| handle.join().ok())
-                    .unwrap_or(fallback)
-            })
-            .collect()
-    } else {
-        let handles = base
-            .into_iter()
-            .map(|metadata| {
-                let fallback = metadata.clone();
-                let handle = std::thread::spawn(move || probe_adapter_metadata(metadata));
-                (fallback, handle)
-            })
-            .collect::<Vec<_>>();
-        handles
-            .into_iter()
-            .map(|(fallback, handle)| handle.join().unwrap_or(fallback))
-            .collect()
-    };
-    if let Ok(mut cache) = adapter_probe_cache().lock() {
-        cache.insert(
-            key,
-            AdapterProbeCacheEntry {
-                stored_at: Instant::now(),
-                metadata: metadata.clone(),
-            },
-        );
-    }
-    Ok(metadata)
-}
-
-pub fn ensure_adapter_ready_for_research(
-    config: &QmuxConfig,
-    adapter_id: &str,
-) -> Result<AdapterMetadata, String> {
-    let metadata = probe_adapter_metadata_for_config(config, None, false)?
-        .into_iter()
-        .find(|metadata| metadata.id == adapter_id)
-        .ok_or_else(|| format!("unknown agent adapter '{adapter_id}'"))?;
-    if metadata.research_readiness == AdapterReadiness::Ready {
-        Ok(metadata)
-    } else {
-        Err(metadata
-            .message
-            .clone()
-            .unwrap_or_else(|| format!("{} is not ready to run Research.", metadata.label)))
-    }
-}
-
-pub fn adapter_registry(config: &QmuxConfig) -> AdapterRegistry {
-    AdapterRegistry::new(vec![
-        Box::new(ClaudeAdapter::new(config)),
-        Box::new(CodexAdapter::new(config)),
-        Box::new(OpencodeAdapter::new(config)),
-        Box::new(GrokAdapter::new(config)),
-        Box::new(MuseAdapter::new(config)),
-        Box::new(PiAdapter::new(config)),
-        Box::new(CursorAdapter::new(config)),
-        Box::new(DevinAdapter::new(config)),
-        Box::new(AntigravityAdapter::new(config)),
-        Box::new(FxAdapter::new(config)),
-    ])
 }
 
 pub(crate) fn ensure_on_path(binary: &str) -> Option<PathBuf> {
@@ -1636,7 +999,8 @@ pub(crate) fn ensure_on_path(binary: &str) -> Option<PathBuf> {
 }
 
 pub fn agent_spawn(state: &AppState, request: SpawnAgentRequest) -> Result<PaneInfo, String> {
-    adapter_registry(state.config())
+    state
+        .adapters()
         .get(&request.adapter_id)?
         .launch(state, request)
 }
@@ -1681,7 +1045,7 @@ fn fork_agent_in_shell(
     if !use_worktree && worktree_name.is_some() {
         return Err("a worktree name requires a worktree fork".to_string());
     }
-    let registry = adapter_registry(state.config());
+    let registry = state.adapters();
     let adapter = registry
         .get(&source.adapter)
         .map_err(|_| FORK_UNSUPPORTED_ERROR.to_string())?;
@@ -1808,34 +1172,6 @@ fn fork_agent_in_shell(
     finish_fork_spawn(state, source, pane, agent)
 }
 
-/// Adapters with a native fork command. Owns the fork-eligibility check (and its
-/// error message) for both the dispatch below and the queue engine's fail-fast
-/// validation, so a new forkable adapter is added in one place.
-pub fn adapter_supports_fork(config: &QmuxConfig, adapter_id: &str) -> bool {
-    adapter_registry(config)
-        .get(adapter_id)
-        .is_ok_and(|adapter| adapter.supports_fork())
-}
-
-pub fn adapter_supports_research(config: &QmuxConfig, adapter_id: &str) -> bool {
-    adapter_registry(config)
-        .get(adapter_id)
-        .is_ok_and(|adapter| adapter.supports_research())
-}
-
-/// Adapters that can fork from a chosen message rather than the session head.
-/// Neither CLI has a flag for this — `claude --fork-session` and `codex fork`
-/// both branch at the head — so the adapter synthesizes a truncated copy of the
-/// native transcript and resumes that instead. Only adapters whose transcript
-/// format we can safely truncate qualify; the rest inherit the trait's default
-/// `Err` and are filtered out of the UI by `supports_fork_at_message`.
-#[cfg(test)]
-pub fn adapter_supports_fork_at_message(config: &QmuxConfig, adapter_id: &str) -> bool {
-    adapter_registry(config)
-        .get(adapter_id)
-        .is_ok_and(|adapter| adapter.supports_fork_at_message())
-}
-
 /// Identifies the message a fork branches from. Carries every anchor the
 /// frontend already has on `Turn` because the adapters key off different ones:
 /// Claude walks the `parentUuid` chain, Codex cuts positionally on the line
@@ -1892,31 +1228,6 @@ pub(crate) fn new_uuid_v4() -> Result<String, String> {
     ))
 }
 
-/// The adapter used when research must launch a run without an explicit
-/// choice — a follow-up on a document, which has no adapter of its own. The
-/// default adapter when it can fork (the new run's own follow-ups branch from
-/// its session), else the first fork-capable adapter. The frontend mirrors
-/// this preference to resolve adapter-specific composer affordances.
-pub fn default_fork_adapter(config: &QmuxConfig) -> Result<String, String> {
-    let base = adapter_registry(config).metadata();
-    let key = adapter_probe_cache_key(&base, None);
-    let metadata = cached_adapter_metadata(&key).unwrap_or(base);
-    metadata
-        .iter()
-        .find(|adapter| {
-            adapter.default
-                && adapter.supports_research
-                && adapter.research_readiness == AdapterReadiness::Ready
-        })
-        .or_else(|| {
-            metadata.iter().find(|adapter| {
-                adapter.supports_research && adapter.research_readiness == AdapterReadiness::Ready
-            })
-        })
-        .map(|adapter| adapter.id.clone())
-        .ok_or_else(|| "no installed agent supports research follow-ups".to_string())
-}
-
 pub const FORK_UNSUPPORTED_ERROR: &str = "Fork is not supported for this agent adapter";
 
 /// Forks directly into a dedicated agent pane. Research runs use this path so
@@ -1949,7 +1260,8 @@ fn fork_agent_source_with_placement(
             None
         }
     };
-    let (pane, agent) = adapter_registry(state.config())
+    let (pane, agent) = state
+        .adapters()
         .get(&source.adapter)
         .map_err(|_| FORK_UNSUPPORTED_ERROR.to_string())?
         .fork_pane(state, source, use_worktree, prompt)?;
@@ -2010,27 +1322,25 @@ pub fn spawn_sibling_agent_session(
     source: &AgentInfo,
     prompt: &str,
 ) -> Result<PaneInfo, String> {
-    let pane = adapter_registry(state.config())
-        .get(&source.adapter)?
-        .launch(
-            state,
-            SpawnAgentRequest {
-                adapter_id: source.adapter.clone(),
-                prompt: prompt.to_string(),
-                group_id: Some(source.group_id.clone()),
-                // Run in the source's directory (no worktree), like an in-place fork.
-                base_repo: Some(source.worktree_dir.clone()),
-                base_ref: Some("HEAD".to_string()),
-                cwd: None,
-                model: source.model.clone(),
-                initial_size: None,
-                use_worktree: Some(false),
-                options: Value::Null,
-                parent_id: Some(source.id.clone()),
-                resume_session_id: None,
-                fork_session: false,
-            },
-        )?;
+    let pane = state.adapters().get(&source.adapter)?.launch(
+        state,
+        SpawnAgentRequest {
+            adapter_id: source.adapter.clone(),
+            prompt: prompt.to_string(),
+            group_id: Some(source.group_id.clone()),
+            // Run in the source's directory (no worktree), like an in-place fork.
+            base_repo: Some(source.worktree_dir.clone()),
+            base_ref: Some("HEAD".to_string()),
+            cwd: None,
+            model: source.model.clone(),
+            initial_size: None,
+            use_worktree: Some(false),
+            options: Value::Null,
+            parent_id: Some(source.id.clone()),
+            resume_session_id: None,
+            fork_session: false,
+        },
+    )?;
     if let Some(source_pane) = source.pane_id.as_deref() {
         // Best-effort, like fork placement above: the session has already
         // spawned, and a source pane closed in the meantime must not turn a
@@ -2056,35 +1366,27 @@ pub fn agent_prepare_shell_launch(
     state: &AppState,
     request: PrepareShellAgentLaunchRequest,
 ) -> Result<PreparedShellAgentLaunch, String> {
+    let adapter = state.adapters().get(&request.adapter_id)?;
+    // Existing remote shells may still have wrappers for local-only adapters.
+    // Let the remote CLI resolve and run their configured binary directly,
+    // before adapter preparation can inspect local paths or install hooks.
+    if !adapter.supports_remote() && state.pane_is_remote(&request.pane_id)? == Some(true) {
+        return Ok(request.passthrough(adapter.configured_binary().to_owned()));
+    }
+    if let Some(binary) = adapter.shell_passthrough_binary(&request.args)? {
+        if !Path::new(&request.cwd).is_dir() {
+            return Err(format!(
+                "{} working directory {} does not exist",
+                adapter.display_name(),
+                request.cwd
+            ));
+        }
+        return Ok(request.passthrough(binary));
+    }
     let shell_job_id = request.shell_job_id.clone();
     let supervisor_pid = request.supervisor_pid;
     let pane_id = request.pane_id.clone();
     let prepared_agent_id = request.prepared_agent_id.clone();
-    let registry = adapter_registry(state.config());
-    let adapter = registry.get(&request.adapter_id)?;
-    // Existing remote shells may still have wrappers for local-only adapters.
-    // Let the remote CLI resolve and run their configured binary directly,
-    // before adapter preparation can inspect local paths or install hooks.
-    if !adapter.supports_remote()
-        && state
-            .list_panes()?
-            .iter()
-            .any(|pane| pane.id == request.pane_id && pane.remote_session.is_some())
-    {
-        return Ok(PreparedShellAgentLaunch {
-            binary: adapter.configured_binary().to_string(),
-            cwd: request.cwd,
-            args: request.args,
-            envs: Vec::new(),
-            supervised: false,
-        });
-    }
-    if let Some(passthrough) = adapter.prepare_shell_passthrough(&request)? {
-        if passthrough.supervised {
-            return Err("adapter shell passthrough was incorrectly marked supervised".to_string());
-        }
-        return Ok(passthrough);
-    }
     let prepared = match adapter.prepare_shell_launch(state, request) {
         Ok(prepared) => prepared,
         Err(err) => {
@@ -2131,9 +1433,7 @@ pub fn agent_composer_policy(
     state: &AppState,
     agent: &AgentInfo,
 ) -> Result<ComposerPolicy, String> {
-    Ok(adapter_registry(state.config())
-        .get(&agent.adapter)?
-        .composer_policy())
+    Ok(state.adapters().get(&agent.adapter)?.composer_policy())
 }
 
 pub fn ingest_adapter_notification(
@@ -2141,7 +1441,8 @@ pub fn ingest_adapter_notification(
     notification: AdapterNotification,
 ) -> Result<AdapterNotificationOutcome, String> {
     let adapter_id = notification_adapter_id(state, &notification)?;
-    adapter_registry(state.config())
+    state
+        .adapters()
         .get(&adapter_id)?
         .ingest_notification(state, notification)
 }
@@ -2243,8 +1544,27 @@ mod tests {
     }
 
     #[test]
+    fn offline_ui_catalog_matches_registered_adapters() {
+        let catalog: serde_json::Map<String, Value> =
+            serde_json::from_str(include_str!("../../../src/adapters/catalog.json")).unwrap();
+        let registry = AdapterRegistry::new(&test_config());
+        assert_eq!(catalog.len(), registry.adapters.len());
+        for (id, entry) in catalog {
+            let adapter = registry.get(&id).unwrap();
+            assert_eq!(entry["label"], adapter.display_name(), "{id}");
+            let fork = match (adapter.supports_fork(), adapter.supports_fork_at_message()) {
+                (true, true) => "message",
+                (true, false) => "session",
+                (false, false) => "none",
+                (false, true) => panic!("{id} declares message forks but not session forks"),
+            };
+            assert_eq!(entry["fork"], fork, "{id}");
+        }
+    }
+
+    #[test]
     fn registry_rejects_unknown_adapter() {
-        let registry = adapter_registry(&test_config());
+        let registry = AdapterRegistry::new(&test_config());
 
         let err = match registry.get("missing") {
             Ok(_) => panic!("missing adapter should be rejected"),
@@ -2256,7 +1576,7 @@ mod tests {
 
     #[test]
     fn runtime_metadata_marks_claude_as_default() {
-        let registry = adapter_registry(&test_config());
+        let registry = AdapterRegistry::new(&test_config());
 
         let metadata = registry.metadata();
         assert_eq!(metadata.len(), 10);
@@ -2313,27 +1633,31 @@ mod tests {
                 .iter()
                 .all(|adapter| adapter.target.kind == "local")
         );
-        let config = test_config();
-        assert!(!adapter_supports_fork(&config, "cursor"));
-        assert!(!adapter_supports_fork_at_message(&config, "cursor"));
-        assert!(adapter_supports_fork(&config, "grok"));
-        assert!(adapter_supports_fork(&config, "opencode"));
-        assert!(adapter_supports_fork(&config, "pi"));
-        assert!(adapter_supports_research(&config, "claude"));
-        assert!(adapter_supports_research(&config, "codex"));
-        assert!(adapter_supports_research(&config, "grok"));
-        assert!(!adapter_supports_research(&config, "opencode"));
-        assert!(!adapter_supports_research(&config, "pi"));
-        assert!(!adapter_supports_research(&config, "antigravity"));
-        assert!(adapter_supports_fork_at_message(&config, "pi"));
+        assert!(!registry.supports_fork("cursor"));
+        assert!(!registry.get("cursor").unwrap().supports_fork_at_message());
+        assert!(registry.supports_fork("grok"));
+        assert!(registry.supports_fork("opencode"));
+        assert!(registry.supports_fork("pi"));
+        assert!(registry.supports_research("claude"));
+        assert!(registry.supports_research("codex"));
+        assert!(registry.supports_research("grok"));
+        assert!(!registry.supports_research("opencode"));
+        assert!(!registry.supports_research("pi"));
+        assert!(!registry.supports_research("antigravity"));
+        assert!(registry.get("pi").unwrap().supports_fork_at_message());
         // Muse has no fork command either — no `--fork-session` flag and no
         // `fork` subcommand — so branching a session is not offered.
-        assert!(!adapter_supports_fork(&config, "muse"));
-        assert!(!adapter_supports_fork_at_message(&config, "muse"));
-        assert!(!adapter_supports_fork(&config, "devin"));
-        assert!(!adapter_supports_fork_at_message(&config, "devin"));
-        assert!(!adapter_supports_fork(&config, "antigravity"));
-        assert!(!adapter_supports_fork_at_message(&config, "antigravity"));
+        assert!(!registry.supports_fork("muse"));
+        assert!(!registry.get("muse").unwrap().supports_fork_at_message());
+        assert!(!registry.supports_fork("devin"));
+        assert!(!registry.get("devin").unwrap().supports_fork_at_message());
+        assert!(!registry.supports_fork("antigravity"));
+        assert!(
+            !registry
+                .get("antigravity")
+                .unwrap()
+                .supports_fork_at_message()
+        );
     }
 
     #[test]
@@ -2342,7 +1666,7 @@ mod tests {
         config.adapters.claude.binary =
             Some("/definitely/missing/qmux-test-provider-binary".to_string());
 
-        let metadata = adapter_registry(&config).metadata();
+        let metadata = AdapterRegistry::new(&config).metadata();
         let claude = metadata
             .iter()
             .find(|adapter| adapter.id == "claude")
@@ -2362,58 +1686,6 @@ mod tests {
     }
 
     #[test]
-    fn auth_probe_requires_definitive_status_evidence() {
-        assert_eq!(
-            classify_auth(
-                "claude",
-                &ProbeOutput {
-                    success: true,
-                    text: r#"{"loggedIn":true}"#.to_string(),
-                },
-            ),
-            AdapterAuthState::Authenticated
-        );
-        assert_eq!(
-            classify_auth(
-                "codex",
-                &ProbeOutput {
-                    success: false,
-                    text: "Not logged in".to_string(),
-                },
-            ),
-            AdapterAuthState::Unauthenticated
-        );
-        // Custom providers and older CLIs can reject the probe command even
-        // while their environment credentials work. Do not turn ambiguity
-        // into a false sign-out gate.
-        assert_eq!(
-            classify_auth(
-                "grok",
-                &ProbeOutput {
-                    success: false,
-                    text: "unknown command: auth".to_string(),
-                },
-            ),
-            AdapterAuthState::Unknown
-        );
-    }
-
-    #[test]
-    fn remote_prerequisite_probe_treats_the_program_as_one_opaque_argument() {
-        let host = crate::host::Host::Local;
-        assert!(
-            run_remote_command_presence_probe(&host, "/bin/sh")
-                .unwrap()
-                .success
-        );
-        assert!(
-            !run_remote_command_presence_probe(&host, "/definitely missing/qmux-cli")
-                .unwrap()
-                .success
-        );
-    }
-
-    #[test]
     fn remote_probe_never_reuses_local_provider_readiness() {
         let config = test_config();
         let remote = crate::config::SavedRemote {
@@ -2425,8 +1697,7 @@ mod tests {
         }
         .to_ref("build-host");
 
-        let metadata = probe_adapter_metadata_for_config(&config, Some(&remote), true)
-            .expect("remote metadata");
+        let metadata = AdapterRegistry::new(&config).probe(Some(&remote), true);
         assert_eq!(metadata.len(), 10);
         assert!(metadata.iter().all(|adapter| {
             adapter.target.kind == "remote" && adapter.target.id.as_deref() == Some("build-host")
@@ -2461,7 +1732,7 @@ mod tests {
 
     #[test]
     fn remote_shell_wrappers_only_include_supported_adapters() {
-        let registry = adapter_registry(&test_config());
+        let registry = AdapterRegistry::new(&test_config());
         let local = registry.shell_commands(false);
         let remote = registry.shell_commands(true);
         for adapter in &registry.adapters {
@@ -2517,7 +1788,7 @@ mod tests {
                 cwd_observation_seq: 0,
             })
             .unwrap();
-        let registry = adapter_registry(state.config());
+        let registry = state.adapters();
         for adapter in registry
             .adapters
             .iter()
@@ -2817,15 +2088,20 @@ mod tests {
     fn claude_native_transcript_line_exposes_assistant_model() {
         let assistant = r#"{"type":"assistant","message":{"role":"assistant","model":"claude-fable-5","content":[{"type":"text","text":"hi"}]}}"#;
         assert_eq!(
-            model_from_claude_native_transcript_line(assistant).as_deref(),
+            model_from_claude_native_transcript(&serde_json::from_str(assistant).unwrap())
+                .as_deref(),
             Some("claude-fable-5")
         );
         let user =
             r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}"#;
-        assert_eq!(model_from_claude_native_transcript_line(user), None);
+        assert_eq!(
+            model_from_claude_native_transcript(&serde_json::from_str(user).unwrap()),
+            None
+        );
         let synthetic = r#"{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[]}}"#;
         assert_eq!(
-            model_from_claude_native_transcript_line(synthetic).as_deref(),
+            model_from_claude_native_transcript(&serde_json::from_str(synthetic).unwrap())
+                .as_deref(),
             Some("<synthetic>")
         );
     }
@@ -2835,16 +2111,19 @@ mod tests {
         let turn_context =
             r#"{"type":"turn_context","payload":{"model":"gpt-5.6-sol","turn_id":"t1"}}"#;
         assert_eq!(
-            model_from_codex_transcript_line(turn_context).as_deref(),
+            model_from_codex_transcript(&serde_json::from_str(turn_context).unwrap()).as_deref(),
             Some("gpt-5.6-sol")
         );
         let world = r#"{"type":"world_state","payload":{"state":{"model":"gpt-5.4"}}}"#;
         assert_eq!(
-            model_from_codex_transcript_line(world).as_deref(),
+            model_from_codex_transcript(&serde_json::from_str(world).unwrap()).as_deref(),
             Some("gpt-5.4")
         );
         let other = r#"{"type":"event_msg","payload":{"type":"task_started"}}"#;
-        assert_eq!(model_from_codex_transcript_line(other), None);
+        assert_eq!(
+            model_from_codex_transcript(&serde_json::from_str(other).unwrap()),
+            None
+        );
     }
 
     #[test]

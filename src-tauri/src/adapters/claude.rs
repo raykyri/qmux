@@ -1,11 +1,9 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy,
-    FORK_AT_MESSAGE_EMPTY_ERROR, LaunchEnv, MessageAnchor, PrepareShellAgentLaunchRequest,
-    PreparedShellAgentLaunch, ShellCommandIntegration, SpawnAgentRequest, TranscriptLifecycleEvent,
-    WorkspaceObservation, apply_shell_cli_model, ensure_on_path,
-    model_from_claude_native_transcript_line, new_uuid_v4, parse_transcript_records,
-    prepared_shell_agent, record_shell_fork_lineage, record_shell_session_lineage,
-    reusable_session_agent, shell_cli_model, shell_quote_arg, shell_quote_path,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, FORK_AT_MESSAGE_EMPTY_ERROR,
+    LaunchEnv, MessageAnchor, PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch,
+    ShellCommandIntegration, ShellSession, SpawnAgentRequest, TranscriptParser,
+    WorkspaceObservation, ensure_on_path, model_from_claude_native_transcript, new_uuid_v4,
+    parse_transcript_records, record_shell_fork_lineage, shell_quote_arg, shell_quote_path,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -27,8 +25,7 @@ use crate::turn_queue::{
 };
 use crate::workspace::{
     ActiveWorkspaceSource, AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane,
-    mark_agent_failed, mark_agent_spawn_failed, prepare_agent_workspace,
-    prepare_agent_workspace_with_parent,
+    mark_agent_failed, mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -215,25 +212,14 @@ impl AgentAdapter for ClaudeAdapter {
         self.ingest_hook_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
-    }
-
-    fn parse_transcript_lifecycle_event(&self, line: &str) -> Option<TranscriptLifecycleEvent> {
-        parse_transcript_lifecycle_event(line)
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        model_from_claude_native_transcript_line(line)
-    }
-
-    fn transcript_workspace_observation(&self, line: &str) -> Option<WorkspaceObservation> {
-        claude_workspace_observation(line)
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(super::parse_claude_native_transcript_value),
+            lifecycle: Some(super::parse_claude_native_lifecycle_value),
+            model: Some(model_from_claude_native_transcript),
+            workspace: Some(claude_workspace_observation),
+            replay_when: Some(claude_record_requires_replay),
+        }
     }
 
     fn resolve_transcript_turns(
@@ -243,10 +229,6 @@ impl AgentAdapter for ClaudeAdapter {
         lines: &[String],
     ) -> Vec<Turn> {
         resolve_transcript_turns_from(agent_id, source_index_offset, lines)
-    }
-
-    fn transcript_line_can_update_turn_status(&self, line: &str) -> bool {
-        claude_line_can_update_turn_status(line)
     }
 
     fn synthesize_truncated_session(
@@ -301,22 +283,6 @@ impl AgentAdapter for ClaudeAdapter {
         prompt: Option<&str>,
     ) -> Result<(PaneInfo, AgentInfo), String> {
         ClaudeAdapter::fork_pane(self, state, source, use_worktree, prompt)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 
@@ -802,47 +768,12 @@ impl ClaudeAdapter {
         let cwd_str = cwd.display().to_string();
         let resume_session_id = claude_resume_session_id(&request.args).map(str::to_string);
         let fork_point = claude_fork_source_session_id(&request.args).map(str::to_string);
-        let shell_model = shell_cli_model(&request.args);
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_model,
-                        effort: None,
-                        // Typing `claude` in a shell runs in the current directory; no worktree.
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            fork_point.as_deref(),
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            fork_point: fork_point.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = if host.is_local() {
             agent
         } else {
@@ -854,19 +785,7 @@ impl ClaudeAdapter {
         let remote_identity = if host.is_local() {
             None
         } else {
-            Some(
-                state
-                    .list_panes()?
-                    .into_iter()
-                    .find(|pane| pane.id == request.pane_id)
-                    .and_then(|pane| pane.remote_session)
-                    .ok_or_else(|| {
-                        format!(
-                            "remote pane {} is missing its tmux session identity",
-                            request.pane_id
-                        )
-                    })?,
-            )
+            Some(state.require_remote_session(&request.pane_id)?)
         };
         let support_scope = remote_identity
             .as_ref()
@@ -2208,12 +2127,7 @@ fn agent_runs_locally(state: &AppState, agent: &AgentInfo) -> bool {
     let Some(pane_id) = agent.pane_id.as_deref() else {
         return false;
     };
-    state.list_panes().ok().is_some_and(|panes| {
-        panes
-            .iter()
-            .find(|pane| pane.id == pane_id)
-            .is_some_and(|pane| pane.remote_session.is_none())
-    })
+    state.pane_is_remote(pane_id).ok() == Some(Some(false))
 }
 
 /// Whether a transcript path reported by a Claude hook notification may be bound.
@@ -2232,12 +2146,7 @@ fn hook_transcript_path_acceptable(current: Option<&str>, candidate: &str) -> bo
     super::hook_transcript_path_acceptable(current, candidate)
 }
 
-fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
-    super::parse_claude_native_transcript_line(agent_id, source_index, line)
-}
-
-fn claude_workspace_observation(line: &str) -> Option<WorkspaceObservation> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn claude_workspace_observation(value: &Value) -> Option<WorkspaceObservation> {
     if value
         .get("isSidechain")
         .and_then(Value::as_bool)
@@ -2648,13 +2557,10 @@ fn synthesize_truncated_claude_session(
     Ok(session_id)
 }
 
-fn claude_line_can_update_turn_status(line: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return false;
-    };
+fn claude_record_requires_replay(value: &Value) -> bool {
     value.get("type").and_then(Value::as_str) == Some("last-prompt")
-        || super::parse_claude_native_lifecycle_value(&value).is_some()
-        || is_claude_typed_user_prompt(&value)
+        || super::parse_claude_native_lifecycle_value(value).is_some()
+        || is_claude_typed_user_prompt(value)
 }
 
 fn is_claude_typed_user_prompt(value: &Value) -> bool {
@@ -2732,10 +2638,6 @@ fn is_claude_automated_user_text(text: &str) -> bool {
         .any(|prefix| text.starts_with(prefix))
 }
 
-fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    super::parse_claude_native_lifecycle_event(line)
-}
-
 // Thin wrappers so existing tests inside this module continue to call by the original names.
 // These are test-only because the main Claude transcript parsing logic now delegates directly.
 #[cfg(test)]
@@ -2765,6 +2667,7 @@ fn parse_block(value: &Value) -> Option<TurnBlock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adapters::TranscriptLifecycleEvent;
     use crate::config::{
         AdapterConfigs, ClaudeAdapterConfig, CodexAdapterConfig, GrokAdapterConfig,
         MuseAdapterConfig, OpencodeAdapterConfig,
@@ -2797,8 +2700,7 @@ mod tests {
                     "input": { "name": "feature" }
                 }]
             }
-        })
-        .to_string();
+        });
 
         assert_eq!(
             claude_workspace_observation(&line),
@@ -2826,8 +2728,7 @@ mod tests {
                     "input": { "command": "pwd" }
                 }]
             }
-        })
-        .to_string();
+        });
 
         assert_eq!(
             claude_workspace_observation(&line).and_then(|observation| observation.session_id),
@@ -2841,13 +2742,11 @@ mod tests {
             "isSidechain": true,
             "cwd": "/wrong",
             "message": { "content": [{ "type": "tool_use", "name": "Bash" }] }
-        })
-        .to_string();
+        });
         let user = json!({
             "cwd": "/wrong",
             "message": { "content": [{ "type": "text", "text": "hello" }] }
-        })
-        .to_string();
+        });
 
         assert_eq!(claude_workspace_observation(&sidechain), None);
         assert_eq!(claude_workspace_observation(&user), None);
@@ -4667,8 +4566,7 @@ mod tests {
                 "role": "user",
                 "content": [{ "type": "text", "text": "[Request interrupted by user]" }]
             }
-        })
-        .to_string();
+        });
         let tool_interrupt = json!({
             "type": "user",
             "message": {
@@ -4676,27 +4574,25 @@ mod tests {
                 "content": [{ "type": "text", "text": "[Request interrupted by user for tool use]" }]
             },
             "interruptedMessageId": "msg_123"
-        })
-        .to_string();
+        });
         let ordinary_user_message = json!({
             "type": "user",
             "message": {
                 "role": "user",
                 "content": [{ "type": "text", "text": "please keep going" }]
             }
-        })
-        .to_string();
+        });
 
         assert_eq!(
-            parse_transcript_lifecycle_event(&plain_interrupt),
+            crate::adapters::parse_claude_native_lifecycle_value(&plain_interrupt),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
         assert_eq!(
-            parse_transcript_lifecycle_event(&tool_interrupt),
+            crate::adapters::parse_claude_native_lifecycle_value(&tool_interrupt),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
         assert_eq!(
-            parse_transcript_lifecycle_event(&ordinary_user_message),
+            crate::adapters::parse_claude_native_lifecycle_value(&ordinary_user_message),
             None
         );
     }

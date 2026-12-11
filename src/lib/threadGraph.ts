@@ -1,3 +1,4 @@
+import { adapterDetails } from "../adapters/catalog";
 import type {
   AgentInfo,
   ThreadBranch,
@@ -275,28 +276,5 @@ function participantForTurn(agent: AgentInfo, turn: Turn): ThreadParticipant {
 }
 
 export function adapterLabel(adapter: string) {
-  switch (adapter) {
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "opencode":
-      return "OpenCode";
-    case "grok":
-      return "Grok";
-    case "muse":
-      return "Muse";
-    case "pi":
-      return "Pi";
-    case "cursor":
-      return "Cursor";
-    case "devin":
-      return "Devin";
-    case "antigravity":
-      return "Antigravity";
-    case "fx":
-      return "fx";
-    default:
-      return "Agent";
-  }
+  return adapterDetails(adapter)?.label ?? "Agent";
 }

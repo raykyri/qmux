@@ -243,7 +243,9 @@ fn get_runtime_config(state: tauri::State<'_, AppState>) -> Result<RuntimeConfig
     let remotes = persistence::load_preferences(&state.config().workspace_root)
         .map(|preferences| preferences.remotes)
         .unwrap_or_default();
-    let mut runtime = state.config().runtime_with(&remotes);
+    let mut runtime = state
+        .config()
+        .runtime_with(state.adapters().metadata(), &remotes);
     runtime.file_server_port = state.file_server_port();
     Ok(runtime)
 }
@@ -599,7 +601,7 @@ fn probe_remote_blocking(
     };
 
     let adapters = if cli_ok {
-        adapters::probe_adapter_metadata_for_config(state.config(), Some(&cli_remote), true)?
+        state.adapters().probe(Some(&cli_remote), true)
     } else {
         Vec::new()
     };
@@ -621,11 +623,9 @@ fn probe_agent_adapters(
         })
         .transpose()?;
     let remote_target = group.as_ref().and_then(|group| group.remote.as_ref());
-    adapters::probe_adapter_metadata_for_config(
-        state.config(),
-        remote_target,
-        force.unwrap_or(false),
-    )
+    Ok(state
+        .adapters()
+        .probe(remote_target, force.unwrap_or(false)))
 }
 
 // Commands below are marked `async` when they block: on this Tauri version a
@@ -733,15 +733,7 @@ fn launcher_adapter_preference_set(
     state: tauri::State<'_, AppState>,
     adapter_id: String,
 ) -> Result<(), String> {
-    if !state
-        .config()
-        .runtime()
-        .adapters
-        .iter()
-        .any(|adapter| adapter.id == adapter_id)
-    {
-        return Err(format!("unknown agent adapter '{adapter_id}'"));
-    }
+    state.adapters().get(&adapter_id)?;
 
     persistence::update_preferences(&state.config().workspace_root, move |preferences| {
         preferences.launcher_adapter_id = Some(adapter_id);
@@ -1970,7 +1962,9 @@ async fn create_research_tree(
         // Probe before inserting a tree or reserving an agent. The frontend
         // performs the same preflight before creating a default workspace, but
         // this backend guard also covers stale UI state and direct IPC callers.
-        adapters::ensure_adapter_ready_for_research(state.config(), &request.adapter)?;
+        state
+            .adapters()
+            .ensure_ready_for_research(&request.adapter)?;
         // Admission holds the workspace-mutation guard so a concurrent folder
         // removal can't slip between validation and the node insert —
         // the spawn itself runs unguarded (it's slow, and the Queued node
@@ -2308,7 +2302,7 @@ async fn get_research_node_content(
                 .research_node_ancestor_prompts(&node_id)
                 .unwrap_or_default();
             match research::load_transcript_response(
-                state.config(),
+                state.adapters(),
                 &content.node,
                 &ancestor_prompts,
             ) {

@@ -25,8 +25,26 @@ live; the first real hook moves the status on as usual.
 
 ## Agent Integrations
 
-Different agents have different hook configuration formats and
-payloads, so each integration is contained in an adapter:
+`AppState` owns one configured `AdapterRegistry`. Register a provider in
+`src-tauri/src/adapters/mod.rs` and add its offline UI entry to
+`src/adapters/catalog.json`. The Rust catalog test checks names and fork
+capabilities; TypeScript checks that every entry has a matching UI adapter.
+
+- **Shell launches:** providers parse their own CLI flags and decide whether
+  to supervise a command. `ShellSession::resolve` validates reservations,
+  reuses or creates the agent, and records lineage. Remote wrappers are
+  opt-in through `supports_remote`.
+- **Transcripts:** `TranscriptParser` callbacks share one decoded JSONL
+  value per live record. Set `replay_when` if a new record can change earlier
+  turns (e.g. rollback or streamed text replacement). Only those providers
+  retain a replay window, capped at 20,000 records and 16 MiB of text.
+  Full snapshots rebuild turns without replaying historical lifecycle events.
+- **Readiness:** `metadata()` is nonblocking with respect to CLI probes.
+  `probe()` shares in-flight checks and caches completed results for 30 seconds
+  per local or snapshotted remote target. A forced refresh bypasses completed
+  results but joins a check already running for that target.
+
+### Provider hooks
 
 For Claude, we write a per-pane, per-spawn settings file under
 <qmux workspace root>/.qmux/hooks/<pane-id>-<nonce>.json (created 0600
@@ -36,7 +54,7 @@ launcher-created agents, resumes/forks, and claude run inside a qmux
 shell wrapper. Using a fresh, unpredictable path per spawn — rather than
 one shared, same-user-writable qmux-hooks.json — keeps a process in one
 pane from tampering with the hook commands another pane's Claude loads.
-For the exact hooks, see src-tauri/src/adapters/claude.rs:23.
+For the exact hooks, see `CLAUDE_HOOK_EVENTS` in `src-tauri/src/adapters/claude.rs`.
 
 For Devin, `--config` replaces `~/.config/devin/config.json` instead of
 merging, so qmux copies that user file (or a stub with
@@ -47,7 +65,7 @@ per-pane, per-spawn file under
 0600 in a 0700 dir with O_EXCL, previous file for that pane pruned). The
 user's original config is never written. Project `.devin/hooks.v1.json`
 is left alone. For the exact hooks, see
-src-tauri/src/adapters/devin.rs:44.
+`DEVIN_HOOK_EVENTS` in `src-tauri/src/adapters/devin.rs`.
 
 For fx (Vercel's native coding agent), qmux does not modify
 `~/.fx/settings.json` or install `~/.fx/hooks.json` (which would require
@@ -72,7 +90,7 @@ $CODEX_HOME/qmux-codex.config.toml
 
 And then we start Codex with --profile qmux-codex, and the profile
 points each Codex hook at the shim. For exact hooks,
-see src-tauri/src/adapters/codex.rs:29.
+see `CODEX_HOOK_EVENTS` in `src-tauri/src/adapters/codex.rs`.
 
 For Grok (xAI Grok Build), whose hook system is Claude-compatible, we
 write a shim and a qmux-owned global hook file under Grok's discovered
@@ -88,7 +106,7 @@ Grok discovers global hooks from `~/.grok/hooks/*.json` (not
 are installed globally and the shim no-ops unless the qmux env vars are
 present, the same way the Codex shim does. Other files in
 `~/.grok/hooks/` are left alone. For exact hooks,
-see src-tauri/src/adapters/grok.rs:24.
+see `GROK_HOOK_EVENTS` in `src-tauri/src/adapters/grok.rs`.
 
 qmux sets `GROK_CLAUDE_HOOKS_ENABLED=0` for Grok launches, including
 shell launches, research runs, and title generation. This disables Grok's
@@ -114,7 +132,7 @@ capabilities must be approved once — so launching runs `muse plugins
 install` + `muse plugins approve`, gated on a fingerprint stamp so it
 happens only when the generated sources change. Muse also rejects a
 plugin whose hooks share one script file, hence one script per event.
-For exact hooks, see src-tauri/src/adapters/muse.rs:32.
+For exact hooks, see `MUSE_HOOK_EVENTS` in `src-tauri/src/adapters/muse.rs`.
 
 The Claude, Codex, Grok, and Devin shims call back into qmux via
 `qmux notify <event>`, which sends a token-scoped hook.notify request

@@ -1,6 +1,7 @@
-import { LauncherSelect } from "../components/LauncherSelect";
+import { adapterDefaults, standardComposerPolicy } from "./catalog";
 import type { LauncherSelectOption } from "../components/LauncherSelect";
-import type { AgentUiAdapter, ComposerPolicy, LauncherOptionsProps } from ".";
+import { LauncherOption } from "./LauncherOption";
+import type { AgentUiAdapter, LauncherOptionsProps } from ".";
 import { normalizeClaudeTurns } from "./claudeTurns";
 
 const CLAUDE_PERMISSION_OPTIONS: LauncherSelectOption[] = [
@@ -26,59 +27,35 @@ export const CLAUDE_EFFORT_OPTIONS: LauncherSelectOption[] = [
 
 export const CLAUDE_ADAPTER_ID = "claude";
 
-const claudeComposerPolicy: ComposerPolicy = {
-  readyStatuses: ["awaitingInput", "done", "idle"],
-  queueStatuses: ["starting", "running", "awaitingPermission"],
-  steerStatuses: ["starting", "running"],
-  permissionActions: [
-    { id: "approve", label: "Approve", input: "y" },
-    { id: "deny", label: "Deny", input: "n" },
-  ],
-};
-
-export const claudeUiAdapter: AgentUiAdapter = {
-  id: CLAUDE_ADAPTER_ID,
-  label: "Claude",
+export const claudeUiAdapter = {
+  ...adapterDefaults(CLAUDE_ADAPTER_ID),
   LauncherOptions: ClaudeLauncherOptions,
   normalizeTurns: normalizeClaudeTurns,
-  composerPolicy: () => claudeComposerPolicy,
-  supportsFork: true,
-  supportsForkAtMessage: true,
-};
+  researchEfforts: () => CLAUDE_EFFORT_OPTIONS,
+  composerPolicy: {
+    ...standardComposerPolicy,
+    permissionActions: [
+      { id: "approve", label: "Approve", input: "y" },
+      { id: "deny", label: "Deny", input: "n" },
+    ],
+  },
+} satisfies AgentUiAdapter;
 
-function ClaudeLauncherOptions({ value, onChange }: LauncherOptionsProps) {
-  const permissionMode = typeof value.permissionMode === "string" ? value.permissionMode : "auto";
-  const effort = typeof value.effort === "string" ? value.effort : "";
-
+function ClaudeLauncherOptions(props: LauncherOptionsProps) {
   return (
     <>
-      <LauncherSelect
-        ariaLabel="Permission mode"
-        value={permissionMode}
+      <LauncherOption
+        {...props}
+        name="permissionMode"
+        label="Permission mode"
         options={CLAUDE_PERMISSION_OPTIONS}
-        onChange={(next) => {
-          const updated = { ...value };
-          if (next) {
-            updated.permissionMode = next;
-          } else {
-            delete updated.permissionMode;
-          }
-          onChange(updated);
-        }}
+        fallback="auto"
       />
-      <LauncherSelect
-        ariaLabel="Effort level"
-        value={effort}
+      <LauncherOption
+        {...props}
+        name="effort"
+        label="Effort level"
         options={CLAUDE_EFFORT_OPTIONS}
-        onChange={(next) => {
-          const updated = { ...value };
-          if (next) {
-            updated.effort = next;
-          } else {
-            delete updated.effort;
-          }
-          onChange(updated);
-        }}
       />
     </>
   );

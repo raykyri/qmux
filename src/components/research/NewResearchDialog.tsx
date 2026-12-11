@@ -7,8 +7,7 @@ import {
   isComposerSubmitShortcut,
 } from "../ComposerSubmitShortcut";
 import { ADAPTER_ICON_BY_ID, adapterIconClassName } from "../../lib/adapterIcons";
-import { CLAUDE_ADAPTER_ID, CLAUDE_EFFORT_OPTIONS } from "../../adapters/claude";
-import { CODEX_ADAPTER_ID, CODEX_REASONING_OPTIONS } from "../../adapters/codex";
+import { findAgentUiAdapter } from "../../adapters";
 import {
   clearSessionDraft,
   loadSessionDraftJson,
@@ -31,29 +30,6 @@ import {
   researchReadyAdaptersFirst,
   researchReadinessLabel,
 } from "../../lib/adapterReadiness";
-
-// GPT-5.4 stops at extra high; every other Codex preset (and a custom model,
-// whose ceiling is unknown here) offers the full range and lets the CLI
-// reject a level the model does not support.
-const GPT_5_4_REASONING_LEVELS = ["", "low", "medium", "high", "xhigh"];
-
-// The reasoning/effort levels the selected model supports, or null for
-// adapters without a reasoning-effort launch option. Every Claude model
-// (Fable, Opus, Sonnet) shares one range; Codex ranges vary by model.
-function effortOptionsFor(adapter: string, model: string): LauncherSelectOption[] | null {
-  if (adapter === CLAUDE_ADAPTER_ID) {
-    return CLAUDE_EFFORT_OPTIONS;
-  }
-  if (adapter === CODEX_ADAPTER_ID) {
-    if (model === "gpt-5.4") {
-      return CODEX_REASONING_OPTIONS.filter((option) =>
-        GPT_5_4_REASONING_LEVELS.includes(option.value),
-      );
-    }
-    return CODEX_REASONING_OPTIONS;
-  }
-  return null;
-}
 
 interface NewResearchDialogProps {
   open: boolean;
@@ -234,7 +210,7 @@ export default function NewResearchDialog({
   // Same stale-choice contract as the model picker: a level left over from
   // another adapter or model silently falls back to the default, so the
   // trigger always shows what will launch.
-  const effortOptions = effortOptionsFor(adapter, selectedModel);
+  const effortOptions = findAgentUiAdapter(adapter)?.researchEfforts?.(selectedModel) ?? null;
   const selectedEffort =
     effortOptions && effortOptions.some((option) => option.value === effortChoice)
       ? effortChoice

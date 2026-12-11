@@ -1,9 +1,8 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv,
     PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, TranscriptLifecycleEvent, apply_shell_cli_model, ensure_on_path,
-    normalize_agent_model, prepared_shell_agent, record_shell_session_lineage,
-    reusable_session_agent, shell_cli_model, shell_quote_arg, shell_quote_path,
+    ShellSession, SpawnAgentRequest, TranscriptLifecycleEvent, TranscriptParser, ensure_on_path,
+    normalize_agent_model, shell_quote_arg, shell_quote_path,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -16,7 +15,7 @@ use crate::transcript::{Turn, TurnBlock, start_transcript_tail};
 use crate::turn_queue::{IdleResolution, advance_after_idle, is_shell_escape_turn};
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -148,36 +147,12 @@ impl AgentAdapter for MuseAdapter {
         self.ingest_muse_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
-    }
-
-    fn parse_transcript_lifecycle_event(&self, line: &str) -> Option<TranscriptLifecycleEvent> {
-        parse_transcript_lifecycle_event(line)
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        transcript_line_model(line)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            lifecycle: Some(parse_lifecycle_event),
+            model: Some(muse_model),
+            ..Default::default()
         }
     }
 }
@@ -411,48 +386,11 @@ impl MuseAdapter {
             .pane_group_id(&request.pane_id)?
             .ok_or_else(|| format!("pane {} was not found", request.pane_id))?;
         let resume_session_id = muse_resume_session_id(&request.args).map(str::to_string);
-        let shell_model = shell_cli_model(&request.args);
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_model,
-                        effort: None,
-                        // Typing `muse` in a shell runs in the current directory.
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        // Muse has no fork command, so there is never a fork point to record.
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            None,
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = attach_muse_agent_pane(
             state,
             &agent.id,
@@ -1562,14 +1500,13 @@ fn muse_subcommand(arg: &str) -> bool {
 // so the main log needs no filtering.
 // ---------------------------------------------------------------------------
 
-fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     let payload = value.get("payload")?;
     let event = payload.get("event")?;
     let session_id = value
         .get("stream")
         .and_then(|stream| super::string_field(stream, "id"));
-    let timestamp = muse_timestamp_ms(&value);
+    let timestamp = muse_timestamp_ms(value);
 
     let (role, blocks) = match event.get("kind").and_then(Value::as_str)? {
         // The user's own prompt for this run.
@@ -1609,7 +1546,7 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
         status: None,
         status_reason: None,
         context_status: None,
-        native_id: super::string_field(&value, "id"),
+        native_id: super::string_field(value, "id"),
         parent_native_id: None,
         native_message_id: super::string_field(event, "message_id"),
     })
@@ -1683,8 +1620,7 @@ fn muse_timestamp_ms(value: &Value) -> Option<i64> {
 
 /// Muse names the model in its session metadata record and again on every
 /// completed model call.
-fn transcript_line_model(line: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn muse_model(value: &Value) -> Option<String> {
     let payload = value.get("payload")?;
     let raw = payload
         .get("record")
@@ -1700,8 +1636,7 @@ fn transcript_line_model(line: &str) -> Option<String> {
 /// Muse closes every run with a `terminal` event naming how it ended. Anything
 /// other than a clean completion is reported as an interruption so the timeline
 /// marks the turn rather than leaving it looking finished.
-fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_lifecycle_event(value: &Value) -> Option<TranscriptLifecycleEvent> {
     let event = value.get("payload")?.get("event")?;
     match event.get("kind").and_then(Value::as_str)? {
         "started" if event.get("prompt").is_some() => Some(TranscriptLifecycleEvent::TurnStarted),
@@ -1717,6 +1652,10 @@ fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
     use crate::config::{
         AdapterConfigs, ClaudeAdapterConfig, CodexAdapterConfig, GrokAdapterConfig,
         MuseAdapterConfig, OpencodeAdapterConfig,
@@ -2080,51 +2019,46 @@ mod tests {
         let metadata = json!({
             "payload_type": "runtime.session.metadata",
             "payload": { "kind": "metadata", "record": { "model_id": "muse-spark-1.2-contributor" } },
-        })
-        .to_string();
+        });
         assert_eq!(
-            transcript_line_model(&metadata).as_deref(),
+            muse_model(&metadata).as_deref(),
             Some("muse-spark-1.2-contributor")
         );
 
         let completed = json!({
             "payload": { "kind": "run", "event": { "kind": "model_completed", "model": "muse-spark-1.2" } },
-        })
-        .to_string();
-        assert_eq!(
-            transcript_line_model(&completed).as_deref(),
-            Some("muse-spark-1.2")
-        );
+        });
+        assert_eq!(muse_model(&completed).as_deref(), Some("muse-spark-1.2"));
 
         let unrelated = json!({ "payload": { "kind": "run", "event": { "kind": "started" } } });
-        assert_eq!(transcript_line_model(&unrelated.to_string()), None);
+        assert_eq!(
+            muse_model(&serde_json::from_str(&unrelated.to_string()).unwrap()),
+            None
+        );
     }
 
     #[test]
     fn lifecycle_events_cover_turn_start_and_interruption() {
         let started = json!({
             "payload": { "kind": "run", "event": { "kind": "started", "prompt": "go" } },
-        })
-        .to_string();
+        });
         assert_eq!(
-            parse_transcript_lifecycle_event(&started),
+            parse_lifecycle_event(&started),
             Some(TranscriptLifecycleEvent::TurnStarted)
         );
 
         let cancelled = json!({
             "payload": { "kind": "run", "event": { "kind": "terminal", "terminal": "cancelled" } },
-        })
-        .to_string();
+        });
         assert_eq!(
-            parse_transcript_lifecycle_event(&cancelled),
+            parse_lifecycle_event(&cancelled),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
 
         let completed = json!({
             "payload": { "kind": "run", "event": { "kind": "terminal", "terminal": "completed" } },
-        })
-        .to_string();
-        assert_eq!(parse_transcript_lifecycle_event(&completed), None);
+        });
+        assert_eq!(parse_lifecycle_event(&completed), None);
     }
 
     /// Installs the real integration against the real `muse` binary, so the

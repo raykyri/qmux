@@ -1,9 +1,8 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv,
     PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, WorkspaceObservation, apply_shell_cli_model, cli_flag_value, ensure_on_path,
-    prepared_shell_agent, record_shell_session_lineage, reusable_session_agent, shell_cli_model,
-    shell_quote_arg,
+    ShellSession, SpawnAgentRequest, TranscriptParser, WorkspaceObservation, cli_flag_value,
+    ensure_on_path, shell_quote_arg,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -17,8 +16,7 @@ use crate::transcript::{Turn, TurnBlock, start_transcript_tail};
 use crate::turn_queue::{IdleResolution, advance_after_failure, advance_after_idle};
 use crate::workspace::{
     ActiveWorkspaceSource, AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane,
-    mark_agent_failed, mark_agent_spawn_failed, prepare_agent_workspace,
-    prepare_agent_workspace_with_parent,
+    mark_agent_failed, mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1066,49 +1064,14 @@ impl FxAdapter {
         ensure_local_group(state, Some(&pane_group_id))?;
 
         let resume_session_id = fx_resume_session_id(&request.args);
-        let shell_model = shell_cli_model(&request.args);
         let shell_effort = fx_shell_effort(&request.args);
         let shell_permission_mode = fx_shell_permission_mode(&request.args);
-        let prepared = prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )?;
-        let agent = match prepared {
-            Some(agent) => agent,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_model,
-                        effort: shell_effort.clone(),
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            None,
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            effort: shell_effort.clone(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = if shell_effort.is_some() || shell_permission_mode.is_some() {
             state
                 .mutate_agent(&agent.id, |live| {
@@ -1223,7 +1186,7 @@ impl FxAdapter {
                 }
                 if let Some(path) = switched_to_empty
                     && state
-                        .replace_turns_for_transcript(&current.id, &path, Vec::new())
+                        .replace_turns_for_transcript(&current.id, &path, &[])
                         .unwrap_or(false)
                 {
                     state.emit(QmuxEvent::new(
@@ -1450,29 +1413,10 @@ impl AgentAdapter for FxAdapter {
         self.respawn_pane(state, pane, agent)
     }
 
-    fn prepare_shell_passthrough(
-        &self,
-        request: &PrepareShellAgentLaunchRequest,
-    ) -> Result<Option<PreparedShellAgentLaunch>, String> {
-        match fx_shell_disposition(&request.args) {
+    fn shell_passthrough_binary(&self, args: &[String]) -> Result<Option<String>, String> {
+        match fx_shell_disposition(args) {
             FxShellDisposition::Supervised => Ok(None),
-            FxShellDisposition::Passthrough => {
-                let binary = self.ensure_binary()?;
-                let cwd = PathBuf::from(&request.cwd);
-                if !cwd.is_dir() {
-                    return Err(format!(
-                        "fx working directory {} does not exist",
-                        cwd.display()
-                    ));
-                }
-                Ok(Some(PreparedShellAgentLaunch {
-                    binary,
-                    cwd: request.cwd.clone(),
-                    args: request.args.clone(),
-                    envs: Vec::new(),
-                    supervised: false,
-                }))
-            }
+            FxShellDisposition::Passthrough => self.ensure_binary().map(Some),
         }
     }
 
@@ -1504,21 +1448,13 @@ impl AgentAdapter for FxAdapter {
         self.ingest_fx_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_fx_transcript_line(agent_id, source_index, line)
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        model_from_fx_transcript_line(line)
-    }
-
-    fn transcript_workspace_observation(&self, line: &str) -> Option<WorkspaceObservation> {
-        workspace_observation_from_fx_transcript_line(line)
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            model: Some(fx_model),
+            workspace: Some(fx_workspace_observation),
+            ..Default::default()
+        }
     }
 
     fn supports_fork(&self) -> bool {
@@ -1542,22 +1478,6 @@ impl AgentAdapter for FxAdapter {
         prompt: Option<&str>,
     ) -> Result<(PaneInfo, AgentInfo), String> {
         FxAdapter::fork_pane(self, state, source, use_worktree, prompt)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 
@@ -1621,12 +1541,7 @@ fn latest_fx_user_prompt(transcript_path: &str) -> Option<(u64, String)> {
     latest
 }
 
-pub(crate) fn parse_fx_transcript_line(
-    agent_id: &str,
-    source_index: usize,
-    line: &str,
-) -> Option<Turn> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     if value.get("kind").and_then(Value::as_str) != Some("item") {
         return None;
     }
@@ -1790,8 +1705,7 @@ fn extract_fx_thinking_blocks(data: &Value) -> Vec<TurnBlock> {
     blocks
 }
 
-pub(crate) fn model_from_fx_transcript_line(line: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+pub(crate) fn fx_model(value: &Value) -> Option<String> {
     match value.get("kind").and_then(Value::as_str)? {
         "set" if value.get("key").and_then(Value::as_str) == Some("prefs") => value
             .get("value")
@@ -1803,8 +1717,7 @@ pub(crate) fn model_from_fx_transcript_line(line: &str) -> Option<String> {
     }
 }
 
-fn workspace_observation_from_fx_transcript_line(line: &str) -> Option<WorkspaceObservation> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn fx_workspace_observation(value: &Value) -> Option<WorkspaceObservation> {
     let observed_at_millis = value.get("ts").and_then(Value::as_u64).map(u128::from);
     match value.get("kind").and_then(Value::as_str)? {
         "session_created" => {
@@ -1814,8 +1727,8 @@ fn workspace_observation_from_fx_transcript_line(line: &str) -> Option<Workspace
             if value.get("forked_from").is_some_and(|v| !v.is_null()) {
                 return None;
             }
-            let cwd = super::string_field(&value, "workspace")?;
-            let session_id = super::string_field(&value, "id");
+            let cwd = super::string_field(value, "workspace")?;
+            let session_id = super::string_field(value, "id");
             Some(WorkspaceObservation {
                 cwd,
                 source: ActiveWorkspaceSource::Fx,
@@ -1844,6 +1757,10 @@ fn workspace_observation_from_fx_transcript_line(line: &str) -> Option<Workspace
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_fx_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
     use crate::config::{AdapterConfigs, FxAdapterConfig};
     use crate::workspace::AgentInfo;
 
@@ -2283,25 +2200,26 @@ mod tests {
     fn model_and_workspace_extractors_parse_fx_records() {
         let prefs = r#"{"v":1,"seq":2,"ts":100,"kind":"set","key":"prefs","value":{"provider":"google","model":"gemini-4-neon","effort":"high"},"crc":"00000000"}"#;
         assert_eq!(
-            model_from_fx_transcript_line(prefs).as_deref(),
+            fx_model(&serde_json::from_str(prefs).unwrap()).as_deref(),
             Some("gemini-4-neon")
         );
 
         let model_call = r#"{"v":1,"seq":14,"ts":200,"kind":"item","turn":1,"type":"model_call","data":{"model":"gemini-4-hydrogen"},"crc":"00000000"}"#;
         assert_eq!(
-            model_from_fx_transcript_line(model_call).as_deref(),
+            fx_model(&serde_json::from_str(model_call).unwrap()).as_deref(),
             Some("gemini-4-hydrogen")
         );
 
         let created = r#"{"v":1,"seq":1,"ts":100,"kind":"session_created","id":"9oeLHZzk_fs5","workspace":"/Users/raymond/Code/qmux","role":"root","host":"app","crc":"00000000"}"#;
-        let obs = workspace_observation_from_fx_transcript_line(created).expect("workspace obs");
+        let obs = fx_workspace_observation(&serde_json::from_str(created).unwrap())
+            .expect("workspace obs");
         assert_eq!(obs.cwd, "/Users/raymond/Code/qmux");
         assert_eq!(obs.session_id.as_deref(), Some("9oeLHZzk_fs5"));
         assert_eq!(obs.observed_at_millis, Some(100));
 
         // Forked session_created copies source workspace and must not override a worktree fork.
         let forked = r#"{"v":1,"seq":1,"ts":200,"kind":"session_created","id":"fork12345678","workspace":"/Users/raymond/Code/source","role":"root","host":"app","forked_from":{"id":"9oeLHZzk_fs5","seq":20},"crc":"00000000"}"#;
-        assert!(workspace_observation_from_fx_transcript_line(forked).is_none());
+        assert!(fx_workspace_observation(&serde_json::from_str(forked).unwrap()).is_none());
     }
 
     #[test]

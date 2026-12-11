@@ -7,7 +7,7 @@
 //! enforces an opaque `history_id` authorization boundary for both read-only
 //! transcript inspection and resuming/forking.
 
-use crate::adapters::{SpawnAgentRequest, adapter_registry, antigravity, grok};
+use crate::adapters::{SpawnAgentRequest, antigravity, grok};
 use crate::persistence::STATE_DIR;
 use crate::state::{AppState, PaneInfo};
 use crate::transcript::Turn;
@@ -353,26 +353,24 @@ pub fn launch(state: &AppState, request: HistoryLaunchRequest) -> Result<PaneInf
     let group_id = matching_local_group(state, &entry.cwd)?;
     let fork = request.mode != HistoryLaunchMode::Resume;
     let use_worktree = request.mode == HistoryLaunchMode::ForkWorktree;
-    let pane = adapter_registry(state.config())
-        .get(&entry.adapter)?
-        .launch(
-            state,
-            SpawnAgentRequest {
-                adapter_id: entry.adapter,
-                prompt: request.prompt.unwrap_or_default(),
-                group_id,
-                base_repo: Some(entry.cwd.clone()),
-                base_ref: Some("HEAD".to_string()),
-                cwd: (!use_worktree).then_some(entry.cwd),
-                model: entry.model,
-                initial_size: None,
-                use_worktree: Some(use_worktree),
-                options: Value::Null,
-                parent_id: None,
-                resume_session_id: Some(entry.session_id),
-                fork_session: fork,
-            },
-        )?;
+    let pane = state.adapters().get(&entry.adapter)?.launch(
+        state,
+        SpawnAgentRequest {
+            adapter_id: entry.adapter,
+            prompt: request.prompt.unwrap_or_default(),
+            group_id,
+            base_repo: Some(entry.cwd.clone()),
+            base_ref: Some("HEAD".to_string()),
+            cwd: (!use_worktree).then_some(entry.cwd),
+            model: entry.model,
+            initial_size: None,
+            use_worktree: Some(use_worktree),
+            options: Value::Null,
+            parent_id: None,
+            resume_session_id: Some(entry.session_id),
+            fork_session: fork,
+        },
+    )?;
     // Preserve the durable conversation title immediately before transcript hooks
     // have a chance to rediscover it.
     Ok(state.rename_pane(&pane.id, entry.title).unwrap_or(pane))

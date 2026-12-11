@@ -229,7 +229,7 @@ export default function AgentDebugPanel({
     });
   }
 
-  const policy = getAgentUiAdapter(targetAgent.adapter).composerPolicy(targetAgent);
+  const policy = getAgentUiAdapter(targetAgent.adapter).composerPolicy;
   const queuedTurns = snapshot?.queuedTurns ?? [];
   const queueHead = queuedTurns[0];
   const flags = queueHead ? turnFlags(queueHead) : [];

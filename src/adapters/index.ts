@@ -1,5 +1,7 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ComponentType } from "react";
+import type { LauncherSelectOption } from "../components/LauncherSelect";
 import { antigravityUiAdapter } from "./antigravity";
+import { type AdapterId, isAdapterId } from "./catalog";
 import { claudeUiAdapter } from "./claude";
 import { codexUiAdapter } from "./codex";
 import { cursorUiAdapter } from "./cursor";
@@ -9,7 +11,7 @@ import { grokUiAdapter } from "./grok";
 import { museUiAdapter } from "./muse";
 import { opencodeUiAdapter } from "./opencode";
 import { piUiAdapter } from "./pi";
-import type { AgentInfo, PaneInfo, RuntimeConfig, Turn, TurnBlock } from "../types";
+import type { AgentInfo, RuntimeConfig, Turn } from "../types";
 
 export type AgentStatus = AgentInfo["status"];
 
@@ -20,10 +22,10 @@ export interface PermissionAction {
 }
 
 export interface ComposerPolicy {
-  readyStatuses: AgentStatus[];
-  queueStatuses: AgentStatus[];
-  steerStatuses: AgentStatus[];
-  permissionActions: PermissionAction[];
+  readonly readyStatuses: readonly AgentStatus[];
+  readonly queueStatuses: readonly AgentStatus[];
+  readonly steerStatuses: readonly AgentStatus[];
+  readonly permissionActions: readonly PermissionAction[];
 }
 
 export interface LauncherOptionsProps {
@@ -34,33 +36,34 @@ export interface LauncherOptionsProps {
 }
 
 export interface AgentUiAdapter {
-  id: string;
+  id: AdapterId;
   label: string;
   LauncherOptions?: ComponentType<LauncherOptionsProps>;
   normalizeTurns?: (turns: Turn[]) => Turn[];
-  renderBlock?: (block: TurnBlock, role: string) => ReactNode | null;
-  composerPolicy: (agent: AgentInfo) => ComposerPolicy;
-  supportsFork?: boolean;
-  supportsForkAtMessage?: boolean;
+  researchEfforts?: (model: string) => LauncherSelectOption[];
+  composerPolicy: ComposerPolicy;
+  supportsFork: boolean;
+  supportsForkAtMessage: boolean;
   canFork?: (agent: AgentInfo) => boolean;
-  contextRows?: (agent: AgentInfo, pane: PaneInfo) => Array<{ label: string; value: string }>;
 }
 
-export const agentUiAdapters = [
-  claudeUiAdapter,
-  codexUiAdapter,
-  opencodeUiAdapter,
-  grokUiAdapter,
-  museUiAdapter,
-  piUiAdapter,
-  cursorUiAdapter,
-  devinUiAdapter,
-  antigravityUiAdapter,
-  fxUiAdapter,
-];
+const adaptersById = {
+  claude: claudeUiAdapter,
+  codex: codexUiAdapter,
+  opencode: opencodeUiAdapter,
+  grok: grokUiAdapter,
+  muse: museUiAdapter,
+  pi: piUiAdapter,
+  cursor: cursorUiAdapter,
+  devin: devinUiAdapter,
+  antigravity: antigravityUiAdapter,
+  fx: fxUiAdapter,
+} satisfies { [Id in AdapterId]: AgentUiAdapter & { id: Id } };
+
+export const agentUiAdapters: readonly AgentUiAdapter[] = Object.values(adaptersById);
 
 export function findAgentUiAdapter(adapterId: string | null | undefined): AgentUiAdapter | null {
-  return agentUiAdapters.find((adapter) => adapter.id === adapterId) ?? null;
+  return isAdapterId(adapterId) ? adaptersById[adapterId] : null;
 }
 
 export function getAgentUiAdapter(adapterId: string | null | undefined): AgentUiAdapter {

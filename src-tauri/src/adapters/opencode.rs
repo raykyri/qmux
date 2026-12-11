@@ -1,8 +1,7 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv,
     PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, TranscriptLifecycleEvent, apply_shell_cli_model, ensure_on_path,
-    prepared_shell_agent, record_shell_session_lineage, reusable_session_agent, shell_cli_model,
+    ShellSession, SpawnAgentRequest, TranscriptLifecycleEvent, TranscriptParser, ensure_on_path,
     shell_quote_arg,
 };
 use crate::config::QmuxConfig;
@@ -18,7 +17,7 @@ use crate::turn_queue::{
 };
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -146,13 +145,13 @@ impl AgentAdapter for OpencodeAdapter {
         self.ingest_opencode_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            lifecycle: Some(parse_lifecycle_event),
+            replay_when: Some(|value| opencode_text_snapshot_id(value).is_some()),
+            ..Default::default()
+        }
     }
 
     fn resolve_transcript_turns(
@@ -165,12 +164,14 @@ impl AgentAdapter for OpencodeAdapter {
         let mut text_snapshot_indexes: HashMap<String, usize> = HashMap::new();
 
         for (index, line) in lines.iter().enumerate() {
-            let Some(mut turn) = parse_transcript_line(agent_id, source_index_offset + index, line)
-            else {
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let Some(mut turn) = parse_turn(agent_id, source_index_offset + index, &value) else {
                 continue;
             };
 
-            let Some(snapshot_id) = opencode_text_snapshot_id(line) else {
+            let Some(snapshot_id) = opencode_text_snapshot_id(&value) else {
                 turns.push(turn);
                 continue;
             };
@@ -189,16 +190,6 @@ impl AgentAdapter for OpencodeAdapter {
         }
 
         turns
-    }
-
-    fn transcript_line_can_update_turn_status(&self, line: &str) -> bool {
-        // The tailer's refresh path is also the mechanism for replacing a
-        // streamed turn's content, despite this trait method's historic name.
-        opencode_text_snapshot_id(line).is_some()
-    }
-
-    fn parse_transcript_lifecycle_event(&self, line: &str) -> Option<TranscriptLifecycleEvent> {
-        parse_transcript_lifecycle_event(line)
     }
 
     fn supports_fork(&self) -> bool {
@@ -222,22 +213,6 @@ impl AgentAdapter for OpencodeAdapter {
         prompt: Option<&str>,
     ) -> Result<(PaneInfo, AgentInfo), String> {
         OpencodeAdapter::fork_pane(self, state, source, use_worktree, prompt)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 
@@ -546,48 +521,12 @@ impl OpencodeAdapter {
             .ok_or_else(|| format!("pane {} was not found", request.pane_id))?;
         let resume_session_id = opencode_resume_session_id(&request.args).map(str::to_string);
         let fork_point = opencode_fork_source_session_id(&request.args).map(str::to_string);
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => {
-                match reusable_session_agent(
-                    state,
-                    self.id(),
-                    resume_session_id.as_deref(),
-                    &cwd_str,
-                )? {
-                    Some(existing) => existing,
-                    None => prepare_agent_workspace(
-                        state,
-                        PrepareAgentWorkspaceRequest {
-                            group_id: Some(pane_group_id),
-                            base_repo: Some(cwd_str.clone()),
-                            base_ref: Some("HEAD".to_string()),
-                            adapter: self.id().to_string(),
-                            model: shell_cli_model(&request.args),
-                            effort: None,
-                            // Typing `opencode` in a shell runs in the current directory.
-                            use_worktree: false,
-                        },
-                    )?,
-                }
-            }
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            fork_point.as_deref(),
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            fork_point: fork_point.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = attach_opencode_agent_pane(
             state,
             &agent.id,
@@ -1238,15 +1177,13 @@ fn finish_agent_after_failure(state: &AppState, agent: &AgentInfo) -> Result<boo
 /// ```
 ///
 /// This mirrors the Codex transcript shape so the same `TurnBlock` variants apply.
-fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     if value.get("type").and_then(Value::as_str) != Some("response_item") {
         return None;
     }
     let payload = value.get("payload")?;
     let item_type = payload.get("type").and_then(Value::as_str)?;
-    let session_id =
-        string_field(&value, "session_id").or_else(|| string_field(&value, "sessionId"));
+    let session_id = string_field(value, "session_id").or_else(|| string_field(value, "sessionId"));
 
     let (role, blocks) = match item_type {
         "message" => {
@@ -1299,7 +1236,7 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
         role,
         blocks,
         source_index,
-        timestamp: super::native_timestamp_ms(&value),
+        timestamp: super::native_timestamp_ms(value),
         status: None,
         status_reason: None,
         context_status: None,
@@ -1312,8 +1249,7 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
 /// The plugin appends a new line every time OpenCode revises one streaming text
 /// part. The id is stable across those revisions and lets the resolver replace
 /// the prior snapshot instead of producing duplicate turns.
-fn opencode_text_snapshot_id(line: &str) -> Option<String> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn opencode_text_snapshot_id(value: &Value) -> Option<String> {
     if value.get("type").and_then(Value::as_str) != Some("response_item")
         || value
             .get("payload")
@@ -1326,8 +1262,7 @@ fn opencode_text_snapshot_id(line: &str) -> Option<String> {
     string_field(value.get("payload")?, "id")
 }
 
-fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_lifecycle_event(value: &Value) -> Option<TranscriptLifecycleEvent> {
     if value.get("type").and_then(Value::as_str) != Some("event_msg") {
         return None;
     }
@@ -1391,6 +1326,10 @@ fn parse_opencode_message_blocks(content: Option<&Value>) -> Option<Vec<TurnBloc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
     use crate::config::{
         AdapterConfigs, ClaudeAdapterConfig, CodexAdapterConfig, GrokAdapterConfig,
         MuseAdapterConfig, OpencodeAdapterConfig,
@@ -2161,7 +2100,9 @@ mod tests {
             r#"{"type":"response_item","payload":{"type":"message","role":"assistant","id":"part-1","opencode_text_snapshot":true,"content":[{"type":"text","text":"hello"}]},"session_id":"sess-1"}"#.to_string(),
         ];
 
-        assert!(adapter.transcript_line_can_update_turn_status(&lines[0]));
+        assert!(adapter.transcript_parser().replay_when.unwrap()(
+            &serde_json::from_str(&lines[0]).unwrap()
+        ));
         let turns = adapter.resolve_transcript_turns("agent-1", 12, &lines);
 
         assert_eq!(turns.len(), 1);
@@ -2217,20 +2158,18 @@ mod tests {
                 "reason": "session.next.interrupt.requested"
             },
             "session_id": "sess-1"
-        })
-        .to_string();
+        });
         let ordinary_event_line = json!({
             "type": "event_msg",
             "payload": { "type": "status", "message": "ok" },
             "session_id": "sess-1"
-        })
-        .to_string();
+        });
 
         assert_eq!(
-            parse_transcript_lifecycle_event(&abort_line),
+            parse_lifecycle_event(&abort_line),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
-        assert_eq!(parse_transcript_lifecycle_event(&ordinary_event_line), None);
+        assert_eq!(parse_lifecycle_event(&ordinary_event_line), None);
     }
 
     #[test]

@@ -1,4 +1,7 @@
-use crate::adapters::{TranscriptLifecycleEvent, adapter_registry, maybe_record_agent_model};
+use crate::adapters::{
+    AgentAdapter, TranscriptLifecycleEvent, TranscriptParser, WorkspaceObservation,
+    maybe_record_agent_model,
+};
 use crate::events::QmuxEvent;
 use crate::state::{AgentSendSource, AppState};
 use crate::turn_queue::{
@@ -10,6 +13,7 @@ use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -217,6 +221,144 @@ pub(crate) fn start_remote_transcript_tail(
     );
 }
 
+/// Record order matters: lifecycle transitions can advance queued prompts.
+/// A replay replaces all append actions, but not model or lifecycle signals.
+enum TailAction {
+    Append(Turn),
+    Model(String),
+    Lifecycle(TranscriptLifecycleEvent, u64),
+}
+
+#[derive(Default)]
+struct AppendBatch {
+    actions: Vec<TailAction>,
+    replay: bool,
+    workspace: Option<WorkspaceObservation>,
+    line_count: usize,
+}
+
+fn decode_append(
+    parser: TranscriptParser,
+    agent_id: &str,
+    first_index: usize,
+    offset: u64,
+    data: &str,
+    workspace_agent: Option<&AgentInfo>,
+) -> AppendBatch {
+    let mut batch = AppendBatch::default();
+    let mut record_end = offset;
+    for raw in data.split_inclusive('\n') {
+        let index = first_index + batch.line_count;
+        batch.line_count += 1;
+        record_end += raw.len() as u64;
+        let Ok(value) = serde_json::from_str(raw) else {
+            continue;
+        };
+        if !batch.replay && parser.replay_when.is_some_and(|requires| requires(&value)) {
+            batch.replay = true;
+            batch
+                .actions
+                .retain(|action| !matches!(action, TailAction::Append(_)));
+        }
+        if !batch.replay
+            && let Some(turn) = parser.turn.and_then(|parse| parse(agent_id, index, &value))
+        {
+            batch.actions.push(TailAction::Append(turn));
+        }
+        if let Some(model) = parser.model.and_then(|extract| extract(&value)) {
+            batch.actions.push(TailAction::Model(model));
+        }
+        if let Some(event) = parser.lifecycle.and_then(|extract| extract(&value)) {
+            batch.actions.push(TailAction::Lifecycle(event, record_end));
+        }
+        if workspace_agent.is_some()
+            && let Some(observation) = parser.workspace.and_then(|extract| extract(&value))
+            && workspace_observation_belongs_to_agent(&observation, workspace_agent)
+        {
+            batch.workspace = Some(observation);
+        }
+    }
+    batch
+}
+
+struct TranscriptTail<'a> {
+    state: &'a AppState,
+    agent_id: &'a str,
+    path: &'a str,
+    adapter: &'a dyn AgentAdapter,
+}
+
+impl TranscriptTail<'_> {
+    fn replace(
+        &self,
+        start: usize,
+        lines: &[String],
+        preserve_if_empty: bool,
+    ) -> Result<(), String> {
+        let leaf = agent_native_leaf_id(self.state, self.agent_id);
+        let turns = self.adapter.resolve_transcript_turns_at_leaf(
+            self.agent_id,
+            start,
+            lines,
+            leaf.as_deref(),
+        );
+        // A whole-file ATIF export may be mid-write when observed.
+        if preserve_if_empty && turns.is_empty() {
+            return Ok(());
+        }
+        if self
+            .state
+            .replace_turns_for_transcript(self.agent_id, self.path, &turns)?
+        {
+            self.state.emit(QmuxEvent::new(
+                "turn.updated",
+                None,
+                Some(self.agent_id.to_owned()),
+                json!({ "reset": true, "turns": turns }),
+            ));
+        }
+        Ok(())
+    }
+
+    fn apply(&self, action: TailAction, historical_end: Option<&AtomicU64>) -> Result<(), String> {
+        match action {
+            TailAction::Append(turn) => {
+                if self.state.append_turn_for_transcript(&turn, self.path)? {
+                    self.state.emit(QmuxEvent::new(
+                        "turn.appended",
+                        None,
+                        Some(self.agent_id.to_owned()),
+                        json!({ "turn": turn }),
+                    ));
+                }
+            }
+            TailAction::Model(model) => {
+                maybe_record_agent_model(self.state, self.agent_id, &model)?;
+            }
+            TailAction::Lifecycle(event, end) => {
+                if historical_end.is_none_or(|boundary| end > boundary.load(Ordering::SeqCst))
+                    && let Some(event) = transcript_lifecycle_agent_event(
+                        self.state,
+                        self.agent_id,
+                        self.path,
+                        event,
+                    )?
+                {
+                    self.state.emit(event);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn report(&self, result: Result<(), String>) {
+        if let Err(err) = result {
+            self.state
+                .emit(transcript_persist_error(self.agent_id, self.path, &err));
+        }
+    }
+}
+
 fn start_transcript_tail_inner(
     state: AppState,
     agent_id: String,
@@ -225,7 +367,7 @@ fn start_transcript_tail_inner(
     observe_snapshot_workspace: bool,
     historical_end: Option<Arc<AtomicU64>>,
 ) {
-    if let Err(err) = adapter_registry(state.config()).get(&adapter_id) {
+    if let Err(err) = state.adapters().get(&adapter_id) {
         state.emit(QmuxEvent::new(
             "transcript.error",
             None,
@@ -257,26 +399,20 @@ fn start_transcript_tail_inner(
         // replace the agent's turns wholesale, or the dedup-by-id on the frontend
         // would keep the previously loaded transcript's turns.
         let mut first_read = true;
-        // Whether this tail has ever read its bound file. Recovery only makes sense
-        // for a file we were actually following that then vanished (a rotation); a
-        // file that has never appeared is a freshly launched session still warming
-        // up, and jumping to the newest existing JSONL would bind us to an unrelated
-        // old session instead of the new one whose SessionStart just set this path.
-        let mut have_read_bound_file = false;
-        let mut raw_lines: Vec<String> = Vec::new();
-        let mut raw_line_offset: usize = 0;
-        let registry = adapter_registry(state.config());
-        let adapter = match registry.get(&adapter_id) {
-            Ok(adapter) => adapter,
-            Err(err) => {
-                state.emit(QmuxEvent::new(
-                    "transcript.error",
-                    None,
-                    Some(agent_id),
-                    json!({ "error": err, "path": transcript_path, "adapterId": adapter_id }),
-                ));
-                return;
-            }
+        let mut reader = TranscriptReader::default();
+        let mut window = ReplayWindow::default();
+        let adapter = state
+            .adapters()
+            .get(&adapter_id)
+            .expect("validated before spawning");
+
+        let parser = adapter.transcript_parser();
+        let whole_document = transcript_is_whole_json_document(&path);
+        let tail = TranscriptTail {
+            state: &state,
+            agent_id: &agent_id,
+            path: &transcript_path,
+            adapter,
         };
 
         loop {
@@ -284,38 +420,17 @@ fn start_transcript_tail_inner(
                 state.clear_transcript_tail(&agent_id, &transcript_path, tail_generation);
                 return;
             }
-            // Stop once the agent has rotated to a different transcript file (resume,
-            // compact, a fresh session) or has gone away entirely. Claude only ever
-            // changes the path alongside a freshly started tail for the new file, so
-            // this tail exiting leaves exactly one live tail rather than two racing on
-            // the same agent. Without this the tail stays pinned to a now-dead file
-            // and the timeline silently stops advancing while the agent runs on.
-            // A poisoned model lock (the implicit Err case) is transient from this
-            // thread's view, so it falls through and we keep polling rather than
-            // tearing the tail down on a momentary failure.
-            if let Ok(found) = state.agent(&agent_id) {
-                let current = found.as_ref().map(|agent| agent.transcript_path.as_deref());
-                // Also stop once the agent has been parked off its pane — its owning
-                // pane was closed (or it was detached) but a queued turn keeps it around
-                // for restart recovery. The session process is dead, so this file will
-                // never grow again; a resume respawns a fresh tail. Without this the
-                // tail polls the now-static/deleted file for the rest of the process.
-                let parked = found
-                    .as_ref()
-                    .is_some_and(|agent| agent.orphaned_queue_pane_id.is_some());
-                if parked || !tail_should_continue(current, &transcript_path) {
-                    if notice_active {
-                        state.emit(transcript_notice(&agent_id, &transcript_path, None));
-                    }
-                    state.clear_transcript_tail(&agent_id, &transcript_path, tail_generation);
-                    return;
+            if let Ok(false) = state.transcript_is_bound(&agent_id, &transcript_path) {
+                if notice_active {
+                    state.emit(transcript_notice(&agent_id, &transcript_path, None));
                 }
+                state.clear_transcript_tail(&agent_id, &transcript_path, tail_generation);
+                return;
             }
 
-            let snapshot = match read_transcript_from(&path, consumed) {
+            let snapshot = match reader.poll(&path, consumed) {
                 Ok(snapshot) => {
                     read_failures = 0;
-                    have_read_bound_file = true;
                     if notice_active {
                         notice_active = false;
                         state.emit(transcript_notice(&agent_id, &transcript_path, None));
@@ -323,7 +438,7 @@ fn start_transcript_tail_inner(
                     snapshot
                 }
                 Err(err) => {
-                    if should_recover_missing(err.kind(), have_read_bound_file)
+                    if should_recover_missing(err.kind(), !first_read)
                         && let Ok(Some(recovered_path)) = recover_missing_transcript(
                             &state,
                             &agent_id,
@@ -349,10 +464,7 @@ fn start_transcript_tail_inner(
                     // `fx` announces its session id at startup before writing
                     // `sessions/v2/<id>/log.jsonl` on the first turn. Do not flash
                     // "Transcript unavailable" while waiting for that first write.
-                    if adapter_id == "fx"
-                        && !have_read_bound_file
-                        && err.kind() == ErrorKind::NotFound
-                    {
+                    if adapter_id == "fx" && first_read && err.kind() == ErrorKind::NotFound {
                         thread::sleep(Duration::from_millis(500));
                         continue;
                     }
@@ -373,6 +485,10 @@ fn start_transcript_tail_inner(
                 }
             };
 
+            if !first_read && !snapshot.reset && snapshot.data.is_empty() {
+                thread::sleep(Duration::from_millis(350));
+                continue;
+            }
             let pending_workspace = {
                 let Ok(_tail_lease) = tail_gate.lock() else {
                     return;
@@ -381,206 +497,56 @@ fn start_transcript_tail_inner(
                     state.clear_transcript_tail(&agent_id, &transcript_path, tail_generation);
                     return;
                 }
-                let mut pending_workspace = None;
-                if snapshot.reset || first_read {
-                    // Rebuild from the whole file: either this is the tail's first read of
-                    // a freshly bound transcript (which must replace any prior timeline), or
-                    // the file is now shorter than what we'd already consumed (a truncation
-                    // or in-place rewrite) so our timeline no longer prefixes it.
-                    if transcript_is_whole_json_document(&path) {
-                        // ATIF JSON is one object, often without a trailing newline.
-                        // `complete_lines` would hold back the final `}` and the
-                        // document would never parse.
-                        raw_lines = whole_json_document_lines(&snapshot.data);
-                        raw_line_offset = 0;
-                    } else {
-                        raw_lines = complete_lines(&snapshot.data);
-                        raw_line_offset = snapshot.start_line_index;
-                    }
-                    let native_leaf_id = agent_native_leaf_id(&state, &agent_id);
-                    let turns = adapter.resolve_transcript_turns_at_leaf(
-                        &agent_id,
-                        raw_line_offset,
-                        &raw_lines,
-                        native_leaf_id.as_deref(),
-                    );
-                    // A rewritten whole-file transcript (Devin ATIF JSON) can be
-                    // mid-write or contain only skipped system steps. Replacing
-                    // with an empty parse would wipe a timeline we already have.
-                    let skip_empty_document =
-                        transcript_is_whole_json_document(&path) && turns.is_empty() && !first_read;
-                    if !skip_empty_document {
-                        // Bound-checked write: a rebind can land between this tail's
-                        // loop-top binding check and here, and an unconditional replace
-                        // would swap the new transcript's timeline for this dead file's
-                        // parse. A skipped write emits nothing; the next loop-top check
-                        // retires this tail.
-                        match state.replace_turns_for_transcript(
-                            &agent_id,
-                            &transcript_path,
-                            turns.clone(),
-                        ) {
-                            Err(err) => {
-                                state.emit(transcript_persist_error(
-                                    &agent_id,
-                                    &transcript_path,
-                                    &err,
-                                ));
-                            }
-                            Ok(true) => {
-                                state.emit(QmuxEvent::new(
-                                    "turn.updated",
-                                    None,
-                                    Some(agent_id.clone()),
-                                    json!({ "reset": true, "turns": turns }),
-                                ));
-                            }
-                            Ok(false) => {}
-                        }
-                    }
-                    let current_agent = state.agent(&agent_id).ok().flatten();
-                    if observe_snapshot_workspace {
-                        pending_workspace = raw_lines
-                            .iter()
-                            .filter_map(|line| adapter.transcript_workspace_observation(line))
-                            .filter(|observation| {
-                                workspace_observation_belongs_to_agent(
-                                    observation,
-                                    current_agent.as_ref(),
-                                )
-                            })
-                            .next_back();
-                    }
-                    line_index = raw_line_offset + raw_lines.len();
-                    consumed = snapshot.consumed_bytes;
+                let workspace_agent = if observe_snapshot_workspace && parser.workspace.is_some() {
+                    state.agent(&agent_id).ok().flatten()
                 } else {
-                    // Steady state: parse only the complete lines that arrived since the
-                    // last tick. line_index advances for every complete line (parsed or
-                    // not) so source indices stay aligned with the file's line numbers.
-                    let lines = complete_lines(&snapshot.data);
-                    let current_agent = state.agent(&agent_id).ok().flatten();
-                    if observe_snapshot_workspace {
-                        pending_workspace = lines
+                    None
+                };
+                if snapshot.reset || first_read || whole_document {
+                    // Never replay lifecycle events from a historical snapshot.
+                    consumed = snapshot.consumed_bytes;
+                    let start = snapshot.start_line_index;
+                    let raw_lines = snapshot.into_lines(whole_document);
+                    line_index = start + raw_lines.len();
+                    tail.report(tail.replace(start, &raw_lines, whole_document && !first_read));
+                    let workspace = workspace_agent.as_ref().and_then(|agent| {
+                        let observe = parser.workspace?;
+                        raw_lines
                             .iter()
-                            .filter_map(|line| adapter.transcript_workspace_observation(line))
-                            .filter(|observation| {
-                                workspace_observation_belongs_to_agent(
-                                    observation,
-                                    current_agent.as_ref(),
-                                )
+                            .rev()
+                            .filter_map(|line| observe(&serde_json::from_str(line).ok()?))
+                            .find(|observation| {
+                                workspace_observation_belongs_to_agent(observation, Some(agent))
                             })
-                            .next_back();
+                    });
+                    if parser.replay_when.is_some() {
+                        window = ReplayWindow::default();
+                        window.extend(raw_lines);
                     }
-                    let should_refresh_turns = lines
-                        .iter()
-                        .any(|line| adapter.transcript_line_can_update_turn_status(line));
-                    if should_refresh_turns {
-                        raw_lines.extend(lines.iter().cloned());
-                        trim_transcript_window(&mut raw_lines, &mut raw_line_offset);
-                        let native_leaf_id = agent_native_leaf_id(&state, &agent_id);
-                        let turns = adapter.resolve_transcript_turns_at_leaf(
-                            &agent_id,
-                            raw_line_offset,
-                            &raw_lines,
-                            native_leaf_id.as_deref(),
-                        );
-                        match state.replace_turns_for_transcript(
-                            &agent_id,
-                            &transcript_path,
-                            turns.clone(),
-                        ) {
-                            Err(err) => {
-                                state.emit(transcript_persist_error(
-                                    &agent_id,
-                                    &transcript_path,
-                                    &err,
-                                ));
-                            }
-                            Ok(true) => {
-                                state.emit(QmuxEvent::new(
-                                    "turn.updated",
-                                    None,
-                                    Some(agent_id.clone()),
-                                    json!({ "reset": true, "turns": turns }),
-                                ));
-                            }
-                            Ok(false) => {}
-                        }
-                    }
-                    let mut record_end = consumed;
-                    for (line, raw_record) in
-                        lines.into_iter().zip(snapshot.data.split_inclusive('\n'))
-                    {
-                        record_end += raw_record.len() as u64;
-                        let lifecycle_event = adapter.parse_transcript_lifecycle_event(&line);
-                        if !should_refresh_turns
-                            && let Some(turn) =
-                                adapter.parse_transcript_line(&agent_id, line_index, &line)
-                        {
-                            // Surface a persistence failure rather than silently emitting a
-                            // turn the store never recorded, which would drift the UI
-                            // timeline from recovered state. A write skipped because the
-                            // agent rebound mid-poll emits nothing.
-                            match state.append_turn_for_transcript(turn.clone(), &transcript_path) {
-                                Err(err) => {
-                                    state.emit(transcript_persist_error(
-                                        &agent_id,
-                                        &transcript_path,
-                                        &err,
-                                    ));
-                                }
-                                Ok(true) => {
-                                    state.emit(QmuxEvent::new(
-                                        "turn.appended",
-                                        None,
-                                        Some(agent_id.clone()),
-                                        json!({ "turn": turn }),
-                                    ));
-                                }
-                                Ok(false) => {}
-                            }
-                        }
-                        // Bare shell launches often omit `--model`; Claude/Codex still
-                        // write the active model into the transcript. Record it once it
-                        // differs so the session header can show e.g. "(Fable)".
-                        if let Some(model) = adapter.transcript_line_model(&line)
-                            && let Err(err) = maybe_record_agent_model(&state, &agent_id, &model)
-                        {
-                            state.emit(transcript_persist_error(&agent_id, &transcript_path, &err));
-                        }
-                        if !should_refresh_turns {
-                            raw_lines.push(line.to_string());
-                        }
-                        if let Some(lifecycle_event) = lifecycle_event
-                            && historical_end
-                                .as_ref()
-                                .is_none_or(|boundary| record_end > boundary.load(Ordering::SeqCst))
-                        {
-                            match transcript_lifecycle_agent_event(
-                                &state,
-                                &agent_id,
-                                &transcript_path,
-                                lifecycle_event,
-                            ) {
-                                Ok(Some(event)) => state.emit(event),
-                                Ok(None) => {}
-                                Err(err) => {
-                                    state.emit(transcript_persist_error(
-                                        &agent_id,
-                                        &transcript_path,
-                                        &err,
-                                    ));
-                                }
-                            }
-                        }
-                        line_index += 1;
-                    }
-                    if !should_refresh_turns {
-                        trim_transcript_window(&mut raw_lines, &mut raw_line_offset);
-                    }
+                    workspace
+                } else {
+                    let batch = decode_append(
+                        parser,
+                        &agent_id,
+                        line_index,
+                        consumed,
+                        &snapshot.data,
+                        workspace_agent.as_ref(),
+                    );
+                    line_index += batch.line_count;
                     consumed += snapshot.consumed_bytes;
+                    if parser.replay_when.is_some() {
+                        window.extend(snapshot.data.lines().map(str::to_owned));
+                    }
+                    if batch.replay {
+                        let start = line_index - window.lines.len();
+                        tail.report(tail.replace(start, window.lines.make_contiguous(), false));
+                    }
+                    for action in batch.actions {
+                        tail.report(tail.apply(action, historical_end.as_deref()));
+                    }
+                    batch.workspace
                 }
-                pending_workspace
             };
             first_read = false;
 
@@ -652,25 +618,17 @@ pub fn refresh_transcript_turns(
 ) -> Result<(), String> {
     let snapshot = read_transcript_from(Path::new(transcript_path), 0)
         .map_err(|err| format!("failed to read {transcript_path}: {err}"))?;
-    let lines = complete_lines(&snapshot.data);
-    let registry = adapter_registry(state.config());
-    let adapter = registry.get(adapter_id)?;
-    let native_leaf_id = agent_native_leaf_id(state, agent_id);
-    let turns = adapter.resolve_transcript_turns_at_leaf(
+    let adapter = state.adapters().get(adapter_id)?;
+    let whole_document = transcript_is_whole_json_document(Path::new(transcript_path));
+    let start = snapshot.start_line_index;
+    let lines = snapshot.into_lines(whole_document);
+    TranscriptTail {
+        state,
         agent_id,
-        snapshot.start_line_index,
-        &lines,
-        native_leaf_id.as_deref(),
-    );
-    if state.replace_turns_for_transcript(agent_id, transcript_path, turns.clone())? {
-        state.emit(QmuxEvent::new(
-            "turn.updated",
-            None,
-            Some(agent_id.to_string()),
-            json!({ "reset": true, "turns": turns }),
-        ));
+        path: transcript_path,
+        adapter,
     }
-    Ok(())
+    .replace(start, &lines, whole_document)
 }
 
 /// Parses a transcript file into `Turn`s for read-only inspection without
@@ -684,19 +642,13 @@ pub fn read_transcript_turns_readonly(
     let snapshot = read_transcript_from(Path::new(transcript_path), 0)
         .map_err(|err| format!("failed to read {transcript_path}: {err}"))?;
     let truncated = snapshot.start_line_index > 0;
-    let lines = if transcript_is_whole_json_document(Path::new(transcript_path)) {
-        if snapshot.data.trim().is_empty() {
-            Vec::new()
-        } else {
-            vec![snapshot.data]
-        }
-    } else {
-        complete_lines(&snapshot.data)
-    };
-    let registry = adapter_registry(state.config());
-    let adapter = registry.get(adapter_id)?;
+    let start = snapshot.start_line_index;
+    let lines = snapshot.into_lines(transcript_is_whole_json_document(Path::new(
+        transcript_path,
+    )));
+    let adapter = state.adapters().get(adapter_id)?;
     Ok((
-        adapter.resolve_transcript_turns_at_leaf(owner_id, snapshot.start_line_index, &lines, None),
+        adapter.resolve_transcript_turns_at_leaf(owner_id, start, &lines, None),
         truncated,
     ))
 }
@@ -716,6 +668,7 @@ const READ_FAILURE_NOTICE_THRESHOLD: u32 = 6;
 // for branch/rollback resolution, but never retain or read an unbounded transcript.
 const TRANSCRIPT_TAIL_LINE_LIMIT: usize = 20_000;
 const TRANSCRIPT_TAIL_BYTE_LIMIT: u64 = 16 * 1024 * 1024;
+const BOUNDARY_BYTES: usize = 128;
 
 /// Devin `--export` (and Devin's native transcripts) are pretty-printed ATIF
 /// JSON objects rewritten as a whole file after each turn, not JSONL. The tailer
@@ -724,11 +677,25 @@ fn transcript_is_whole_json_document(path: &Path) -> bool {
     path.extension().and_then(|ext| ext.to_str()) == Some("json")
 }
 
-fn trim_transcript_window(lines: &mut Vec<String>, source_index_offset: &mut usize) {
-    let overflow = lines.len().saturating_sub(TRANSCRIPT_TAIL_LINE_LIMIT);
-    if overflow > 0 {
-        lines.drain(..overflow);
-        *source_index_offset += overflow;
+/// Evict from the front without moving thousands of strings on every append.
+/// Only a replay needs a contiguous slice for the provider's resolver.
+#[derive(Default)]
+struct ReplayWindow {
+    lines: VecDeque<String>,
+    bytes: usize,
+}
+
+impl ReplayWindow {
+    fn extend(&mut self, records: impl IntoIterator<Item = String>) {
+        for record in records {
+            self.bytes += record.len() + 1;
+            self.lines.push_back(record);
+            while self.lines.len() > TRANSCRIPT_TAIL_LINE_LIMIT
+                || self.bytes > TRANSCRIPT_TAIL_BYTE_LIMIT as usize
+            {
+                self.bytes -= self.lines.pop_front().unwrap().len() + 1;
+            }
+        }
     }
 }
 
@@ -2064,15 +2031,16 @@ fn complete_lines(raw: &str) -> Vec<String> {
 /// The entire JSON document as a single record. Pretty-printed ATIF files from
 /// Devin do not end in a newline, so JSONL `complete_lines` would drop the
 /// closing brace.
-fn whole_json_document_lines(data: &str) -> Vec<String> {
+fn whole_json_document_lines(data: String) -> Vec<String> {
     if data.is_empty() {
         Vec::new()
     } else {
-        vec![data.to_string()]
+        vec![data]
     }
 }
 
 /// Result of an incremental transcript read.
+#[derive(Default)]
 struct TranscriptRead {
     /// File content from the read offset, or the whole file when `reset` is set.
     data: String,
@@ -2091,31 +2059,83 @@ struct TranscriptRead {
     reset: bool,
 }
 
-/// Reads a transcript incrementally: only the bytes appended past `offset`. When
-/// the file has shrunk below `offset` it reads the whole file and flags a reset so
-/// the caller rebuilds the timeline. `offset` is always a newline boundary, so the
-/// read starts on a valid-UTF-8 boundary; the *end* may land mid-record, so the read
-/// holds back any unterminated trailing bytes (see `read_complete_lines_utf8`).
-fn read_transcript_from(path: &Path, offset: u64) -> std::io::Result<TranscriptRead> {
-    if transcript_is_whole_json_document(path) {
-        return read_whole_json_document(path, offset);
+impl TranscriptRead {
+    fn into_lines(self, whole_document: bool) -> Vec<String> {
+        if whole_document {
+            whole_json_document_lines(self.data)
+        } else {
+            complete_lines(&self.data)
+        }
     }
-    let mut file = fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    // A shrink below `offset` is an obvious truncation/rewrite. An in-place rewrite to
-    // the same-or-greater length is subtler: `offset` is always a newline boundary, so
-    // if the byte just before it is no longer '\n', the bytes up to `offset` changed and
-    // appending from here would splice new content onto a stale timeline. Rebuild in
-    // both cases. (This catches the common rewrite where line boundaries shift; a rewrite
-    // that happens to keep a newline at exactly `offset - 1` still reads as an append.)
-    let rewritten_in_place =
-        offset > 0 && len >= offset && !byte_before_is_newline(&mut file, offset)?;
+}
+
+fn read_transcript_from(path: &Path, offset: u64) -> std::io::Result<TranscriptRead> {
+    TranscriptReader::default().poll(path, offset)
+}
+
+/// Keep the last successful version, including any unfinished record. An idle
+/// poll need not read that record again, even if it spans megabytes.
+#[derive(Default)]
+struct TranscriptReader {
+    previous: Option<fs::Metadata>,
+    boundary: Vec<u8>,
+}
+
+impl TranscriptReader {
+    fn poll(&mut self, path: &Path, offset: u64) -> std::io::Result<TranscriptRead> {
+        let mut file = fs::File::open(path)?;
+        let current = file.metadata()?;
+        let len = current.len();
+        let mut replaced = false;
+        if let Some(previous) = &self.previous {
+            replaced = (previous.dev(), previous.ino()) != (current.dev(), current.ino());
+            if !replaced && previous.len() == len {
+                if previous.modified()? == current.modified()? {
+                    return Ok(TranscriptRead::default());
+                }
+                // A change to a partial record can still be an ordinary append.
+                replaced = len == offset;
+            }
+        }
+
+        let whole = transcript_is_whole_json_document(path);
+        let start = if replaced { 0 } else { offset };
+        let mut snapshot = if whole {
+            read_whole_json_document(file, len, start)?
+        } else {
+            read_jsonl(&mut file, len, start, &self.boundary)?
+        };
+        snapshot.reset |= replaced;
+        if !whole && (snapshot.reset || snapshot.consumed_bytes > 0) {
+            // Compare a small overlap on growth: a truncate-and-refill can
+            // preserve the old newline position while changing its contents.
+            self.boundary.clear();
+            let data = &snapshot.data;
+            let start = data.ceil_char_boundary(data.len().saturating_sub(BOUNDARY_BYTES));
+            let suffix = &data[start..];
+            // Lossy decoding changes the byte representation; fall back to
+            // checking just the newline when this overlap may be lossy.
+            if suffix.len() as u64 <= snapshot.consumed_bytes && !suffix.contains('\u{fffd}') {
+                self.boundary.extend_from_slice(suffix.as_bytes());
+            }
+        }
+        self.previous = Some(current);
+        Ok(snapshot)
+    }
+}
+
+fn read_jsonl(
+    file: &mut fs::File,
+    len: u64,
+    offset: u64,
+    boundary: &[u8],
+) -> std::io::Result<TranscriptRead> {
     if offset == 0
         || len < offset
-        || rewritten_in_place
         || len.saturating_sub(offset) > TRANSCRIPT_TAIL_BYTE_LIMIT
+        || !matches_boundary(file, offset, boundary)?
     {
-        let (data, consumed_bytes, start_line_index) = read_complete_tail_utf8(&mut file)?;
+        let (data, consumed_bytes, start_line_index) = read_complete_tail_utf8(file)?;
         return Ok(TranscriptRead {
             data,
             consumed_bytes,
@@ -2123,12 +2143,10 @@ fn read_transcript_from(path: &Path, offset: u64) -> std::io::Result<TranscriptR
             reset: offset > 0,
         });
     }
-    if offset > 0 {
-        file.seek(SeekFrom::Start(offset))?;
-    }
-    let (data, consumed_bytes) = read_complete_lines_utf8(&mut file)?;
+    // matches_boundary leaves the file positioned at the first new byte.
+    let (data, consumed_bytes) = read_complete_lines_utf8(file.take(len - offset))?;
     if data.bytes().filter(|byte| *byte == b'\n').count() > TRANSCRIPT_TAIL_LINE_LIMIT {
-        let (data, consumed_bytes, start_line_index) = read_complete_tail_utf8(&mut file)?;
+        let (data, consumed_bytes, start_line_index) = read_complete_tail_utf8(file)?;
         return Ok(TranscriptRead {
             data,
             consumed_bytes,
@@ -2145,26 +2163,20 @@ fn read_transcript_from(path: &Path, offset: u64) -> std::io::Result<TranscriptR
 }
 
 /// Reads a pretty-printed JSON transcript from the start. JSONL tail windows
-/// would drop the opening `{` and make the document unparseable. Unchanged
-/// length is treated as a no-op so we do not rebuild the timeline every poll.
-fn read_whole_json_document(path: &Path, offset: u64) -> std::io::Result<TranscriptRead> {
-    let mut file = fs::File::open(path)?;
-    let len = file.metadata()?.len();
+/// would drop the opening `{` and make the document unparseable.
+fn read_whole_json_document(
+    file: fs::File,
+    len: u64,
+    offset: u64,
+) -> std::io::Result<TranscriptRead> {
     if offset > 0 && len == offset {
-        return Ok(TranscriptRead {
-            data: String::new(),
-            consumed_bytes: 0,
-            start_line_index: 0,
-            reset: false,
-        });
+        return Ok(TranscriptRead::default());
     }
-    file.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    file.take(TRANSCRIPT_TAIL_BYTE_LIMIT)
+    let mut bytes = Vec::with_capacity(len.min(TRANSCRIPT_TAIL_BYTE_LIMIT) as usize);
+    file.take(len.min(TRANSCRIPT_TAIL_BYTE_LIMIT))
         .read_to_end(&mut bytes)?;
-    let data = String::from_utf8_lossy(&bytes).into_owned();
     Ok(TranscriptRead {
-        data,
+        data: decode_utf8(bytes),
         consumed_bytes: len,
         start_line_index: 0,
         reset: offset > 0,
@@ -2228,20 +2240,21 @@ fn read_complete_tail_utf8(file: &mut fs::File) -> std::io::Result<(String, u64,
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = vec![0; (complete_end - start) as usize];
     file.read_exact(&mut bytes)?;
-    Ok((
-        String::from_utf8_lossy(&bytes).into_owned(),
-        complete_end,
-        start_line_index,
-    ))
+    Ok((decode_utf8(bytes), complete_end, start_line_index))
 }
 
-/// Reads the single byte at `offset - 1` to check the tail offset still lands just
-/// after a newline. Caller guarantees `0 < offset <= len`, so the byte exists.
-fn byte_before_is_newline(file: &mut fs::File, offset: u64) -> std::io::Result<bool> {
-    file.seek(SeekFrom::Start(offset - 1))?;
-    let mut byte = [0u8; 1];
-    file.read_exact(&mut byte)?;
-    Ok(byte[0] == b'\n')
+fn matches_boundary(file: &mut fs::File, offset: u64, boundary: &[u8]) -> std::io::Result<bool> {
+    let expected = if boundary.is_empty() { b"\n" } else { boundary };
+    let mut buffer = [0; BOUNDARY_BYTES];
+    let actual = &mut buffer[..expected.len()];
+    file.seek(SeekFrom::Start(offset - expected.len() as u64))?;
+    file.read_exact(actual)?;
+    Ok(actual == expected)
+}
+
+fn decode_utf8(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 /// Reads from the file's current position to EOF and returns the longest prefix that
@@ -2254,26 +2267,15 @@ fn byte_before_is_newline(file: &mut fs::File, offset: u64) -> std::io::Result<b
 /// its raw byte length (`cut`): a complete line can still hold an invalid byte mid-way,
 /// which `from_utf8_lossy` expands to a 3-byte U+FFFD, so the decoded string's length is
 /// not a reliable file offset — the caller must advance by the raw byte count.
-fn read_complete_lines_utf8(file: &mut fs::File) -> std::io::Result<(String, u64)> {
+fn read_complete_lines_utf8(mut file: impl Read) -> std::io::Result<(String, u64)> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     let cut = bytes
         .iter()
         .rposition(|&byte| byte == b'\n')
         .map_or(0, |idx| idx + 1);
-    Ok((
-        String::from_utf8_lossy(&bytes[..cut]).into_owned(),
-        cut as u64,
-    ))
-}
-
-/// Whether a tail bound to `bound_path` should keep running. `current` is the
-/// agent's freshly looked-up transcript path: `Some(Some(path))` when the agent
-/// exists with a path set, `Some(None)` when it exists with none, and `None` when
-/// the agent is gone. The tail only continues while the agent is still pointing at
-/// the exact file this tail was started for; any rotation or removal stops it.
-fn tail_should_continue(current: Option<Option<&str>>, bound_path: &str) -> bool {
-    matches!(current, Some(Some(path)) if path == bound_path)
+    bytes.truncate(cut);
+    Ok((decode_utf8(bytes), cut as u64))
 }
 
 /// Whether a failed read should recover onto a sibling transcript. Only a file we
@@ -2627,17 +2629,20 @@ mod tests {
 
     #[test]
     fn tail_continues_only_while_bound_to_the_same_path() {
-        // Agent still pointing at this tail's file: keep tailing.
-        assert!(tail_should_continue(Some(Some("/t/a.jsonl")), "/t/a.jsonl"));
-        // Rotated to a new transcript (resume/compact/new session): stop.
-        assert!(!tail_should_continue(
-            Some(Some("/t/b.jsonl")),
-            "/t/a.jsonl"
-        ));
-        // Path cleared while the agent lives: stop.
-        assert!(!tail_should_continue(Some(None), "/t/a.jsonl"));
-        // Agent gone entirely: stop.
-        assert!(!tail_should_continue(None, "/t/a.jsonl"));
+        let state = test_state();
+        let mut agent = sample_agent(AgentStatus::Running);
+        let bound = |path| state.transcript_is_bound("agent-1", path).unwrap();
+        assert!(!bound("/tmp/session.jsonl"));
+        state.insert_agent(agent.clone()).unwrap();
+        assert!(bound("/tmp/session.jsonl"));
+        assert!(!bound("/tmp/other.jsonl"));
+        agent.orphaned_queue_pane_id = agent.pane_id.take();
+        state.insert_agent(agent.clone()).unwrap();
+        assert!(!bound("/tmp/session.jsonl"));
+        agent.orphaned_queue_pane_id = None;
+        agent.transcript_path = None;
+        state.insert_agent(agent).unwrap();
+        assert!(!bound("/tmp/session.jsonl"));
     }
 
     #[test]
@@ -2671,8 +2676,47 @@ mod tests {
             !complete_lines(data).join("\n").ends_with('}'),
             "JSONL complete_lines must hold back the unterminated closing brace"
         );
-        assert_eq!(whole_json_document_lines(data).join("\n"), data);
-        assert!(whole_json_document_lines("").is_empty());
+        assert_eq!(whole_json_document_lines(data.into()).join("\n"), data);
+        assert!(whole_json_document_lines(String::new()).is_empty());
+    }
+
+    #[test]
+    fn append_decodes_sparse_records_in_order_and_preserves_byte_boundaries() {
+        let state = test_state();
+        let parser = state.adapters().get("codex").unwrap().transcript_parser();
+        let prefix =
+            "not json\r\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\r\n";
+        let data = format!(
+            "{prefix}{}\n{}\n",
+            json!({"type":"turn_context","payload":{"model":"m1"}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":"hello"}})
+        );
+        let batch = decode_append(parser, "a", 12, 200, &data, None);
+        assert!(!batch.replay);
+        assert_eq!(batch.line_count, 4);
+        assert!(matches!(batch.actions.as_slice(), [
+            TailAction::Lifecycle(TranscriptLifecycleEvent::TurnStarted, end),
+            TailAction::Model(model),
+            TailAction::Append(turn)
+        ] if *end == 200 + prefix.len() as u64 && model == "m1" && turn.source_index == 15));
+    }
+
+    #[test]
+    fn rollback_in_a_batch_replaces_appends_but_keeps_live_signals() {
+        let state = test_state();
+        let parser = state.adapters().get("codex").unwrap().transcript_parser();
+        let data = [
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":"before"}}),
+            json!({"type":"event_msg","payload":{"type":"turn_aborted"}}),
+            json!({"type":"turn_context","payload":{"model":"m2"}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":"after"}}),
+        ].map(|record| format!("{record}\n")).concat();
+        let batch = decode_append(parser, "a", 0, 0, &data, None);
+        assert!(batch.replay);
+        assert!(matches!(batch.actions.as_slice(), [
+            TailAction::Lifecycle(TranscriptLifecycleEvent::Interrupted, _),
+            TailAction::Model(model)
+        ] if model == "m2"));
     }
 
     #[test]
@@ -2706,6 +2750,68 @@ mod tests {
         assert_eq!(read.consumed_bytes, 16);
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn live_reader_detects_equal_length_rewrites_and_rotations() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        for name in ["session.json", "session.jsonl"] {
+            let path = dir.join(name);
+            let mut reader = TranscriptReader::default();
+            fs::write(&path, "{\"i\":1}\n").unwrap();
+            let offset = reader.poll(&path, 0).unwrap().consumed_bytes;
+            assert!(reader.poll(&path, offset).unwrap().data.is_empty());
+            fs::write(&path, "{\"i\":2}\n").unwrap();
+            // Avoid depending on filesystem timestamp resolution.
+            let file = fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(1234))
+                .unwrap();
+            let rewritten = reader.poll(&path, offset).unwrap();
+            assert!(rewritten.reset);
+            assert_eq!(rewritten.data, "{\"i\":2}\n");
+            let replacement = dir.join("new");
+            fs::write(&replacement, "{\"i\":3}\n").unwrap();
+            fs::rename(replacement, &path).unwrap();
+            let rotated = reader.poll(&path, offset).unwrap();
+            assert!(rotated.reset);
+            assert_eq!(rotated.data, "{\"i\":3}\n");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn live_reader_distinguishes_partial_appends_from_aligned_rewrites() {
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.jsonl");
+        let mut reader = TranscriptReader::default();
+        fs::write(&path, "aa\nb").unwrap();
+        let first = reader.poll(&path, 0).unwrap();
+        assert_eq!(first.data, "aa\n");
+        assert!(reader.poll(&path, 3).unwrap().data.is_empty());
+        fs::write(&path, "aa\nbb\n").unwrap();
+        let appended = reader.poll(&path, 3).unwrap();
+        assert!(!appended.reset);
+        assert_eq!(appended.data, "bb\n");
+        fs::write(&path, "xx\nyy\nzz\n").unwrap();
+        let replaced = reader.poll(&path, 6).unwrap();
+        assert!(replaced.reset);
+        assert_eq!(replaced.data, "xx\nyy\nzz\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replay_window_evicts_by_record_count_and_bytes() {
+        let mut window = ReplayWindow::default();
+        window.extend((0..=TRANSCRIPT_TAIL_LINE_LIMIT).map(|i| i.to_string()));
+        assert_eq!(window.lines.len(), TRANSCRIPT_TAIL_LINE_LIMIT);
+        assert_eq!(window.lines.front().unwrap(), "1");
+        window.extend(["a".repeat(TRANSCRIPT_TAIL_BYTE_LIMIT as usize - 1)]);
+        assert_eq!(window.lines.len(), 1);
+        window.extend(["newest".to_string()]);
+        assert_eq!(window.lines.front().unwrap(), "newest");
+        assert_eq!(window.bytes, 7);
     }
 
     #[test]

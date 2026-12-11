@@ -1,11 +1,10 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy,
-    FORK_AT_MESSAGE_EMPTY_ERROR, LaunchEnv, MessageAnchor, PrepareShellAgentLaunchRequest,
-    PreparedShellAgentLaunch, ShellCommandIntegration, SpawnAgentRequest, TranscriptLifecycleEvent,
-    WorkspaceObservation, apply_shell_cli_model, ensure_on_path, hook_transcript_path_acceptable,
-    model_from_codex_transcript_line, new_uuid_v4, parse_transcript_records, prepared_shell_agent,
-    record_shell_fork_lineage, record_shell_session_lineage, reusable_session_agent,
-    shell_cli_model, shell_quote_arg, shell_quote_path,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, FORK_AT_MESSAGE_EMPTY_ERROR,
+    LaunchEnv, MessageAnchor, PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch,
+    ShellCommandIntegration, ShellSession, SpawnAgentRequest, TranscriptLifecycleEvent,
+    TranscriptParser, WorkspaceObservation, ensure_on_path, hook_transcript_path_acceptable,
+    model_from_codex_transcript, new_uuid_v4, parse_transcript_records, record_shell_fork_lineage,
+    shell_quote_arg, shell_quote_path,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -24,7 +23,7 @@ use crate::turn_queue::is_shell_escape_turn;
 use crate::workspace::{
     ActiveWorkspaceSource, AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane,
     configured_worktree_root_for_cwd, mark_agent_failed, mark_agent_spawn_failed,
-    prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -206,25 +205,14 @@ impl AgentAdapter for CodexAdapter {
         self.ingest_codex_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
-    }
-
-    fn parse_transcript_lifecycle_event(&self, line: &str) -> Option<TranscriptLifecycleEvent> {
-        parse_transcript_lifecycle_event(line)
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        model_from_codex_transcript_line(line)
-    }
-
-    fn transcript_workspace_observation(&self, line: &str) -> Option<WorkspaceObservation> {
-        codex_workspace_observation(line)
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            lifecycle: Some(parse_lifecycle_event),
+            model: Some(model_from_codex_transcript),
+            workspace: Some(codex_workspace_observation),
+            replay_when: Some(is_codex_status_event),
+        }
     }
 
     fn resolve_transcript_turns(
@@ -234,10 +222,6 @@ impl AgentAdapter for CodexAdapter {
         lines: &[String],
     ) -> Vec<Turn> {
         resolve_transcript_turns_from(agent_id, source_index_offset, lines)
-    }
-
-    fn transcript_line_can_update_turn_status(&self, line: &str) -> bool {
-        is_codex_status_event(line)
     }
 
     fn synthesize_truncated_session(
@@ -292,22 +276,6 @@ impl AgentAdapter for CodexAdapter {
         prompt: Option<&str>,
     ) -> Result<(PaneInfo, AgentInfo), String> {
         CodexAdapter::fork_pane(self, state, source, use_worktree, prompt)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 
@@ -749,47 +717,12 @@ impl CodexAdapter {
         let cwd_str = agent_cwd.display().to_string();
         let resume_session_id = codex_resume_session_id(&request.args).map(str::to_string);
         let fork_point = codex_fork_source_session_id(&request.args).map(str::to_string);
-        let shell_model = shell_cli_model(&request.args);
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_model,
-                        effort: None,
-                        // Typing `codex` in a shell runs in the current directory; no worktree.
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            fork_point.as_deref(),
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            fork_point: fork_point.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = attach_codex_agent_pane(
             state,
             &agent.id,
@@ -829,17 +762,7 @@ impl CodexAdapter {
         let launch_envs = if host.is_local() {
             envs
         } else {
-            let identity = state
-                .list_panes()?
-                .into_iter()
-                .find(|pane| pane.id == request.pane_id)
-                .and_then(|pane| pane.remote_session)
-                .ok_or_else(|| {
-                    format!(
-                        "remote pane {} is missing its tmux session identity",
-                        request.pane_id
-                    )
-                })?;
+            let identity = state.require_remote_session(&request.pane_id)?;
             host.tmux_pane_envs(
                 &identity,
                 &state.pane_remote_token(&request.pane_id)?,
@@ -874,13 +797,9 @@ impl CodexAdapter {
         notification: AdapterNotification,
     ) -> Result<AdapterNotificationOutcome, String> {
         let pane_id = notification.pane_id.clone();
-        let remote_pane = pane_id.as_deref().is_some_and(|pane_id| {
-            state.list_panes().ok().is_some_and(|panes| {
-                panes
-                    .iter()
-                    .any(|pane| pane.id == pane_id && pane.remote_session.is_some())
-            })
-        });
+        let remote_pane = pane_id
+            .as_deref()
+            .is_some_and(|pane_id| state.pane_is_remote(pane_id).ok() == Some(Some(true)));
         let mut send_tracking = None;
         let mut agent = notification
             .agent_id
@@ -1045,7 +964,7 @@ impl CodexAdapter {
                 // Codex fires Stop between auto-review/guardian jobs and when
                 // the TUI queues another prompt, then continues the same turn.
                 // Waiters and this agent's own queue settle on transcript
-                // `task_complete` instead (see parse_transcript_lifecycle_event).
+                // `task_complete` instead (see parse_lifecycle_event).
                 let waiting_on_subagents = if let Some(agent) = agent.as_mut() {
                     if state.agent_has_active_subagents(&agent.id)? {
                         agent.status = AgentStatus::Running;
@@ -2424,15 +2343,13 @@ fn looks_like_codex_session_id(value: &str) -> bool {
         && !value.chars().any(|ch| ch.is_control())
 }
 
-fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     if value.get("type").and_then(Value::as_str) != Some("response_item") {
         return None;
     }
     let payload = value.get("payload")?;
     let item_type = payload.get("type").and_then(Value::as_str)?;
-    let session_id =
-        string_field(&value, "session_id").or_else(|| string_field(&value, "sessionId"));
+    let session_id = string_field(value, "session_id").or_else(|| string_field(value, "sessionId"));
 
     let (role, blocks) = match item_type {
         "message" => {
@@ -2483,7 +2400,7 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
         role,
         blocks,
         source_index,
-        timestamp: super::native_timestamp_ms(&value),
+        timestamp: super::native_timestamp_ms(value),
         status: None,
         status_reason: None,
         context_status: None,
@@ -2493,8 +2410,7 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
     })
 }
 
-fn codex_workspace_observation(line: &str) -> Option<WorkspaceObservation> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn codex_workspace_observation(value: &Value) -> Option<WorkspaceObservation> {
     let raw_cwd = match value.get("type").and_then(Value::as_str)? {
         "turn_context" => value
             .get("payload")?
@@ -2520,8 +2436,8 @@ fn codex_workspace_observation(line: &str) -> Option<WorkspaceObservation> {
     Some(WorkspaceObservation {
         cwd: decode_codex_cwd(raw_cwd)?,
         source: ActiveWorkspaceSource::Codex,
-        session_id: codex_observation_session_id(&value),
-        observed_at_millis: super::native_timestamp_ms(&value)
+        session_id: codex_observation_session_id(value),
+        observed_at_millis: super::native_timestamp_ms(value)
             .and_then(|millis| u128::try_from(millis).ok()),
     })
 }
@@ -2586,7 +2502,7 @@ fn resolve_transcript_turns_from(
                     codex_payload_is_user_turn_boundary(payload),
                 )
             });
-            if let Some(turn) = parse_transcript_line(agent_id, source_index, line) {
+            if let Some(turn) = parse_turn(agent_id, source_index, &value) {
                 if let Some(segment_index) = segment_index {
                     active_segments[segment_index]
                         .turn_source_indices
@@ -2999,10 +2915,7 @@ fn codex_fork_rollout_path(transcript_path: &Path, session_id: &str) -> Result<P
     Ok(parent.join(format!("rollout-{timestamp}-{session_id}.jsonl")))
 }
 
-fn is_codex_status_event(line: &str) -> bool {
-    let Ok(value) = serde_json::from_str::<Value>(line) else {
-        return false;
-    };
+fn is_codex_status_event(value: &Value) -> bool {
     // A `compacted` record replaces earlier history with its own
     // `replacement_history`, so the whole visible transcript has to be re-resolved
     // rather than appended one line at a time.
@@ -3022,8 +2935,7 @@ fn is_codex_status_event(line: &str) -> bool {
     matches!(event_type, "turn_aborted" | "thread_rolled_back")
 }
 
-fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_lifecycle_event(value: &Value) -> Option<TranscriptLifecycleEvent> {
     if value.get("type").and_then(Value::as_str) != Some("event_msg") {
         return None;
     }
@@ -3114,6 +3026,10 @@ fn codex_tool_input(payload: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
     use crate::config::{
         AdapterConfigs, ClaudeAdapterConfig, CodexAdapterConfig, GrokAdapterConfig,
         MuseAdapterConfig, OpencodeAdapterConfig,
@@ -3137,8 +3053,7 @@ mod tests {
             "type": "turn_context",
             "session_id": "child-session",
             "payload": { "cwd": "/tmp/feature worktree" }
-        })
-        .to_string();
+        });
 
         assert_eq!(
             codex_workspace_observation(&line),
@@ -3165,8 +3080,7 @@ mod tests {
                     "status": "completed"
                 }
             }
-        })
-        .to_string();
+        });
 
         assert_eq!(
             codex_workspace_observation(&line),
@@ -3181,15 +3095,14 @@ mod tests {
 
     #[test]
     fn workspace_observation_ignores_session_and_incomplete_command_records() {
-        let session = json!({ "type": "session_meta", "cwd": "/wrong" }).to_string();
+        let session = json!({ "type": "session_meta", "cwd": "/wrong" });
         let started = json!({
             "type": "event_msg",
             "payload": {
                 "type": "item_started",
                 "item": { "type": "CommandExecution", "cwd": "/wrong" }
             }
-        })
-        .to_string();
+        });
 
         assert_eq!(codex_workspace_observation(&session), None);
         assert_eq!(codex_workspace_observation(&started), None);
@@ -4192,7 +4105,7 @@ trusted_hash = "sha256:trusted"
         assert_eq!(fs::read_to_string(&old_path).unwrap(), old_source);
         assert!(
             !state
-                .replace_turns_for_transcript("agent-1", old_path.to_str().unwrap(), old_turns)
+                .replace_turns_for_transcript("agent-1", old_path.to_str().unwrap(), &old_turns)
                 .unwrap()
         );
 
@@ -5265,37 +5178,33 @@ trusted_hash = "sha256:trusted"
                 "turn_id": "turn-1",
                 "reason": "interrupted"
             }
-        })
-        .to_string();
+        });
         let user_message_line = json!({
             "type": "event_msg",
             "payload": { "type": "user_message", "message": "fix the bug" }
-        })
-        .to_string();
+        });
         let task_started_line = json!({
             "type": "event_msg",
             "payload": { "type": "task_started", "turn_id": "turn-2" }
-        })
-        .to_string();
+        });
         let task_complete_line = json!({
             "type": "event_msg",
             "payload": { "type": "task_complete", "turn_id": "turn-2" }
-        })
-        .to_string();
+        });
 
         assert_eq!(
-            parse_transcript_lifecycle_event(&abort_line),
+            parse_lifecycle_event(&abort_line),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
         assert_eq!(
-            parse_transcript_lifecycle_event(&task_started_line),
+            parse_lifecycle_event(&task_started_line),
             Some(TranscriptLifecycleEvent::TurnStarted)
         );
         assert_eq!(
-            parse_transcript_lifecycle_event(&task_complete_line),
+            parse_lifecycle_event(&task_complete_line),
             Some(TranscriptLifecycleEvent::TurnCompleted)
         );
-        assert_eq!(parse_transcript_lifecycle_event(&user_message_line), None);
+        assert_eq!(parse_lifecycle_event(&user_message_line), None);
     }
 
     #[test]

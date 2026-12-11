@@ -4862,7 +4862,7 @@ fn transcript_scoped_turn_writes_apply_only_while_bound() {
 
     assert!(
         state
-            .append_turn_for_transcript(sample_user_turn("agent-1", "live"), "/tmp/current.jsonl")
+            .append_turn_for_transcript(&sample_user_turn("agent-1", "live"), "/tmp/current.jsonl")
             .unwrap()
     );
 
@@ -4871,7 +4871,7 @@ fn transcript_scoped_turn_writes_apply_only_while_bound() {
     stale.source_index = 9;
     assert!(
         !state
-            .append_turn_for_transcript(stale, "/tmp/old.jsonl")
+            .append_turn_for_transcript(&stale, "/tmp/old.jsonl")
             .unwrap()
     );
     assert!(
@@ -4879,7 +4879,7 @@ fn transcript_scoped_turn_writes_apply_only_while_bound() {
             .replace_turns_for_transcript(
                 "agent-1",
                 "/tmp/old.jsonl",
-                vec![sample_user_turn("agent-1", "stale history")],
+                &[sample_user_turn("agent-1", "stale history")],
             )
             .unwrap()
     );
@@ -4896,7 +4896,7 @@ fn transcript_scoped_turn_writes_apply_only_while_bound() {
             .replace_turns_for_transcript(
                 "agent-1",
                 "/tmp/current.jsonl",
-                vec![sample_user_turn("agent-1", "refreshed")],
+                &[sample_user_turn("agent-1", "refreshed")],
             )
             .unwrap()
     );

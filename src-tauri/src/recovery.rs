@@ -1,4 +1,3 @@
-use crate::adapters::adapter_registry;
 use crate::events::QmuxEvent;
 use crate::pty::{reattach_remote_pane, respawn_shell_pane};
 use crate::scrollback::append_pane_scrollback;
@@ -172,7 +171,8 @@ fn restore_closed_pane_snapshot(
                 })?
                 .agent
                 .clone();
-            adapter_registry(state.config())
+            state
+                .adapters()
                 .get(&agent.adapter)?
                 .resume(state, &snapshot.pane, &agent)?;
         }
@@ -207,7 +207,8 @@ fn respawn_agent_pane(state: &AppState, pane: &PaneInfo) -> Result<PaneInfo, Str
     let agent = state
         .agent(agent_id)?
         .ok_or_else(|| format!("agent {agent_id} was not found in persisted state"))?;
-    adapter_registry(state.config())
+    state
+        .adapters()
         .get(&agent.adapter)?
         .resume(state, pane, &agent)
 }

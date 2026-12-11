@@ -5,7 +5,7 @@ mod program_status;
 mod research_state;
 mod typing;
 
-use crate::adapters::MessageAnchor;
+use crate::adapters::{AdapterRegistry, MessageAnchor};
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
 use crate::host::RemoteTmuxCommands;
@@ -344,6 +344,7 @@ struct AppStateInner {
     program_resume: crate::program_resume::ResumeStore,
     resume_monitor: std::sync::Once,
     config: QmuxConfig,
+    adapters: AdapterRegistry,
     pane_tokens: Mutex<HashMap<String, String>>,
     // Credentials exposed across an SSH reverse-forward. Kept distinct from local
     // pane tokens so the control socket can apply a remote-only command policy and
@@ -2202,6 +2203,7 @@ impl AppState {
                 restore_handoffs: Default::default(),
                 program_resume: Default::default(),
                 resume_monitor: std::sync::Once::new(),
+                adapters: AdapterRegistry::new(&config),
                 config,
                 pane_tokens: Mutex::new(HashMap::new()),
                 remote_tokens: Mutex::new(HashMap::new()),
@@ -2649,6 +2651,10 @@ impl AppState {
 
     pub fn config(&self) -> &QmuxConfig {
         &self.inner.config
+    }
+
+    pub fn adapters(&self) -> &AdapterRegistry {
+        &self.inner.adapters
     }
 
     /// Loads persisted metadata into the in-memory model and enables persistence.
@@ -4239,6 +4245,36 @@ impl AppState {
             .map(|runtime| runtime.info.group_id.clone()))
     }
 
+    /// A missing pane is not evidence that a hook belongs to a local session.
+    pub(crate) fn pane_is_remote(&self, pane_id: &str) -> Result<Option<bool>, String> {
+        let model = self.inner.model.lock().map_err(|_| "model lock poisoned")?;
+        Ok(model
+            .panes
+            .get(pane_id)
+            .map(|pane| pane.info.remote_session.is_some()))
+    }
+
+    pub(crate) fn require_remote_session(
+        &self,
+        pane_id: &str,
+    ) -> Result<RemoteSessionIdentity, String> {
+        let model = self.inner.model.lock().map_err(|_| "model lock poisoned")?;
+        model
+            .panes
+            .get(pane_id)
+            .and_then(|pane| pane.info.remote_session.clone())
+            .ok_or_else(|| format!("remote pane {pane_id} is missing its tmux session identity"))
+    }
+
+    /// Idle tails check this every poll. A parked agent survives for queue
+    /// recovery, but its dead session no longer needs a file watcher.
+    pub(crate) fn transcript_is_bound(&self, agent_id: &str, path: &str) -> Result<bool, String> {
+        let model = self.inner.model.lock().map_err(|_| "model lock poisoned")?;
+        Ok(model.agents.get(agent_id).is_some_and(|agent| {
+            agent.orphaned_queue_pane_id.is_none() && agent.transcript_path.as_deref() == Some(path)
+        }))
+    }
+
     pub fn agent(&self, agent_id: &str) -> Result<Option<AgentInfo>, String> {
         let model = self
             .inner
@@ -5590,7 +5626,7 @@ impl AppState {
     /// file's parse over the new timeline.
     #[cfg(test)]
     pub fn append_turn(&self, turn: Turn) -> Result<(), String> {
-        self.append_turn_internal(turn, None).map(|_| ())
+        self.append_turn_internal(&turn, None).map(|_| ())
     }
 
     /// Tail-scoped append: applies only while `transcript_path` is still the
@@ -5601,7 +5637,7 @@ impl AppState {
     /// the new tail's timeline. Checking under the model lock closes that race.
     pub fn append_turn_for_transcript(
         &self,
-        turn: Turn,
+        turn: &Turn,
         transcript_path: &str,
     ) -> Result<bool, String> {
         self.append_turn_internal(turn, Some(transcript_path))
@@ -5609,7 +5645,7 @@ impl AppState {
 
     fn append_turn_internal(
         &self,
-        turn: Turn,
+        turn: &Turn,
         bound_transcript_path: Option<&str>,
     ) -> Result<bool, String> {
         let (should_persist_state, agent_for_graph, graph_store) = {
@@ -5647,13 +5683,13 @@ impl AppState {
                     .is_some_and(|group| group.scope == WorkspaceScope::Research)
             });
             let should_persist_recent = if is_user_turn && !agent_is_research {
-                agent_for_graph.clone().is_some_and(|agent| {
+                agent_for_graph.as_ref().is_some_and(|agent| {
                     // CacheOnly: the turn just appended supplies the in-memory
                     // preview/line-count, so the disk fallback has nothing to add
                     // — and this runs under the model lock.
                     upsert_recent_session_for_agent_locked(
                         &mut model,
-                        &agent,
+                        agent,
                         now_millis(),
                         true,
                         RecentSessionMeta::CacheOnly,
@@ -5681,7 +5717,7 @@ impl AppState {
             )
         };
         if let (Some(agent), Some(store)) = (agent_for_graph, graph_store)
-            && let Err(err) = store.append_turn_node(&agent, &turn)
+            && let Err(err) = store.append_turn_node(&agent, turn)
         {
             eprintln!(
                 "qmux: failed to append thread graph for agent {}: {err}",
@@ -5703,7 +5739,7 @@ impl AppState {
     /// [`Self::replace_turns_for_transcript`] (see there for the race).
     #[cfg(test)]
     pub fn replace_turns(&self, agent_id: &str, turns: Vec<Turn>) -> Result<(), String> {
-        self.replace_turns_internal(agent_id, turns, None)
+        self.replace_turns_internal(agent_id, &turns, None)
             .map(|_| ())
     }
 
@@ -5717,7 +5753,7 @@ impl AppState {
         &self,
         agent_id: &str,
         transcript_path: &str,
-        turns: Vec<Turn>,
+        turns: &[Turn],
     ) -> Result<bool, String> {
         self.replace_turns_internal(agent_id, turns, Some(transcript_path))
     }
@@ -5725,10 +5761,11 @@ impl AppState {
     fn replace_turns_internal(
         &self,
         agent_id: &str,
-        mut turns: Vec<Turn>,
+        turns: &[Turn],
         bound_transcript_path: Option<&str>,
     ) -> Result<bool, String> {
-        let turns_for_graph = turns.clone();
+        // Only the UI cache is capped. Persist the full branch without cloning it.
+        let recent = &turns[turns.len().saturating_sub(MAX_TURNS_PER_AGENT)..];
         let (should_persist_state, agent_for_graph, graph_store) = {
             let mut model = self
                 .inner
@@ -5743,12 +5780,8 @@ impl AppState {
                     return Ok(false);
                 }
             }
-            if turns.len() > MAX_TURNS_PER_AGENT {
-                let overflow = turns.len() - MAX_TURNS_PER_AGENT;
-                turns.drain(..overflow);
-            }
             bump_agent_activity_locked(&mut model, agent_id);
-            model.turns.insert(agent_id.to_string(), turns);
+            model.turns.insert(agent_id.to_string(), recent.to_vec());
             let agent_for_graph = model.agents.get(agent_id).cloned();
             let agent_is_research = agent_for_graph.as_ref().is_some_and(|agent| {
                 model
@@ -5757,10 +5790,10 @@ impl AppState {
                     .is_some_and(|group| group.scope == WorkspaceScope::Research)
             });
             let should_persist_recent = !agent_is_research
-                && agent_for_graph.clone().is_some_and(|agent| {
+                && agent_for_graph.as_ref().is_some_and(|agent| {
                     upsert_recent_session_for_agent_locked(
                         &mut model,
-                        &agent,
+                        agent,
                         now_millis(),
                         true,
                         RecentSessionMeta::CacheOnly,
@@ -5785,7 +5818,7 @@ impl AppState {
             )
         };
         if let (Some(agent), Some(store)) = (agent_for_graph, graph_store)
-            && let Err(err) = store.replace_agent_branch_turns(&agent, &turns_for_graph)
+            && let Err(err) = store.replace_agent_branch_turns(&agent, turns)
         {
             eprintln!(
                 "qmux: failed to write thread graph for agent {}: {err}",

@@ -1,9 +1,8 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
-    PaneInfo, PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, apply_shell_cli_model, ensure_on_path, hook_transcript_path_acceptable,
-    native_timestamp_ms, prepared_shell_agent, record_shell_session_lineage,
-    reusable_session_agent, shell_cli_model, shell_quote_arg, shell_quote_path,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv, PaneInfo,
+    PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
+    ShellSession, SpawnAgentRequest, TranscriptParser, ensure_on_path,
+    hook_transcript_path_acceptable, native_timestamp_ms, shell_quote_arg, shell_quote_path,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -17,7 +16,7 @@ use crate::transcript::{Turn, TurnBlock, rfc3339_to_epoch_ms, start_transcript_t
 use crate::turn_queue::{IdleResolution, advance_after_idle};
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde_json::{Value, json};
 use std::env;
@@ -295,50 +294,12 @@ impl AntigravityAdapter {
 
         let cwd_str = shell_cwd.display().to_string();
         let resume_session_id = antigravity_resume_session_id(&request.args).map(str::to_string);
-        let fork_point = None::<String>;
 
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => {
-                match reusable_session_agent(
-                    state,
-                    self.id(),
-                    resume_session_id.as_deref(),
-                    &cwd_str,
-                )? {
-                    Some(existing) => existing,
-                    None => prepare_agent_workspace(
-                        state,
-                        PrepareAgentWorkspaceRequest {
-                            group_id: Some(pane_group_id),
-                            base_repo: Some(cwd_str.clone()),
-                            base_ref: Some("HEAD".to_string()),
-                            adapter: self.id().to_string(),
-                            model: shell_cli_model(&request.args),
-                            effort: None,
-                            use_worktree: false,
-                        },
-                    )?,
-                }
-            }
-        };
-
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            fork_point.as_deref(),
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
 
         // If resume session id is provided, bind transcript path immediately
         if host.is_local()
@@ -384,17 +345,7 @@ impl AntigravityAdapter {
         let launch_envs = if host.is_local() {
             envs
         } else {
-            let identity = state
-                .list_panes()?
-                .into_iter()
-                .find(|pane| pane.id == request.pane_id)
-                .and_then(|pane| pane.remote_session)
-                .ok_or_else(|| {
-                    format!(
-                        "remote pane {} is missing its tmux session identity",
-                        request.pane_id
-                    )
-                })?;
+            let identity = state.require_remote_session(&request.pane_id)?;
             host.tmux_pane_envs(
                 &identity,
                 &state.pane_remote_token(&request.pane_id)?,
@@ -457,13 +408,10 @@ impl AntigravityAdapter {
             .and_then(|session_id| valid_antigravity_session_id(&session_id).map(str::to_string));
         let reported_transcript_path = super::string_field(&notification.payload, "transcriptPath")
             .or_else(|| super::string_field(&notification.payload, "transcript_path"));
-        let remote = current.pane_id.as_deref().is_some_and(|pane_id| {
-            state
-                .list_panes()
-                .ok()
-                .and_then(|panes| panes.into_iter().find(|pane| pane.id == pane_id))
-                .is_some_and(|pane| pane.remote_session.is_some())
-        });
+        let remote = current
+            .pane_id
+            .as_deref()
+            .is_some_and(|pane_id| state.pane_is_remote(pane_id).ok() == Some(Some(true)));
         let resolved_transcript_path = (!remote)
             .then(|| {
                 antigravity_notification_transcript_path(
@@ -727,43 +675,10 @@ impl AgentAdapter for AntigravityAdapter {
         self.ingest_antigravity_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
-    }
-
-    fn resolve_transcript_turns(
-        &self,
-        agent_id: &str,
-        source_index_offset: usize,
-        lines: &[String],
-    ) -> Vec<Turn> {
-        lines
-            .iter()
-            .enumerate()
-            .filter_map(|(index, line)| {
-                self.parse_transcript_line(agent_id, source_index_offset + index, line)
-            })
-            .collect()
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            ..Default::default()
         }
     }
 }
@@ -1021,18 +936,13 @@ fn is_tool_error(status: Option<&str>, content: &str) -> bool {
     false
 }
 
-pub(crate) fn parse_transcript_line(
-    agent_id: &str,
-    source_index: usize,
-    line: &str,
-) -> Option<Turn> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     let record_type = value.get("type").and_then(Value::as_str)?;
     let created_at = value
         .get("created_at")
         .and_then(Value::as_str)
         .and_then(rfc3339_to_epoch_ms)
-        .or_else(|| native_timestamp_ms(&value));
+        .or_else(|| native_timestamp_ms(value));
     let step_index = value.get("step_index").and_then(Value::as_u64);
 
     match record_type {
@@ -1355,6 +1265,10 @@ fn install_hooks_file(hooks_path: &Path, shim_path: &Path) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
 
     #[test]
     fn parse_user_input_unwraps_user_request() {

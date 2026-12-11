@@ -1,17 +1,6 @@
-import type { AgentUiAdapter, ComposerPolicy } from ".";
+import { adapterDefaults } from "./catalog";
+import type { AgentUiAdapter } from ".";
 
 export const ANTIGRAVITY_ADAPTER_ID = "antigravity";
 
-const antigravityComposerPolicy: ComposerPolicy = {
-  readyStatuses: ["awaitingInput", "done", "idle"],
-  queueStatuses: ["starting", "running", "awaitingPermission"],
-  steerStatuses: ["starting", "running"],
-  permissionActions: [],
-};
-
-export const antigravityUiAdapter: AgentUiAdapter = {
-  id: ANTIGRAVITY_ADAPTER_ID,
-  label: "Antigravity",
-  composerPolicy: () => antigravityComposerPolicy,
-  supportsFork: false,
-};
+export const antigravityUiAdapter = adapterDefaults(ANTIGRAVITY_ADAPTER_ID) satisfies AgentUiAdapter;

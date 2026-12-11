@@ -1,6 +1,6 @@
 pub(crate) mod program_protocol;
 
-use crate::adapters::{ShellCommandIntegration, adapter_registry};
+use crate::adapters::ShellCommandIntegration;
 use crate::events::QmuxEvent;
 use crate::host::Host;
 use crate::remote_terminal::{
@@ -325,7 +325,7 @@ fn plan_to_spec_with_identity(
         && let Some(agent_id) = meta.agent_id.as_deref()
         && let Some(agent) = state.agent(agent_id)?
     {
-        let registry = crate::adapters::adapter_registry(state.config());
+        let registry = state.adapters();
         if !registry.get(&agent.adapter)?.supports_remote() {
             return Err(format!(
                 "the {} adapter cannot run on remote '{}' yet; it resolves paths on the machine qmux is running on",
@@ -1029,7 +1029,8 @@ fn apply_recovered_shell_titles(spec: &mut PtySpawnSpec, pane: &PaneInfo) {
 /// adapter's injected wrapper (e.g. `claude --resume <id>`). `None` when the adapter
 /// has no resume command.
 fn shell_resume_command(state: &AppState, resume: &ShellAgentResume) -> Option<String> {
-    adapter_registry(state.config())
+    state
+        .adapters()
         .get(&resume.adapter)
         .ok()?
         .shell_resume_command(&resume.session_id)
@@ -1145,13 +1146,13 @@ fn shell_spawn_spec_with_identity(
     let mut support_files = Vec::new();
     let mut support_file_fallback = None;
 
-    let shell_commands = adapter_registry(state.config()).shell_commands(!host.is_local());
+    let shell_commands = state.adapters().shell_commands(!host.is_local());
     let login_shell = state.use_login_shell();
     match agent_shell_function_injection(
         &shell,
         &qmux_cli,
         &pane_id,
-        &shell_commands,
+        shell_commands,
         startup_command.as_deref(),
         login_shell,
     ) {

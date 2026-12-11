@@ -1,6 +1,5 @@
 use crate::adapters::{
-    FORK_UNSUPPORTED_ERROR, adapter_supports_fork, agent_composer_policy, fork_agent_source,
-    spawn_sibling_agent_session,
+    FORK_UNSUPPORTED_ERROR, agent_composer_policy, fork_agent_source, spawn_sibling_agent_session,
 };
 use crate::events::QmuxEvent;
 use crate::pty::{PaneWriteOptions, write_pane, write_pane_detailed};
@@ -443,7 +442,7 @@ pub fn queue_delivery_agent_turn(
         return Err(format!("Agent {} has failed", agent.id));
     }
     if matches!(request.delivery, QueuedTurnDelivery::Fork { .. })
-        && !adapter_supports_fork(state.config(), &agent.adapter)
+        && !state.adapters().supports_fork(&agent.adapter)
     {
         return Err(FORK_UNSUPPORTED_ERROR.to_string());
     }
@@ -579,7 +578,7 @@ pub fn drain_agent_turn_queue_when_ready(state: &AppState, agent_id: &str) -> Re
         return Ok(false);
     };
     let policy = agent_composer_policy(state, &agent)?;
-    drain_agent_turn_queue_with(state, agent_id, Some(&policy.ready_statuses), None)
+    drain_agent_turn_queue_with(state, agent_id, Some(policy.ready_statuses), None)
 }
 
 pub(crate) fn drain_after_program_block(
@@ -591,7 +590,7 @@ pub(crate) fn drain_after_program_block(
         return Ok(false);
     };
     let policy = agent_composer_policy(state, &agent)?;
-    drain_agent_turn_queue_with(state, agent_id, Some(&policy.ready_statuses), Some(writer))
+    drain_agent_turn_queue_with(state, agent_id, Some(policy.ready_statuses), Some(writer))
 }
 
 fn drain_agent_turn_queue_with(
@@ -1047,12 +1046,8 @@ pub fn release_waiters_for_agent(state: &AppState, target_agent_id: &str) -> Res
             if !policy.can_send(source.status) {
                 continue;
             }
-            match drain_agent_turn_queue_inner(
-                state,
-                &source.id,
-                Some(&policy.ready_statuses),
-                None,
-            ) {
+            match drain_agent_turn_queue_inner(state, &source.id, Some(policy.ready_statuses), None)
+            {
                 Ok(result) => {
                     if result.source_running {
                         drained_count += 1;
@@ -2184,19 +2179,7 @@ mod tests {
     }
 
     fn claude_policy() -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
+        ComposerPolicy::STANDARD
     }
 
     #[test]

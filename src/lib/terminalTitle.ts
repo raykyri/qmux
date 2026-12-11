@@ -1,15 +1,11 @@
-import { OPENCODE_ADAPTER_ID } from "../adapters/opencode";
+import { adapterDetails } from "../adapters/catalog";
 
 export const MAX_TERMINAL_TITLE_CHARS = 160;
-
-// Keep this list free of React UI adapter imports (e.g. codex.tsx imports UI
-// controls that create a module cycle when loaded from pure lib helpers).
-const SHELL_FIRST_MESSAGE_TITLE_ADAPTER_IDS = new Set(["codex", "antigravity", "fx"]);
 
 /** Adapters that rely on qmux's first-message title generation when launched
  * inside an existing shell pane (instead of managing their own OSC titles). */
 export function usesShellFirstMessageTitle(adapterId: string): boolean {
-  return SHELL_FIRST_MESSAGE_TITLE_ADAPTER_IDS.has(adapterId);
+  return adapterDetails(adapterId)?.firstMessageTitle === true;
 }
 
 /** Normalize an OSC title while removing known CLI branding. */
@@ -25,7 +21,7 @@ export function sanitizeTerminalTitle(
     return null;
   }
 
-  if (adapterId === OPENCODE_ADAPTER_ID) {
+  if (adapterId === "opencode") {
     title = title.replace(/^OC \|\s*/, "").trimStart();
   }
 

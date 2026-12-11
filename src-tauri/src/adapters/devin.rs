@@ -1,9 +1,8 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv,
     PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, apply_shell_cli_model, cli_flag_value, ensure_on_path, prepared_shell_agent,
-    record_shell_session_lineage, reusable_session_agent, shell_cli_model, shell_quote_arg,
-    shell_quote_path,
+    ShellSession, SpawnAgentRequest, TranscriptParser, cli_flag_value, ensure_on_path,
+    shell_quote_arg, shell_quote_path,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -17,7 +16,7 @@ use crate::transcript::{Turn, TurnBlock, rfc3339_to_epoch_ms, start_transcript_t
 use crate::turn_queue::{IdleResolution, advance_after_idle, is_shell_escape_turn};
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -135,29 +134,10 @@ impl AgentAdapter for DevinAdapter {
         self.respawn_pane(state, pane, agent)
     }
 
-    fn prepare_shell_passthrough(
-        &self,
-        request: &PrepareShellAgentLaunchRequest,
-    ) -> Result<Option<PreparedShellAgentLaunch>, String> {
-        match devin_shell_disposition(&request.args)? {
+    fn shell_passthrough_binary(&self, args: &[String]) -> Result<Option<String>, String> {
+        match devin_shell_disposition(args)? {
             DevinShellDisposition::Supervised => Ok(None),
-            DevinShellDisposition::Passthrough => {
-                let binary = self.ensure_binary()?;
-                let cwd = PathBuf::from(&request.cwd);
-                if !cwd.is_dir() {
-                    return Err(format!(
-                        "Devin working directory {} does not exist",
-                        cwd.display()
-                    ));
-                }
-                Ok(Some(PreparedShellAgentLaunch {
-                    binary,
-                    cwd: request.cwd.clone(),
-                    args: request.args.clone(),
-                    envs: Vec::new(),
-                    supervised: false,
-                }))
-            }
+            DevinShellDisposition::Passthrough => self.ensure_binary().map(Some),
         }
     }
 
@@ -188,13 +168,9 @@ impl AgentAdapter for DevinAdapter {
         self.ingest_devin_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        _agent_id: &str,
-        _source_index: usize,
-        _line: &str,
-    ) -> Option<Turn> {
-        None
+    fn transcript_parser(&self) -> TranscriptParser {
+        // ATIF is a single rewritten document, never a stream of turns.
+        TranscriptParser::default()
     }
 
     fn resolve_transcript_turns(
@@ -204,28 +180,6 @@ impl AgentAdapter for DevinAdapter {
         lines: &[String],
     ) -> Vec<Turn> {
         resolve_devin_transcript_turns(agent_id, source_index_offset, lines)
-    }
-
-    fn transcript_line_can_update_turn_status(&self, _line: &str) -> bool {
-        // ATIF is one JSON object. Any newly tailed lines belong to a rewrite
-        // of that object, so the whole document must be reparsed.
-        true
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 
@@ -434,46 +388,11 @@ impl DevinAdapter {
 
         let cwd_str = shell_cwd.display().to_string();
         let resume_session_id = devin_resume_session_id(&request.args).map(str::to_string);
-        let shell_model = shell_cli_model(&request.args);
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_model,
-                        effort: None,
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            None,
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         if let Some(mode) = cli_flag_value(&request.args, "--permission-mode") {
             let mode = canonicalize_permission_mode(&mode)?;
             let _ = state.mutate_agent(&agent.id, |agent| {
@@ -496,19 +415,7 @@ impl DevinAdapter {
         let remote_identity = if host.is_local() {
             None
         } else {
-            Some(
-                state
-                    .list_panes()?
-                    .into_iter()
-                    .find(|pane| pane.id == request.pane_id)
-                    .and_then(|pane| pane.remote_session)
-                    .ok_or_else(|| {
-                        format!(
-                            "remote pane {} is missing its tmux session identity",
-                            request.pane_id
-                        )
-                    })?,
-            )
+            Some(state.require_remote_session(&request.pane_id)?)
         };
         let support_scope = remote_identity
             .as_ref()
@@ -817,8 +724,11 @@ fn resolve_devin_transcript_turns(
     source_index_offset: usize,
     lines: &[String],
 ) -> Vec<Turn> {
-    let raw = lines.join("\n");
-    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
+    let parsed = match lines {
+        [document] => serde_json::from_str::<Value>(document),
+        _ => serde_json::from_str(&lines.join("\n")),
+    };
+    let Ok(value) = parsed else {
         return Vec::new();
     };
     let session_id = super::string_field(&value, "session_id")

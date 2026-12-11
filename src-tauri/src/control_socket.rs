@@ -1,7 +1,6 @@
 use crate::adapters::{
     AdapterNotification, PrepareShellAgentLaunchRequest, PrepareShellClaudeLaunchRequest,
-    adapter_registry, agent_fork, agent_prepare_shell_launch, ingest_adapter_notification,
-    notification_adapter_hint,
+    agent_fork, agent_prepare_shell_launch, ingest_adapter_notification, notification_adapter_hint,
 };
 use crate::connection_limit::ConnectionLimiter;
 use crate::events::QmuxEvent;
@@ -1598,7 +1597,7 @@ fn validate_recovered_adapter_for_pane(
     // Validate before creating durable state. A remote SessionStart must not
     // select an adapter that never opted into remote execution: those adapters
     // may interpret hook paths against the local filesystem.
-    let registry = adapter_registry(state.config());
+    let registry = state.adapters();
     let adapter = registry.get(adapter_id)?;
     if pane.remote_session.is_some() && !adapter.supports_remote() {
         return Err(format!(

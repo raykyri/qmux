@@ -1,0 +1,12 @@
+{
+  "claude": { "label": "Claude", "fork": "message" },
+  "codex": { "label": "Codex", "fork": "message", "firstMessageTitle": true },
+  "opencode": { "label": "OpenCode", "fork": "session" },
+  "grok": { "label": "Grok", "fork": "session" },
+  "muse": { "label": "Muse", "fork": "none" },
+  "pi": { "label": "Pi", "fork": "message" },
+  "cursor": { "label": "Cursor", "fork": "none" },
+  "devin": { "label": "Devin", "fork": "none" },
+  "antigravity": { "label": "Antigravity", "fork": "none", "firstMessageTitle": true },
+  "fx": { "label": "fx", "fork": "session", "firstMessageTitle": true }
+}

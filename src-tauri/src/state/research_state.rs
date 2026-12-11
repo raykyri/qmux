@@ -474,7 +474,7 @@ impl AppState {
         if request.adapter.trim().is_empty() {
             return Err("research adapter cannot be empty".to_string());
         }
-        if !crate::adapters::adapter_supports_research(&self.inner.config, &request.adapter) {
+        if !self.adapters().supports_research(&request.adapter) {
             return Err(format!(
                 "'{}' is not a supported research agent",
                 request.adapter
@@ -784,15 +784,11 @@ impl AppState {
         path: &str,
     ) -> Result<(Vec<Turn>, bool), String> {
         let mut previous =
-            research::load_transcript_turns(&self.inner.config, &agent.adapter, &agent.id, path)?;
+            research::load_transcript_turns(self.adapters(), &agent.adapter, &agent.id, path)?;
         for _ in 0..3 {
             std::thread::sleep(std::time::Duration::from_millis(150));
-            let current = research::load_transcript_turns(
-                &self.inner.config,
-                &agent.adapter,
-                &agent.id,
-                path,
-            )?;
+            let current =
+                research::load_transcript_turns(self.adapters(), &agent.adapter, &agent.id, path)?;
             if current == previous {
                 return Ok((current, true));
             }
@@ -1215,11 +1211,7 @@ impl AppState {
             // runs on the default adapter, so only run parents need the
             // checkpoint (and only they carry an adapter to inherit).
             let (adapter, parent_model, parent_effort) = match parent.kind {
-                ResearchNodeKind::Document => (
-                    crate::adapters::default_fork_adapter(&self.inner.config)?,
-                    None,
-                    None,
-                ),
+                ResearchNodeKind::Document => (self.adapters().default_fork_adapter()?, None, None),
                 // An exported conversation is severed from its session by
                 // design, so its follow-ups also launch fresh runs, with
                 // the serialized conversation as context. The source
@@ -1231,17 +1223,10 @@ impl AppState {
                     // it through `conversation_query_followup_prompt` so it
                     // carries the same tag neutralization as the serialized
                     // turns it travels with.
-                    if crate::adapters::adapter_supports_research(
-                        &self.inner.config,
-                        &parent.adapter,
-                    ) {
+                    if self.adapters().supports_research(&parent.adapter) {
                         (parent.adapter, parent.model, parent.effort)
                     } else {
-                        (
-                            crate::adapters::default_fork_adapter(&self.inner.config)?,
-                            None,
-                            None,
-                        )
+                        (self.adapters().default_fork_adapter()?, None, None)
                     }
                 }
                 ResearchNodeKind::Run => {
@@ -1490,7 +1475,7 @@ impl AppState {
     }
 
     pub fn append_harness_turn(&self, turn: Turn) -> Result<(), String> {
-        self.append_turn_internal(turn, None).map(|_| ())
+        self.append_turn_internal(&turn, None).map(|_| ())
     }
 
     pub fn record_research_sdk_session(
@@ -1696,7 +1681,7 @@ impl AppState {
         let mut selected_turns = None;
         if content.node.transcript_path.is_some()
             && let Ok(turns) = research::load_transcript_response(
-                &self.inner.config,
+                self.adapters(),
                 &content.node,
                 &ancestor_prompts,
             )
@@ -1713,7 +1698,7 @@ impl AppState {
                 std::thread::sleep(std::time::Duration::from_millis(delay_ms));
                 let node = self.research_node(node_id)?;
                 if let Ok(turns) =
-                    research::load_transcript_response(&self.inner.config, &node, &ancestor_prompts)
+                    research::load_transcript_response(self.adapters(), &node, &ancestor_prompts)
                     && research::has_active_assistant_turn(&turns)
                 {
                     selected_turns = Some(turns);
@@ -3732,16 +3717,13 @@ impl AppState {
         let ancestor_prompts = self
             .research_node_ancestor_prompts(node_id)
             .unwrap_or_default();
-        let turns = research::load_transcript_response(
-            &self.inner.config,
-            &content.node,
-            &ancestor_prompts,
-        )
-        .or_else(|_| {
-            (!content.turns.is_empty())
-                .then_some(content.turns)
-                .ok_or_else(|| "completed research response is not available yet".to_string())
-        })?;
+        let turns =
+            research::load_transcript_response(self.adapters(), &content.node, &ancestor_prompts)
+                .or_else(|_| {
+                (!content.turns.is_empty())
+                    .then_some(content.turns)
+                    .ok_or_else(|| "completed research response is not available yet".to_string())
+            })?;
         if !research::has_active_assistant_turn(&turns) {
             *last_candidate = Some(turns);
             return Err("research response has no assistant turn yet".to_string());

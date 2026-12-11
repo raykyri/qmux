@@ -1,3 +1,4 @@
+import { adapterDetails } from "../adapters/catalog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listDirectoryHistory } from "./api";
 import type {
@@ -52,20 +53,7 @@ export function formatCompactRelativeTime(timestampMs: number, now = Date.now())
 }
 
 export function directoryHistoryAdapterLabel(adapter: string): string {
-  switch (adapter) {
-    case "claude":
-      return "Claude";
-    case "codex":
-      return "Codex";
-    case "antigravity":
-      return "Antigravity";
-    case "grok":
-      return "Grok";
-    case "fx":
-      return "fx";
-    default:
-      return adapter;
-  }
+  return adapterDetails(adapter)?.label ?? adapter;
 }
 
 function fetchFirstPageDeduped(

@@ -537,7 +537,7 @@ export default function GlobalTaskLauncher() {
       });
   }, [exchangeAgentId, exchangeAdapter, exchangeEpoch]);
   const policy = selected
-    ? getAgentUiAdapter(selected.agent.adapter).composerPolicy(selected.agent)
+    ? getAgentUiAdapter(selected.agent.adapter).composerPolicy
     : null;
   const {
     canSend,

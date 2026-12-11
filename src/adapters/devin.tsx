@@ -1,6 +1,7 @@
-import { LauncherSelect } from "../components/LauncherSelect";
+import { adapterDefaults } from "./catalog";
 import type { LauncherSelectOption } from "../components/LauncherSelect";
-import type { AgentUiAdapter, ComposerPolicy, LauncherOptionsProps } from ".";
+import { LauncherOption } from "./LauncherOption";
+import type { AgentUiAdapter, LauncherOptionsProps } from ".";
 
 export const DEVIN_ADAPTER_ID = "devin";
 
@@ -14,38 +15,18 @@ const DEVIN_PERMISSION_OPTIONS: LauncherSelectOption[] = [
   { value: "dangerous", label: "Bypass permissions", tone: "danger" },
 ];
 
-const devinComposerPolicy: ComposerPolicy = {
-  readyStatuses: ["awaitingInput", "done", "idle"],
-  queueStatuses: ["starting", "running", "awaitingPermission"],
-  steerStatuses: ["starting", "running"],
-  permissionActions: [],
-};
-
-export const devinUiAdapter: AgentUiAdapter = {
-  id: DEVIN_ADAPTER_ID,
-  label: "Devin",
+export const devinUiAdapter = {
+  ...adapterDefaults(DEVIN_ADAPTER_ID),
   LauncherOptions: DevinLauncherOptions,
-  composerPolicy: () => devinComposerPolicy,
-  supportsFork: false,
-};
+} satisfies AgentUiAdapter;
 
-function DevinLauncherOptions({ value, onChange }: LauncherOptionsProps) {
-  const permissionMode = typeof value.permissionMode === "string" ? value.permissionMode : "";
-
+function DevinLauncherOptions(props: LauncherOptionsProps) {
   return (
-    <LauncherSelect
-      ariaLabel="Permission mode"
-      value={permissionMode}
+    <LauncherOption
+      {...props}
+      name="permissionMode"
+      label="Permission mode"
       options={DEVIN_PERMISSION_OPTIONS}
-      onChange={(next) => {
-        const updated = { ...value };
-        if (next) {
-          updated.permissionMode = next;
-        } else {
-          delete updated.permissionMode;
-        }
-        onChange(updated);
-      }}
     />
   );
 }

@@ -1,11 +1,10 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv,
     PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, TranscriptLifecycleEvent, apply_shell_cli_model, cli_flag_value,
+    ShellSession, SpawnAgentRequest, TranscriptLifecycleEvent, TranscriptParser, cli_flag_value,
     ensure_on_path, hook_transcript_path_acceptable, maybe_record_agent_model,
-    parse_claude_native_transcript_value, prepared_shell_agent, record_shell_session_lineage,
-    reusable_session_agent, same_dir, shell_cli_model, shell_quote_arg, shell_quote_path,
-    string_field, subagent_id,
+    parse_claude_native_transcript_value, shell_quote_arg, shell_quote_path, string_field,
+    subagent_id,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -18,7 +17,7 @@ use crate::transcript::{Turn, TurnBlock, start_transcript_tail, unwrap_user_quer
 use crate::turn_queue::{IdleResolution, advance_after_idle, is_shell_escape_turn};
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -112,29 +111,10 @@ impl AgentAdapter for CursorAdapter {
         self.respawn_pane(state, pane, agent)
     }
 
-    fn prepare_shell_passthrough(
-        &self,
-        request: &PrepareShellAgentLaunchRequest,
-    ) -> Result<Option<PreparedShellAgentLaunch>, String> {
-        match cursor_shell_disposition(&request.args) {
+    fn shell_passthrough_binary(&self, args: &[String]) -> Result<Option<String>, String> {
+        match cursor_shell_disposition(args) {
             CursorShellDisposition::Supervised => Ok(None),
-            CursorShellDisposition::Passthrough => {
-                let binary = self.ensure_binary()?;
-                let cwd = PathBuf::from(&request.cwd);
-                if !cwd.is_dir() {
-                    return Err(format!(
-                        "Cursor working directory {} does not exist",
-                        cwd.display()
-                    ));
-                }
-                Ok(Some(PreparedShellAgentLaunch {
-                    binary,
-                    cwd: request.cwd.clone(),
-                    args: request.args.clone(),
-                    envs: Vec::new(),
-                    supervised: false,
-                }))
-            }
+            CursorShellDisposition::Passthrough => self.ensure_binary().map(Some),
         }
     }
 
@@ -168,43 +148,12 @@ impl AgentAdapter for CursorAdapter {
         self.ingest_cursor_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
-    }
-
-    fn parse_transcript_lifecycle_event(&self, line: &str) -> Option<TranscriptLifecycleEvent> {
-        parse_transcript_lifecycle_event(line)
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        let value = serde_json::from_str::<Value>(line).ok()?;
-        string_field(&value, "model")
-            .or_else(|| {
-                value
-                    .get("message")
-                    .and_then(|message| string_field(message, "model"))
-            })
-            .and_then(|model| super::normalize_agent_model(&model))
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            lifecycle: Some(parse_lifecycle_event),
+            model: Some(cursor_model),
+            ..Default::default()
         }
     }
 }
@@ -406,60 +355,12 @@ impl CursorAdapter {
         let resume_latest =
             resume_session_id.is_none() && cursor_resumes_latest_session(&request.args);
         let cursor_mode = cursor_cli_mode(&request.args)?;
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None if resume_latest => match reusable_latest_cursor_agent(state, &cwd_str)? {
-                    Some(existing) => existing,
-                    None => prepare_agent_workspace(
-                        state,
-                        PrepareAgentWorkspaceRequest {
-                            group_id: Some(pane_group_id.clone()),
-                            base_repo: Some(cwd_str.clone()),
-                            base_ref: Some("HEAD".to_string()),
-                            adapter: self.id().to_string(),
-                            model: shell_cli_model(&request.args),
-                            effort: None,
-                            use_worktree: false,
-                        },
-                    )?,
-                },
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_cli_model(&request.args),
-                        effort: None,
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            None,
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            resume_latest,
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = match cursor_mode {
             Some(mode) => state
                 .mutate_agent(&agent.id, |agent| {
@@ -849,19 +750,6 @@ fn cursor_resumes_latest_session(args: &[String]) -> bool {
 
 fn cursor_session_subcommand(arg: &str) -> bool {
     matches!(arg, "resume" | "agent")
-}
-
-fn reusable_latest_cursor_agent(state: &AppState, cwd: &str) -> Result<Option<AgentInfo>, String> {
-    Ok(state
-        .list_agents()?
-        .into_iter()
-        .filter(|agent| {
-            agent.adapter == "cursor"
-                && agent.pane_id.is_none()
-                && agent.session_id.is_some()
-                && same_dir(&agent.worktree_dir, cwd)
-        })
-        .max_by_key(|agent| agent.created_at))
 }
 
 fn cursor_cli_mode(args: &[String]) -> Result<Option<String>, String> {
@@ -1357,20 +1245,28 @@ fn fingerprint_of(parts: &[String]) -> String {
     format!("{:x}\n", hasher.finalize())
 }
 
-fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
-    let mut value = serde_json::from_str::<Value>(line).ok()?;
+fn cursor_model(value: &Value) -> Option<String> {
+    string_field(value, "model")
+        .or_else(|| {
+            value
+                .get("message")
+                .and_then(|message| string_field(message, "model"))
+        })
+        .and_then(|model| super::normalize_agent_model(&model))
+}
+
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     if value.get("type").and_then(Value::as_str) == Some("turn_ended") {
         return None;
     }
-    // Cursor JSONL puts `role` on the record (`{"role":"user","message":{...}}`).
-    // Claude's parser reads `message.role` or `type`, so copy the outer role
-    // onto the message when it is missing.
-    if let Some(role) = value.get("role").cloned()
-        && let Some(message) = value.get_mut("message").and_then(Value::as_object_mut)
+    let mut turn = parse_claude_native_transcript_value(agent_id, source_index, value)?;
+    // Cursor puts the role on the envelope when the nested message omits it.
+    if let Some(message) = value.get("message").and_then(Value::as_object)
+        && !message.contains_key("role")
+        && let Some(role) = value.get("role")
     {
-        message.entry("role").or_insert(role);
+        turn.role = role.as_str().unwrap_or("event").to_owned();
     }
-    let mut turn = parse_claude_native_transcript_value(agent_id, source_index, &value)?;
     if turn.role == "user" {
         normalize_cursor_user_turn(&mut turn);
     }
@@ -1391,8 +1287,7 @@ fn normalize_cursor_user_turn(turn: &mut Turn) {
     }
 }
 
-fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    let value = serde_json::from_str::<Value>(line).ok()?;
+fn parse_lifecycle_event(value: &Value) -> Option<TranscriptLifecycleEvent> {
     match value.get("type").and_then(Value::as_str)? {
         "turn_ended" => {
             let status = value.get("status").and_then(Value::as_str).unwrap_or("");
@@ -1411,6 +1306,10 @@ fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
 
     fn args(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
@@ -1622,15 +1521,17 @@ mod tests {
         assert_eq!(assistant_turn.role, "assistant");
         assert_eq!(parse_transcript_line("agent-1", 2, ended), None);
         assert_eq!(
-            parse_transcript_lifecycle_event(ended),
+            parse_lifecycle_event(&serde_json::from_str(ended).unwrap()),
             Some(TranscriptLifecycleEvent::TurnCompleted)
         );
         assert_eq!(
-            parse_transcript_lifecycle_event(r#"{"type":"turn_ended"}"#),
+            parse_lifecycle_event(&serde_json::from_str(r#"{"type":"turn_ended"}"#).unwrap()),
             Some(TranscriptLifecycleEvent::TurnCompleted)
         );
         assert_eq!(
-            parse_transcript_lifecycle_event(r#"{"type":"turn_ended","status":"cancelled"}"#),
+            parse_lifecycle_event(
+                &serde_json::from_str(r#"{"type":"turn_ended","status":"cancelled"}"#).unwrap()
+            ),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
     }

@@ -1600,7 +1600,7 @@ pub fn remove_response_snapshot(workspace_root: &Path, node_id: &str) -> Result<
 /// trims to the node's response) and terminal conversation export (which
 /// keeps the whole timeline).
 pub fn load_transcript_turns(
-    config: &crate::config::QmuxConfig,
+    registry: &crate::adapters::AdapterRegistry,
     adapter_id: &str,
     agent_id: &str,
     path: &str,
@@ -1620,13 +1620,12 @@ pub fn load_transcript_turns(
     let lines = std::io::BufRead::lines(std::io::BufReader::new(bounded))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|err| format!("failed to read research transcript {path}: {err}"))?;
-    let registry = crate::adapters::adapter_registry(config);
     let adapter = registry.get(adapter_id)?;
     Ok(adapter.resolve_transcript_turns(agent_id, 0, &lines))
 }
 
 pub fn load_transcript_response(
-    config: &crate::config::QmuxConfig,
+    registry: &crate::adapters::AdapterRegistry,
     node: &ResearchNode,
     ancestor_prompts: &[String],
 ) -> Result<Vec<crate::transcript::Turn>, String> {
@@ -1635,7 +1634,7 @@ pub fn load_transcript_response(
         .as_deref()
         .ok_or_else(|| "research node has no transcript path".to_string())?;
     let turns = load_transcript_turns(
-        config,
+        registry,
         &node.adapter,
         node.agent_id.as_deref().unwrap_or(&node.id),
         path,

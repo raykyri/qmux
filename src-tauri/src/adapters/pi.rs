@@ -1,9 +1,8 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy,
-    FORK_AT_MESSAGE_EMPTY_ERROR, LaunchEnv, MessageAnchor, PrepareShellAgentLaunchRequest,
-    PreparedShellAgentLaunch, ShellCommandIntegration, SpawnAgentRequest, apply_shell_cli_model,
-    cli_flag_value, ensure_on_path, hook_transcript_path_acceptable, prepared_shell_agent,
-    record_shell_session_lineage, reusable_session_agent, shell_cli_model, shell_quote_arg,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, FORK_AT_MESSAGE_EMPTY_ERROR,
+    LaunchEnv, MessageAnchor, PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch,
+    ShellCommandIntegration, ShellSession, SpawnAgentRequest, TranscriptParser, cli_flag_value,
+    ensure_on_path, hook_transcript_path_acceptable, shell_quote_arg,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -18,7 +17,7 @@ use crate::transcript::{
 use crate::turn_queue::{IdleResolution, advance_after_idle, is_shell_escape_turn};
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -443,45 +442,13 @@ impl PiAdapter {
             .ok_or_else(|| format!("pane {} was not found", request.pane_id))?;
         let resume_session_id = pi_resume_session_id(&request.args);
         let fork_point = cli_flag_value(&request.args, "--fork");
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_cli_model(&request.args),
-                        effort: pi_shell_thinking(&request.args),
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            fork_point.as_deref(),
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            fork_point: fork_point.as_deref(),
+            effort: pi_shell_thinking(&request.args),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = apply_pi_shell_thinking(state, agent, &request.args)?;
         let has_prompt = pi_args_contain_prompt(&request.args);
         let agent = attach_pi_agent_pane(state, &agent.id, request.pane_id.clone(), has_prompt)?;
@@ -691,29 +658,10 @@ impl AgentAdapter for PiAdapter {
         self.respawn_pane(state, pane, agent)
     }
 
-    fn prepare_shell_passthrough(
-        &self,
-        request: &PrepareShellAgentLaunchRequest,
-    ) -> Result<Option<PreparedShellAgentLaunch>, String> {
-        match pi_shell_disposition(&request.args)? {
+    fn shell_passthrough_binary(&self, args: &[String]) -> Result<Option<String>, String> {
+        match pi_shell_disposition(args)? {
             PiShellDisposition::Supervised => Ok(None),
-            PiShellDisposition::Passthrough => {
-                let binary = self.ensure_binary()?;
-                let cwd = PathBuf::from(&request.cwd);
-                if !cwd.is_dir() {
-                    return Err(format!(
-                        "Pi working directory {} does not exist",
-                        cwd.display()
-                    ));
-                }
-                Ok(Some(PreparedShellAgentLaunch {
-                    binary,
-                    cwd: request.cwd.clone(),
-                    args: request.args.clone(),
-                    envs: Vec::new(),
-                    supervised: false,
-                }))
-            }
+            PiShellDisposition::Passthrough => self.ensure_binary().map(Some),
         }
     }
 
@@ -744,14 +692,14 @@ impl AgentAdapter for PiAdapter {
         self.ingest_pi_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        _agent_id: &str,
-        _source_index: usize,
-        _line: &str,
-    ) -> Option<Turn> {
-        // Phase 4 resolves Pi's tree-shaped session as a whole.
-        None
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            model: Some(pi_model_from_transcript_value),
+            replay_when: Some(|value| {
+                value.get("id").and_then(Value::as_str).is_some() && value.get("parentId").is_some()
+            }),
+            ..Default::default()
+        }
     }
 
     fn resolve_transcript_turns_at_leaf(
@@ -762,17 +710,6 @@ impl AgentAdapter for PiAdapter {
         native_leaf_id: Option<&str>,
     ) -> Vec<Turn> {
         resolve_pi_transcript_turns(agent_id, source_index_offset, lines, native_leaf_id)
-    }
-
-    fn transcript_line_can_update_turn_status(&self, line: &str) -> bool {
-        serde_json::from_str::<Value>(line).is_ok_and(|value| {
-            value.get("id").and_then(Value::as_str).is_some() && value.get("parentId").is_some()
-        })
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        let value = serde_json::from_str::<Value>(line).ok()?;
-        pi_model_from_transcript_value(&value)
     }
 
     fn synthesize_truncated_session(
@@ -842,22 +779,6 @@ impl AgentAdapter for PiAdapter {
         prompt: Option<&str>,
     ) -> Result<(PaneInfo, AgentInfo), String> {
         self.fork_pane_inner(state, source, use_worktree, prompt)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 

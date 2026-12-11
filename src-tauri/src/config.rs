@@ -1,4 +1,4 @@
-use crate::adapters::{AdapterMetadata, adapter_registry};
+use crate::adapters::AdapterMetadata;
 use crate::title_generation;
 use crate::workspace::{RemoteMultiplexer, RemoteRef};
 use serde::{Deserialize, Serialize};
@@ -450,18 +450,15 @@ impl QmuxConfig {
         Ok(remote.to_ref(id))
     }
 
-    pub fn runtime(&self) -> RuntimeConfig {
-        self.runtime_with(&BTreeMap::new())
-    }
-
     pub fn runtime_with(
         &self,
+        adapters: Vec<AdapterMetadata>,
         preference_remotes: &BTreeMap<String, SavedRemote>,
     ) -> RuntimeConfig {
         RuntimeConfig {
             workspace_root: self.workspace_root.display().to_string(),
             socket_path: self.socket_path.display().to_string(),
-            adapters: adapter_registry(self).metadata(),
+            adapters,
             remotes: self.remote_choices_with(preference_remotes),
             home_dir: env::var("HOME").unwrap_or_default(),
             tab_title_generation: TabTitleGenerationRuntimeConfig {

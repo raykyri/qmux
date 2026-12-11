@@ -1,4 +1,5 @@
 import { resumeDecisionLabel, type ProgramResumeSnapshot } from "./lib/programResume";
+import { useAdapterReadiness } from "./hooks/useAdapterReadiness";
 import { useProgramStatus } from "./hooks/useProgramStatus";
 import { programActivity, programStatusDetail, programStatusLabel } from "./lib/programStatus";
 import {
@@ -616,7 +617,6 @@ import {
   openGlobalTaskLauncher,
   getShowHideShortcut,
   activatePane,
-  probeAgentAdapters,
   getUseLoginShell,
   getResearchLaunchInstruction,
   getResearchSdkHarness,
@@ -1921,43 +1921,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const suppressPaneTabClickRef = useRef(false);
   const dismissedRecoveredPaneIdsRef = useRef<Set<string>>(new Set());
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
-  const [adapterProbeLoading, setAdapterProbeLoading] = useState(false);
-  const [adapterProbeError, setAdapterProbeError] = useState<string | null>(null);
-  const adapterProbeRequestRef = useRef(new Map<string, number>());
-  const adapterProbeCompletedAtRef = useRef(new Map<string, number>());
-  const refreshAdapterReadiness = useCallback(async (options?: {
-    targetId?: string | null;
-    groupId?: string | null;
-    force?: boolean;
-  }) => {
-    const key = options?.targetId ?? "local";
-    const request = (adapterProbeRequestRef.current.get(key) ?? 0) + 1;
-    adapterProbeRequestRef.current.set(key, request);
-    setAdapterProbeLoading(true);
-    setAdapterProbeError(null);
-    try {
-      const adapters = await probeAgentAdapters({
-        groupId: options?.groupId,
-        force: options?.force,
-      });
-      if (adapterProbeRequestRef.current.get(key) === request) {
-        adapterProbeCompletedAtRef.current.set(key, Date.now());
-        if (!options?.targetId) {
-          setConfig((current) => (current ? { ...current, adapters } : current));
-        }
-      }
-      return adapters;
-    } catch (err) {
-      if (adapterProbeRequestRef.current.get(key) === request) {
-        setAdapterProbeError(unknownErrorMessage(err));
-      }
-      throw err;
-    } finally {
-      if (adapterProbeRequestRef.current.get(key) === request) {
-        setAdapterProbeLoading(false);
-      }
-    }
-  }, []);
   const configRef = useRef<RuntimeConfig | null>(null);
   configRef.current = config;
   const [groups, setGroups] = useState<GroupInfo[]>([]);
@@ -4755,7 +4718,18 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, [turns]);
 
   const shellLaunchGroup = groupById.get(launchGroupId() ?? "") ?? null;
-  const shellLaunchRemote = shellLaunchGroup?.remote ?? null;
+  const {
+    adapterProbeLoading,
+    adapterProbeError,
+    setAdapterProbeError,
+    refreshAdapterReadiness,
+  } = useAdapterReadiness({
+    enabled: config !== null,
+    setConfig,
+    researchOpen: newResearchOpen,
+    settingsOpen: settingsOpen && settingsTab === "agents",
+    remoteGroupId: shellLaunchGroup?.remote ? shellLaunchGroup.id : null,
+  });
   // Called on each keystroke in an agent's composer or terminal. Sets a backend
   // "typing" hold (so a finishing turn won't auto-drain into what the user is typing)
   // and schedules its release INPUT_DEQUEUE_HOLD_MS after the last keystroke; the
@@ -10617,27 +10591,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   useEffect(() => {
-    if (!newResearchOpen) {
-      return;
-    }
-    void refreshAdapterReadiness().catch(() => undefined);
-  }, [newResearchOpen, refreshAdapterReadiness]);
-
-  useEffect(() => {
-    if (!config || adapterProbeCompletedAtRef.current.has("local")) {
-      return;
-    }
-    void refreshAdapterReadiness().catch(() => undefined);
-  }, [config, refreshAdapterReadiness]);
-
-  useEffect(() => {
-    if (!settingsOpen || settingsTab !== "agents") {
-      return;
-    }
-    void refreshAdapterReadiness().catch(() => undefined);
-  }, [refreshAdapterReadiness, settingsOpen, settingsTab]);
-
-  useEffect(() => {
     if (!settingsOpen || settingsTab !== "remotes") {
       return;
     }
@@ -10683,33 +10636,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     settingsAgentExpansionSeededRef.current = true;
     setExpandedSettingsAgentIds(new Set([initialAdapter.instanceId]));
   }, [config?.adapters, settingsOpen, settingsTab]);
-
-  useEffect(() => {
-    const refreshStaleTargets = () => {
-      if (document.visibilityState === "hidden") {
-        return;
-      }
-      const targets: Array<{ targetId: string | null; groupId: string | null }> = [
-        { targetId: null, groupId: null },
-      ];
-      if (shellLaunchRemote && shellLaunchGroup) {
-        targets.push({ targetId: shellLaunchGroup.id, groupId: shellLaunchGroup.id });
-      }
-      for (const target of targets) {
-        const key = target.targetId ?? "local";
-        const lastChecked = adapterProbeCompletedAtRef.current.get(key) ?? 0;
-        if (Date.now() - lastChecked >= 5 * 60 * 1000) {
-          void refreshAdapterReadiness({ ...target, force: true }).catch(() => undefined);
-        }
-      }
-    };
-    window.addEventListener("focus", refreshStaleTargets);
-    document.addEventListener("visibilitychange", refreshStaleTargets);
-    return () => {
-      window.removeEventListener("focus", refreshStaleTargets);
-      document.removeEventListener("visibilitychange", refreshStaleTargets);
-    };
-  }, [shellLaunchGroup?.id, shellLaunchRemote?.id, refreshAdapterReadiness]);
 
   function toggleConversationHistory() {
     if (conversationHistoryOpenRef.current) {
@@ -14969,7 +14895,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                       }),
                   });
                 }}
-                composerPolicy={getAgentUiAdapter(agent.adapter).composerPolicy(agent)}
+                composerPolicy={getAgentUiAdapter(agent.adapter).composerPolicy}
                 shortcutLabelForPane={shortcutLabelForPaneId}
                 onQueueChange={setAgentQueuedTurns}
                 onQueueDropTargetChange={setQueueDropTargetAgentId}
@@ -14992,7 +14918,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                   // and an already-running agent is marked by its live status
                   // events instead. Send Now keeps the live indicator lit with a
                   // more precise label until the transcript catches the new turn.
-                  const policy = getAgentUiAdapter(agent.adapter).composerPolicy(agent);
+                  const policy = getAgentUiAdapter(agent.adapter).composerPolicy;
                   const shouldShowWorking =
                     mode === "steer" ||
                     (mode === "send" && policy.readyStatuses.includes(agent.status));

@@ -1,6 +1,7 @@
-import { LauncherSelect } from "../components/LauncherSelect";
+import { adapterDefaults } from "./catalog";
 import type { LauncherSelectOption } from "../components/LauncherSelect";
-import type { AgentUiAdapter, ComposerPolicy, LauncherOptionsProps } from ".";
+import { LauncherOption } from "./LauncherOption";
+import type { AgentUiAdapter, LauncherOptionsProps } from ".";
 
 export const FX_ADAPTER_ID = "fx";
 
@@ -24,54 +25,25 @@ const FX_EFFORT_OPTIONS: LauncherSelectOption[] = [
   { value: "max", label: "Max reasoning" },
 ];
 
-const fxComposerPolicy: ComposerPolicy = {
-  readyStatuses: ["awaitingInput", "done", "idle"],
-  queueStatuses: ["starting", "running", "awaitingPermission"],
-  steerStatuses: ["starting", "running"],
-  permissionActions: [],
-};
-
-export const fxUiAdapter: AgentUiAdapter = {
-  id: FX_ADAPTER_ID,
-  label: "fx",
+export const fxUiAdapter = {
+  ...adapterDefaults(FX_ADAPTER_ID),
   LauncherOptions: FxLauncherOptions,
-  composerPolicy: () => fxComposerPolicy,
-  supportsFork: true,
-};
+} satisfies AgentUiAdapter;
 
-function FxLauncherOptions({ value, onChange }: LauncherOptionsProps) {
-  const permissionMode = typeof value.permissionMode === "string" ? value.permissionMode : "";
-  const effort = typeof value.effort === "string" ? value.effort : "";
-
+function FxLauncherOptions(props: LauncherOptionsProps) {
   return (
     <>
-      <LauncherSelect
-        ariaLabel="Permission mode"
-        value={permissionMode}
+      <LauncherOption
+        {...props}
+        name="permissionMode"
+        label="Permission mode"
         options={FX_PERMISSION_OPTIONS}
-        onChange={(next) => {
-          const updated = { ...value };
-          if (next) {
-            updated.permissionMode = next;
-          } else {
-            delete updated.permissionMode;
-          }
-          onChange(updated);
-        }}
       />
-      <LauncherSelect
-        ariaLabel="Reasoning level"
-        value={effort}
+      <LauncherOption
+        {...props}
+        name="effort"
+        label="Reasoning level"
         options={FX_EFFORT_OPTIONS}
-        onChange={(next) => {
-          const updated = { ...value };
-          if (next) {
-            updated.effort = next;
-          } else {
-            delete updated.effort;
-          }
-          onChange(updated);
-        }}
       />
     </>
   );

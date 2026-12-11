@@ -81,3 +81,11 @@ test("research preference uses its stricter readiness", () => {
     ["codex", "claude"],
   );
 });
+
+test("an installed terminal-only provider cannot be selected for research", () => {
+  const terminal = { ...adapter("pi", "ready", true), supportsResearch: false };
+  const research = adapter("codex", "ready");
+  assert.equal(adapterCanLaunchTerminal(terminal), true);
+  assert.equal(preferredResearchAdapter([terminal, research], "pi"), research);
+  assert.equal(preferredResearchAdapter([terminal]), null);
+});

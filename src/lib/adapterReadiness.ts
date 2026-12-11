@@ -9,7 +9,7 @@ export function adapterCanLaunchTerminal(adapter: AgentAdapterMetadata | null | 
 }
 
 export function adapterCanLaunchResearch(adapter: AgentAdapterMetadata | null | undefined) {
-  return adapter?.researchReadiness === "ready";
+  return adapter?.supportsResearch === true && adapter.researchReadiness === "ready";
 }
 
 /** Keeps every supported provider discoverable while putting usable choices

@@ -1,10 +1,9 @@
 use super::{
-    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, ComposerPolicy, LaunchEnv,
+    AdapterNotification, AdapterNotificationOutcome, AgentAdapter, LaunchEnv,
     PrepareShellAgentLaunchRequest, PreparedShellAgentLaunch, ShellCommandIntegration,
-    SpawnAgentRequest, TranscriptLifecycleEvent, apply_shell_cli_model, ensure_on_path,
-    hook_transcript_path_acceptable, model_from_claude_native_transcript_line,
-    prepared_shell_agent, record_shell_session_lineage, reusable_session_agent, shell_cli_model,
-    shell_quote_arg, shell_quote_path,
+    ShellSession, SpawnAgentRequest, TranscriptLifecycleEvent, TranscriptParser, ensure_on_path,
+    hook_transcript_path_acceptable, model_from_claude_native_transcript, shell_quote_arg,
+    shell_quote_path,
 };
 use crate::config::QmuxConfig;
 use crate::events::QmuxEvent;
@@ -19,7 +18,7 @@ use crate::turn_queue::{
 };
 use crate::workspace::{
     AgentInfo, AgentStatus, PrepareAgentWorkspaceRequest, attach_agent_pane, mark_agent_failed,
-    mark_agent_spawn_failed, prepare_agent_workspace, prepare_agent_workspace_with_parent,
+    mark_agent_spawn_failed, prepare_agent_workspace_with_parent,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -101,7 +100,7 @@ impl GrokAdapter {
 
     /// The qMux-managed JSONL transcript fallback path for an agent, used when Grok's
     /// `SessionStart` hook does not report a transcript path of its own. It is shaped
-    /// for `parse_transcript_line` and tailed with the same pipeline used for Claude,
+    /// for `parse_turn` and tailed with the same pipeline used for Claude,
     /// Codex, and OpenCode.
     fn transcript_path_for(state: &AppState, agent_id: &str) -> PathBuf {
         state
@@ -175,22 +174,13 @@ impl AgentAdapter for GrokAdapter {
         self.ingest_grok_notification(state, notification)
     }
 
-    fn parse_transcript_line(
-        &self,
-        agent_id: &str,
-        source_index: usize,
-        line: &str,
-    ) -> Option<Turn> {
-        parse_transcript_line(agent_id, source_index, line)
-    }
-
-    fn parse_transcript_lifecycle_event(&self, line: &str) -> Option<TranscriptLifecycleEvent> {
-        parse_transcript_lifecycle_event(line)
-    }
-
-    fn transcript_line_model(&self, line: &str) -> Option<String> {
-        // Grok sessions use the Claude-native JSONL shape for assistant turns.
-        model_from_claude_native_transcript_line(line)
+    fn transcript_parser(&self) -> TranscriptParser {
+        TranscriptParser {
+            turn: Some(parse_turn),
+            lifecycle: Some(parse_lifecycle_event),
+            model: Some(model_from_claude_native_transcript),
+            ..Default::default()
+        }
     }
 
     fn supports_fork(&self) -> bool {
@@ -218,22 +208,6 @@ impl AgentAdapter for GrokAdapter {
         prompt: Option<&str>,
     ) -> Result<(PaneInfo, AgentInfo), String> {
         GrokAdapter::fork_pane(self, state, source, use_worktree, prompt)
-    }
-
-    fn composer_policy(&self) -> ComposerPolicy {
-        ComposerPolicy {
-            ready_statuses: vec![
-                AgentStatus::AwaitingInput,
-                AgentStatus::Done,
-                AgentStatus::Idle,
-            ],
-            queue_statuses: vec![
-                AgentStatus::Starting,
-                AgentStatus::Running,
-                AgentStatus::AwaitingPermission,
-            ],
-            steer_statuses: vec![AgentStatus::Starting, AgentStatus::Running],
-        }
     }
 }
 
@@ -588,47 +562,12 @@ impl GrokAdapter {
             .ok_or_else(|| format!("pane {} was not found", request.pane_id))?;
         let resume_session_id = grok_resume_session_id(&request.args).map(str::to_string);
         let fork_point = grok_fork_source_session_id(&request.args).map(str::to_string);
-        let shell_model = shell_cli_model(&request.args);
-        let agent = match prepared_shell_agent(
-            state,
-            self.id(),
-            request.prepared_agent_id.as_deref(),
-            &request.pane_id,
-            &pane_group_id,
-            &cwd_str,
-        )? {
-            Some(prepared) => prepared,
-            None => match reusable_session_agent(
-                state,
-                self.id(),
-                resume_session_id.as_deref(),
-                &cwd_str,
-            )? {
-                Some(existing) => existing,
-                None => prepare_agent_workspace(
-                    state,
-                    PrepareAgentWorkspaceRequest {
-                        group_id: Some(pane_group_id),
-                        base_repo: Some(cwd_str.clone()),
-                        base_ref: Some("HEAD".to_string()),
-                        adapter: self.id().to_string(),
-                        model: shell_model,
-                        effort: None,
-                        // Typing `grok` in a shell runs in the current directory; no worktree.
-                        use_worktree: false,
-                    },
-                )?,
-            },
-        };
-        let agent = record_shell_session_lineage(
-            state,
-            agent,
-            self.id(),
-            fork_point.as_deref(),
-            resume_session_id.as_deref(),
-            &cwd_str,
-        )?;
-        let agent = apply_shell_cli_model(state, agent, &request.args)?;
+        let agent = ShellSession {
+            resume_id: resume_session_id.as_deref(),
+            fork_point: fork_point.as_deref(),
+            ..Default::default()
+        }
+        .resolve(state, &request, self.id(), pane_group_id, &cwd_str)?;
         let agent = attach_grok_agent_pane(
             state,
             &agent.id,
@@ -1793,10 +1732,9 @@ fn finish_agent_after_failure(state: &AppState, agent: &AgentInfo) -> Result<boo
 /// // Synthetic (response_item)
 /// {"type":"response_item","payload":{"type":"message","role":"user","content":[...]},"session_id":"..."}
 /// ```
-fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn> {
     // Parse once, then try each shape against the same value — the tail calls this per
     // line, so re-parsing per attempt doubled the JSON work on hot streaming output.
-    let value = serde_json::from_str::<Value>(line).ok()?;
 
     // Current Grok chat_history.jsonl format. Assistant records may carry both
     // visible text and multiple tool calls; tool results are separate records.
@@ -1808,13 +1746,12 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
             Some("reasoning" | "backend_tool_call")
         )
     {
-        return parse_grok_chat_history_value(agent_id, source_index, &value);
+        return parse_grok_chat_history_value(agent_id, source_index, value);
     }
 
     // Primary: native Claude-compatible rollout format. This is what Grok reports
     // via its SessionStart hook for real sessions (under ~/.grok/sessions/...).
-    if let Some(turn) = super::parse_claude_native_transcript_value(agent_id, source_index, &value)
-    {
+    if let Some(turn) = super::parse_claude_native_transcript_value(agent_id, source_index, value) {
         return Some(turn);
     }
 
@@ -1825,8 +1762,8 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
     }
     let payload = value.get("payload")?;
     let item_type = payload.get("type").and_then(Value::as_str)?;
-    let session_id = super::string_field(&value, "session_id")
-        .or_else(|| super::string_field(&value, "sessionId"));
+    let session_id = super::string_field(value, "session_id")
+        .or_else(|| super::string_field(value, "sessionId"));
 
     let (role, blocks) = match item_type {
         "message" => {
@@ -1879,7 +1816,7 @@ fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Opt
         role,
         blocks,
         source_index,
-        timestamp: super::native_timestamp_ms(&value),
+        timestamp: super::native_timestamp_ms(value),
         status: None,
         status_reason: None,
         context_status: None,
@@ -2094,12 +2031,9 @@ fn strip_numbered_image_refs(text: &str) -> String {
     result
 }
 
-fn parse_transcript_lifecycle_event(line: &str) -> Option<TranscriptLifecycleEvent> {
-    // Parse once and check both shapes against the same value (see parse_transcript_line).
-    let value = serde_json::from_str::<Value>(line).ok()?;
-
+fn parse_lifecycle_event(value: &Value) -> Option<TranscriptLifecycleEvent> {
     // Support Claude-style interruption markers (native rollouts).
-    if let Some(ev) = super::parse_claude_native_lifecycle_value(&value) {
+    if let Some(ev) = super::parse_claude_native_lifecycle_value(value) {
         return Some(ev);
     }
 
@@ -2168,6 +2102,10 @@ fn parse_grok_synthetic_message_blocks(content: Option<&Value>) -> Option<Vec<Tu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse_transcript_line(agent_id: &str, source_index: usize, line: &str) -> Option<Turn> {
+        parse_turn(agent_id, source_index, &serde_json::from_str(line).ok()?)
+    }
     use crate::config::{
         AdapterConfigs, ClaudeAdapterConfig, CodexAdapterConfig, GrokAdapterConfig,
         MuseAdapterConfig, OpencodeAdapterConfig,
@@ -2820,20 +2758,18 @@ mod tests {
             "type": "event_msg",
             "payload": { "type": "turn_aborted", "reason": "interrupt" },
             "session_id": "sess-1"
-        })
-        .to_string();
+        });
         let ordinary_event_line = json!({
             "type": "event_msg",
             "payload": { "type": "status", "message": "ok" },
             "session_id": "sess-1"
-        })
-        .to_string();
+        });
 
         assert_eq!(
-            parse_transcript_lifecycle_event(&abort_line),
+            parse_lifecycle_event(&abort_line),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
-        assert_eq!(parse_transcript_lifecycle_event(&ordinary_event_line), None);
+        assert_eq!(parse_lifecycle_event(&ordinary_event_line), None);
     }
 
     #[test]
@@ -3670,22 +3606,20 @@ mod tests {
             "message": {
                 "content": [{ "type": "text", "text": "[Request interrupted by user]" }]
             }
-        })
-        .to_string();
+        });
 
         assert_eq!(
-            parse_transcript_lifecycle_event(&native_interrupt),
+            parse_lifecycle_event(&native_interrupt),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
 
         let synthetic = json!({
             "type": "event_msg",
             "payload": { "type": "turn_aborted" }
-        })
-        .to_string();
+        });
 
         assert_eq!(
-            parse_transcript_lifecycle_event(&synthetic),
+            parse_lifecycle_event(&synthetic),
             Some(TranscriptLifecycleEvent::Interrupted)
         );
     }

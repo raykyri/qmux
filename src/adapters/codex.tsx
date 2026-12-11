@@ -1,6 +1,8 @@
+import { adapterDefaults } from "./catalog";
 import { LauncherSelect } from "../components/LauncherSelect";
 import type { LauncherSelectOption } from "../components/LauncherSelect";
-import type { AgentUiAdapter, ComposerPolicy, LauncherOptionsProps } from ".";
+import { LauncherOption } from "./LauncherOption";
+import type { AgentUiAdapter, LauncherOptionsProps } from ".";
 
 export const CODEX_ADAPTER_ID = "codex";
 
@@ -35,80 +37,53 @@ const CODEX_APPROVAL_OPTIONS: LauncherSelectOption[] = [
   { value: "never", label: "Block approval requests" },
 ];
 
-const codexComposerPolicy: ComposerPolicy = {
-  readyStatuses: ["awaitingInput", "done", "idle"],
-  queueStatuses: ["starting", "running", "awaitingPermission"],
-  steerStatuses: ["starting", "running"],
-  permissionActions: [],
-};
+const GPT_5_4_REASONING_OPTIONS = CODEX_REASONING_OPTIONS.filter((option) =>
+  ["", "low", "medium", "high", "xhigh"].includes(option.value),
+);
 
-export const codexUiAdapter: AgentUiAdapter = {
-  id: CODEX_ADAPTER_ID,
-  label: "Codex",
+export const codexUiAdapter = {
+  ...adapterDefaults(CODEX_ADAPTER_ID),
   LauncherOptions: CodexLauncherOptions,
-  composerPolicy: () => codexComposerPolicy,
-  supportsFork: true,
-  supportsForkAtMessage: true,
-};
+  researchEfforts: (model) =>
+    model === "gpt-5.4" ? GPT_5_4_REASONING_OPTIONS : CODEX_REASONING_OPTIONS,
+} satisfies AgentUiAdapter;
 
-function CodexLauncherOptions({ value, onChange }: LauncherOptionsProps) {
-  const sandbox = stringOption(value.sandbox) || "workspace-write";
-  const approvalSelection = codexApprovalSelection(value);
-  const reasoningEffort = stringOption(value.reasoningEffort);
-
+function CodexLauncherOptions(props: LauncherOptionsProps) {
   return (
     <>
-      <LauncherSelect
-        ariaLabel="Sandbox access"
-        value={sandbox}
+      <LauncherOption
+        {...props}
+        name="sandbox"
+        label="Sandbox access"
         options={CODEX_SANDBOX_OPTIONS}
-        onChange={(next) => setOption(value, onChange, "sandbox", next)}
+        fallback="workspace-write"
       />
       <LauncherSelect
         ariaLabel="Approval policy"
-        value={approvalSelection}
+        value={codexApprovalSelection(props.value)}
         options={CODEX_APPROVAL_OPTIONS}
-        onChange={(next) => setApprovalOption(value, onChange, next)}
+        onChange={(next) => setApprovalOption(props.value, props.onChange, next)}
       />
-      <LauncherSelect
-        ariaLabel="Reasoning level"
-        value={reasoningEffort}
+      <LauncherOption
+        {...props}
+        name="reasoningEffort"
+        label="Reasoning level"
         options={CODEX_REASONING_OPTIONS}
-        onChange={(next) => setOption(value, onChange, "reasoningEffort", next)}
       />
     </>
   );
 }
 
-function stringOption(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
 function codexApprovalSelection(value: Record<string, unknown>): string {
-  if (stringOption(value.approvalsReviewer) === CODEX_AUTO_REVIEWER) {
+  if (value.approvalsReviewer === CODEX_AUTO_REVIEWER) {
     return CODEX_AUTO_REVIEW_APPROVAL;
   }
-  const approvalPolicy = stringOption(value.approvalPolicy);
+  const approvalPolicy = value.approvalPolicy;
   return approvalPolicy === "untrusted" ||
     approvalPolicy === "on-request" ||
     approvalPolicy === "never"
     ? approvalPolicy
     : "";
-}
-
-function setOption(
-  value: Record<string, unknown>,
-  onChange: (next: Record<string, unknown>) => void,
-  key: string,
-  nextValue: string | boolean,
-) {
-  const next = { ...value };
-  if (nextValue === "" || nextValue === false) {
-    delete next[key];
-  } else {
-    next[key] = nextValue;
-  }
-  onChange(next);
 }
 
 function setApprovalOption(

@@ -78,7 +78,7 @@ pub fn validate_launch_workspace(
 }
 
 /// Which multiplexer manages a remote group's panes on its host.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemoteMultiplexer {
     /// The default because it is the one qmux can currently drive.
@@ -93,7 +93,7 @@ pub enum RemoteMultiplexer {
 /// here, so editing that entry never moves a group whose worktrees already live
 /// on the old machine. `plan_to_spec` wraps this group's panes in ssh plus the
 /// named multiplexer; adapters opt in through `AgentAdapter::supports_remote`.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRef {
     /// Stable identity of the saved remote this group was created against.
@@ -778,7 +778,7 @@ pub fn remove_research_workspace(
                         archived_nodes_by_id.get(id).copied()
                     });
                     crate::research::load_transcript_response(
-                        state.config(),
+                        state.adapters(),
                         node,
                         &ancestor_prompts,
                     )
