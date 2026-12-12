@@ -1887,34 +1887,19 @@ final class NativeTerminalHost {
         if isPointerUp(event) {
             pointerCapturePane = nil
         }
-        // Let the webview observe presses so React can update the active pane;
-        // continuations and scrolling stay native to avoid duplicate handling.
-        // The webview may reclaim first responder while processing a returned
-        // press. A single left click restores that owner at mouse-up, so a
-        // scrubber drag on the same press is not pointer-cancelled. Later
-        // clicks stay in Ghostty and restore on the next turn.
         if isPointerDown(event) {
-            // A right-click must stay native so WKWebView cannot open a second
-            // context menu. Tell React which split pane became active through
-            // the event bridge instead of returning the press to the webview.
-            if event.type == .rightMouseDown {
-                pane.reportActivation()
-                return nil
-            }
-            // The returned press also reaches the webview below, where React
-            // activates the pane under the *DOM* rect at dispatch time. Mid
-            // right-pane transition — or while live-resize defers geometry —
-            // the DOM has already re-laid out while the surfaces on screen
-            // (and this hit-test) still show the old frames, so the two can
-            // disagree. Report the native routing decision too: it reflects
-            // the pixels the user actually clicked, and arriving through the
-            // event bridge it lands after the DOM's optimistic activation
-            // and corrects it whenever they differ.
+            // Activate the pane that received the press even when WebKit
+            // never sees it or its DOM geometry is mid-transition.
             pane.reportActivation()
-            if shouldDeferTerminalKeyboardRestore(
-                isLeftMouseDown: event.type == .leftMouseDown,
-                clickCount: event.clickCount
-            ) {
+            // Keep the native context menu exclusive.
+            if event.type == .rightMouseDown { return nil }
+
+            let shareLeftPress = event.type == .leftMouseDown &&
+                shouldForwardTerminalLeftMouseDownToWeb(
+                    clickCount: event.clickCount,
+                    mouseCaptured: pane.view.isMouseCaptured
+                )
+            if shareLeftPress {
                 // WebKit receives this press and may focus itself while handling
                 // it. Restoring on the next turn pointer-cancels a scrubber drag
                 // whose handle overlaps this pane. Mouse-up restores instead.
@@ -1930,14 +1915,7 @@ final class NativeTerminalHost {
                     self.window?.makeFirstResponder(pane.view)
                 }
             }
-            // Ghostty already received the press above. Only the first press
-            // needs to reach React for pane activation.
-            if event.type == .leftMouseDown,
-               !shouldForwardTerminalLeftMouseDownToWeb(clickCount: event.clickCount)
-            {
-                return nil
-            }
-            return event
+            return event.type == .leftMouseDown && !shareLeftPress ? nil : event
         }
         // The terminal container deliberately opts out of hit testing, so
         // WKWebView remains responsible for AppKit cursor selection even while

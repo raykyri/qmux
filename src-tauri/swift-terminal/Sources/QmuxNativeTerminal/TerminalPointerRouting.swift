@@ -1,16 +1,10 @@
-/// The native terminal and transparent WebKit host both observe the first left
-/// mouse-down so React can activate the pane that Ghostty received the click in.
-/// Later clicks select a word or line in Ghostty. Forwarding them to WebKit
-/// can also create a DOM selection and release the terminal's keyboard focus.
-func shouldForwardTerminalLeftMouseDownToWeb(clickCount: Int) -> Bool {
-    clickCount == 1
-}
-
-/// A press WebKit also receives can start a scrubber drag. Restoring the
-/// terminal as first responder before mouse-up pointer-cancels that drag.
-/// Later clicks stay in Ghostty, so they can restore on the next turn.
-func shouldDeferTerminalKeyboardRestore(isLeftMouseDown: Bool, clickCount: Int) -> Bool {
-    isLeftMouseDown && shouldForwardTerminalLeftMouseDownToWeb(clickCount: clickCount)
+/// Mouse-reporting apps such as Codex open links on release and cancel a
+/// pending click on focus loss. WebKit can take focus on the very first
+/// press. Pane activation already travels over the native event bridge.
+/// For ordinary shells, keep sharing the first press with WebKit, but keep
+/// word and line selection in Ghostty.
+func shouldForwardTerminalLeftMouseDownToWeb(clickCount: Int, mouseCaptured: Bool) -> Bool {
+    clickCount == 1 && !mouseCaptured
 }
 
 /// The deferred restore runs on the gesture's own release, and also on any
@@ -30,5 +24,5 @@ func shouldRestoreDeferredTerminalKeyboard(
 public func qmuxNativeTerminalShouldForwardLeftMouseDownToWeb(
     _ clickCount: Int32
 ) -> Int32 {
-    shouldForwardTerminalLeftMouseDownToWeb(clickCount: Int(clickCount)) ? 1 : 0
+    shouldForwardTerminalLeftMouseDownToWeb(clickCount: Int(clickCount), mouseCaptured: false) ? 1 : 0
 }
