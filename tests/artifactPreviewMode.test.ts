@@ -108,3 +108,22 @@ test("Tab at the end dismisses the popover and restores the trigger", async () =
   assert.equal(document.querySelector('[role="dialog"]'), null);
   assert.equal(document.activeElement, container.querySelector("button"));
 });
+
+test("site previews can narrow a suggested project folder to the page folder", async () => {
+  const settings = { staticSite: true, allowJson: true, allowNetwork: true };
+  await act(() => root.render(h(ArtifactPreviewMode, {
+    info: { ...info, settings, suggestedRoot: "/project" },
+    open: true, suggestStaticSite: true, busy: false, error: null, onOpenChange: () => {},
+    onApply: (settings, remember) => { applied = { settings, remember }; },
+  })));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const select = dialog.querySelector("select")!;
+  assert.equal(select.value, "/project");
+  await act(() => {
+    select.value = "";
+    select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+  });
+  assert.equal(dialog.querySelector(".artifact-preview-mode-folder")!.textContent, info.folder);
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Apply & reload")!);
+  assert.deepEqual(applied, { settings, remember: true });
+});

@@ -176,6 +176,11 @@ impl AppState {
                             .cloned()
                     })
                     .map(crate::artifact_preview::Settings::normalized)
+                    .filter(|settings| {
+                        settings.site_root.as_deref().is_none_or(|root| {
+                            self.preview_site_root_authorized(pane_id, &canonical, root)
+                        })
+                    })
             } else {
                 None
             };
@@ -190,7 +195,10 @@ impl AppState {
             )
         };
         let bundle_root = if settings.as_ref().is_some_and(|p| p.static_site) {
-            canonical.parent().map(std::path::Path::to_path_buf)
+            settings
+                .as_ref()
+                .and_then(|s| s.site_root.clone())
+                .or_else(|| canonical.parent().map(std::path::Path::to_path_buf))
         } else {
             bundle_root
         };
@@ -290,19 +298,85 @@ impl AppState {
             .and_then(|g| g.settings.clone())
     }
 
+    // Wider site roots must stay inside the project. In particular, a pane's
+    // implicit access to temporary files does not make /tmp a site root.
+    fn preview_site_root_authorized(
+        &self,
+        owner: &str,
+        source: &std::path::Path,
+        root: &std::path::Path,
+    ) -> bool {
+        if !source
+            .parent()
+            .is_some_and(|folder| folder.starts_with(root))
+            || root.parent().is_none()
+            || dirs::home_dir().as_deref() == Some(root)
+            || std::fs::canonicalize(root).ok().as_deref() != Some(root)
+        {
+            return false;
+        }
+        if let Some(id) = owner.strip_prefix("__research_node__:") {
+            let Ok(node) = self.research_node(id) else {
+                return false;
+            };
+            let Ok(workspace) = self.research_workspace_for_node(id) else {
+                return false;
+            };
+            let mut roots = vec![std::path::PathBuf::from(&workspace.dir)];
+            if !node.worktree_dir.is_empty() {
+                roots.push(node.worktree_dir.into());
+            }
+            return crate::file_server::resolve_under_roots(root, &roots).is_some();
+        }
+        crate::file_server::resolve_under_roots(root, &self.pane_file_search_roots(owner)).is_some()
+    }
+
     pub fn record_blocked_preview_asset(&self, token: &str, path: &std::path::Path) {
+        let (owner, source, active_root) = {
+            let tokens = self
+                .inner
+                .exact_file_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(grant) = tokens.get(token) else {
+                return;
+            };
+            if !grant.configurable || grant.blocked.len() >= 128 || grant.blocked.contains(path) {
+                return;
+            }
+            (
+                grant.owner.clone(),
+                grant.source.clone(),
+                grant.root.clone(),
+            )
+        };
+        let Some(folder) = source.parent() else {
+            return;
+        };
+        let Some((root, relative)) = folder.ancestors().find_map(|root| {
+            path.strip_prefix(root)
+                .ok()
+                .map(|relative| (root, relative))
+        }) else {
+            return;
+        };
+        if active_root
+            .as_ref()
+            .is_some_and(|active| path.starts_with(active))
+            || !crate::artifact_preview::asset_allowed(relative, true)
+            || (root != folder && !self.preview_site_root_authorized(&owner, &source, root))
+            || std::fs::canonicalize(path).ok().as_deref() != Some(path)
+            || !path.is_file()
+        {
+            return;
+        }
         let mut tokens = self
             .inner
             .exact_file_tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         if let Some(grant) = tokens.get_mut(token)
-            && grant.configurable
             && grant.blocked.len() < 128
-            && let Some(folder) = grant.source.parent()
-            && let Ok(relative) = path.strip_prefix(folder)
-            && crate::artifact_preview::asset_allowed(relative, true)
-            && path.is_file()
         {
             grant.blocked.insert(path.to_path_buf());
         }
@@ -385,6 +459,11 @@ impl AppState {
         if !grant.configurable || !self.preview_folder_authorized(&grant.owner, &grant.source) {
             return None;
         }
+        let blocked_paths = grant.blocked_paths();
+        let suggested_root = grant
+            .suggested_root()
+            .filter(|root| Some(*root) != grant.source.parent())
+            .map(|root| root.to_path_buf());
         let settings = grant.settings?;
         let folder = grant.source.parent()?.to_string_lossy().to_string();
         let remembered = persistence::load_preferences(&self.inner.config.workspace_root)
@@ -400,6 +479,16 @@ impl AppState {
             settings,
             remembered,
             blocked_assets: grant.blocked.len(),
+            blocked_paths,
+            blocked_styles_and_scripts: grant
+                .blocked
+                .iter()
+                .any(|p| p.extension().is_some_and(|ext| ext == "css"))
+                && grant
+                    .blocked
+                    .iter()
+                    .any(|p| p.extension().is_some_and(|ext| ext == "js" || ext == "mjs")),
+            suggested_root,
             network_blocked: grant.network_blocked,
         })
     }
@@ -438,7 +527,15 @@ impl AppState {
             .ok_or("the file server is not running")?;
         let next = random_token()?;
         let key = folder.to_string_lossy().to_string();
-        grant.root = settings.static_site.then_some(folder);
+        if let Some(root) = settings.site_root.as_deref()
+            && ((grant.suggested_root() != Some(root) && grant.root.as_deref() != Some(root))
+                || !self.preview_site_root_authorized(&grant.owner, &canonical, root))
+        {
+            return Err("The suggested site folder changed. Reopen preview settings.".into());
+        }
+        grant.root = settings
+            .static_site
+            .then(|| settings.site_root.clone().unwrap_or(folder));
         grant.settings = Some(settings.clone());
         grant.blocked.clear();
         grant.network_blocked = false;

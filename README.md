@@ -335,8 +335,11 @@ hosted view can show proposal status without a separate collaboration database.
   opt into network access separately. Settings are remembered for that
   canonical folder unless that is switched off; changing policy rotates the
   preview origin.
-  A banner opens these controls when a page needs sibling files or a blocked
-  network request is reported.
+  When a page needs files from neighboring folders, the banner lists up to
+  three paths. **View as site...** suggests the smallest shared folder inside
+  the project. Review the site folder before applying. The page can read all
+  supported files under that folder. Remembered settings apply to pages in
+  the original HTML folder. Blocked network requests also trigger the banner.
   The explicit CLI bundle command (`qmux open --bundle-root ./report ./report/index.html`)
   retains its broader policy: every file in the bundle is readable by its scripts,
   including external CDN scripts. Keep bundles separate from private project data.

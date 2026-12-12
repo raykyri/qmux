@@ -2436,6 +2436,109 @@ mod tests {
     }
 
     #[test]
+    fn static_site_suggests_only_the_shared_project_folder_and_requires_approval() {
+        use crate::artifact_preview::Settings;
+        let base = non_temp_test_dir("site-suggestion");
+        let project = base.join("project");
+        let root = project.join("multitool");
+        let source = root.join("dev/app-surface.html");
+        for name in [
+            "dev/app-surface.html",
+            "dev/frame.js",
+            "ui/styles.css",
+            "ui/src/app.css",
+            "vendor/lib.js",
+            "assets/icon.png",
+            ".hidden/app.js",
+            "private.env",
+        ] {
+            let file = root.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "test").unwrap();
+        }
+        fs::write(base.join("outside.js"), "test").unwrap();
+        let state = test_state(&project, &base, "pane");
+        state.set_file_server(12345);
+        let token = state.exact_file_preview_token("pane", &source).unwrap();
+        let get = |token: &str, path: &Path| {
+            build_response(
+                &state,
+                &RequestHead {
+                    method: "GET".into(),
+                    target: url_path(0, token, path),
+                    range: None,
+                    host: Some(preview_hostname(token)),
+                    fetch_dest: Some("style".into()),
+                    service_worker: false,
+                },
+            )
+            .status
+        };
+        for path in [
+            base.join("outside.js"),
+            root.join(".hidden/app.js"),
+            root.join("private.env"),
+            root.join("dev/frame.js"),
+            root.join("ui/styles.css"),
+            root.join("ui/src/app.css"),
+        ] {
+            assert_eq!(get(&token, &path), 403);
+        }
+        let info = state.artifact_preview_info(&token).unwrap();
+        assert_eq!(info.blocked_assets, 3);
+        assert!(info.blocked_styles_and_scripts);
+        assert_eq!(info.blocked_paths, ["dev/", "ui/"]);
+        assert_eq!(info.suggested_root.as_ref(), Some(&root));
+        let site = |site_root| Settings {
+            static_site: true,
+            site_root,
+            ..Default::default()
+        };
+        assert!(
+            state
+                .configure_artifact_preview(&token, site(Some(project.clone())), false)
+                .is_err()
+        );
+        let configure = |token, settings| {
+            let url = state
+                .configure_artifact_preview(token, settings, true)
+                .unwrap();
+            state
+                .artifact_policy_token(&tauri::Url::parse(&url).unwrap())
+                .unwrap()
+        };
+        assert_eq!(get(&token, &root.join("assets/icon.png")), 403);
+        assert_eq!(get(&token, &root.join("vendor/lib.js")), 403);
+        let info = state.artifact_preview_info(&token).unwrap();
+        assert_eq!(info.blocked_assets, 5);
+        assert_eq!(info.blocked_paths, ["assets/", "dev/", "ui/"]);
+        let narrow = configure(&token, site(None));
+        assert_eq!(get(&narrow, &root.join("dev/frame.js")), 200);
+        assert_eq!(get(&narrow, &root.join("ui/styles.css")), 403);
+        assert_eq!(
+            state
+                .artifact_preview_info(&narrow)
+                .unwrap()
+                .suggested_root
+                .as_ref(),
+            Some(&root)
+        );
+        let wide = configure(&narrow, site(Some(root.clone())));
+        assert_eq!(get(&wide, &root.join("ui/styles.css")), 200);
+        assert_eq!(get(&wide, &base.join("outside.js")), 403);
+        assert_eq!(get(&wide, &root.join(".hidden/app.js")), 403);
+        assert_eq!(
+            state.artifact_preview_info(&wide).unwrap().blocked_assets,
+            0
+        );
+        let other = root.join("dev/other.html");
+        fs::write(&other, "test").unwrap();
+        let saved = state.exact_file_preview_token("pane", &other).unwrap();
+        assert_eq!(get(&saved, &root.join("ui/styles.css")), 200);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn static_site_policy_filters_assets_rotates_origins_and_remembers_folder() {
         use crate::artifact_preview::Settings;
         let base = non_temp_test_dir("static-site");
@@ -2549,6 +2652,7 @@ mod tests {
                 static_site: true,
                 allow_json: true,
                 allow_network: true,
+                site_root: None,
             })
         );
         let next = state
@@ -2558,6 +2662,7 @@ mod tests {
                     static_site: true,
                     allow_json: true,
                     allow_network: true,
+                    site_root: None,
                 },
                 false,
             )

@@ -9,6 +9,9 @@ use std::{
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub static_site: bool,
+    /// An explicitly approved ancestor of the document folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site_root: Option<PathBuf>,
     pub allow_json: bool,
     pub allow_network: bool,
 }
@@ -19,6 +22,7 @@ impl Settings {
     pub fn normalized(self) -> Self {
         Self {
             static_site: self.static_site,
+            site_root: self.site_root.filter(|_| self.static_site),
             allow_json: self.static_site,
             allow_network: self.static_site || self.allow_network,
         }
@@ -38,6 +42,40 @@ pub struct Grant {
     pub replaces: Option<String>,
 }
 
+impl Grant {
+    pub fn suggested_root(&self) -> Option<&Path> {
+        if self.blocked.is_empty() {
+            return None;
+        }
+        self.source
+            .parent()?
+            .ancestors()
+            .find(|root| self.blocked.iter().all(|path| path.starts_with(root)))
+    }
+
+    // Group nested dependencies by the first folder under the proposed root.
+    pub fn blocked_paths(&self) -> Vec<String> {
+        let Some(root) = self.suggested_root() else {
+            return Vec::new();
+        };
+        self.blocked
+            .iter()
+            .filter_map(|path| {
+                let mut parts = path.strip_prefix(root).ok()?.iter();
+                let first = parts.next()?.to_string_lossy();
+                Some(if parts.next().is_some() {
+                    format!("{first}/")
+                } else {
+                    first.into_owned()
+                })
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .take(3)
+            .collect()
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
@@ -47,6 +85,9 @@ pub struct Info {
     pub settings: Settings,
     pub remembered: bool,
     pub blocked_assets: usize,
+    pub blocked_paths: Vec<String>,
+    pub blocked_styles_and_scripts: bool,
+    pub suggested_root: Option<PathBuf>,
     pub network_blocked: bool,
 }
 
@@ -118,6 +159,7 @@ mod tests {
             static_site: false,
             allow_json: true,
             allow_network: true,
+            ..Default::default()
         }
         .normalized();
         assert!(!file.allow_json && file.allow_network);

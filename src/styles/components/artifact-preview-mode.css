@@ -22,3 +22,9 @@
   gap: 12px;
 }
 .artifact-preview-mode-actions { justify-content: flex-end; }
+.artifact-preview-mode-root {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.artifact-preview-mode-option { overflow-wrap: anywhere; }

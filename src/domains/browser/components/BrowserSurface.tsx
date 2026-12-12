@@ -5,9 +5,10 @@ import {
   ExternalLink,
   Minimize2,
   RotateCw,
+  TriangleAlert,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { Button, Input } from "../../../components/ui";
 import ArtifactPreviewMode from "../../../components/ArtifactPreviewMode";
@@ -50,6 +51,7 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const [previewInfo, setPreviewInfo] = useState<ArtifactPreviewInfo | null>(null);
   const [previewModeOpen, setPreviewModeOpen] = useState(false);
+  const bannerTrigger = useRef<HTMLButtonElement>(null);
   const [suggestStaticSite, setSuggestStaticSite] = useState(false);
   const previewOrigin = (() => {
     if (!url) return null;
@@ -70,6 +72,7 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let sequence = 0;
     setPreviewInfo(null);
+    setSuggestStaticSite(false);
     setPreviewModeOpen(false);
     setPreviewModeBusy(false);
     setPreviewModeError(null);
@@ -156,6 +159,7 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
             info={previewInfo}
             open={previewModeOpen}
             suggestStaticSite={suggestStaticSite}
+            bannerTrigger={bannerTrigger}
             onEscapeHandlerChange={onEscapeHandlerChange}
             onOpenChange={(open) => { setSuggestStaticSite(false); setPreviewModeOpen(open); }}
             onApply={(settings, remember) => void applyPreviewMode(settings, remember)}
@@ -165,10 +169,16 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
         )}
       />
       {previewStatus}
-      {previewInfo && !previewInfo.settings.staticSite && (previewInfo.blockedAssets > 0 || previewInfo.networkBlocked) &&
+      {previewInfo && (previewInfo.blockedAssets > 0 || previewInfo.networkBlocked) &&
         <div className="browser-preview-blocked" role="status">
-          <span>{blockedPreviewSummary(previewInfo)}</span>
-          <Button size="sm" onClick={() => { setSuggestStaticSite(true); setPreviewModeOpen(true); }}>View as site…</Button>
+          <TriangleAlert size={17} aria-hidden="true" />
+          <BlockedPreviewMessage info={previewInfo} />
+          <Button ref={bannerTrigger} size="sm" aria-haspopup="dialog" aria-expanded={suggestStaticSite && previewModeOpen}
+            onClick={() => {
+              const next = !(suggestStaticSite && previewModeOpen);
+              setSuggestStaticSite(next);
+              setPreviewModeOpen(next);
+            }}>View as site...</Button>
         </div>}
       <BrowserContent
         bodyRef={bodyRef}
@@ -197,6 +207,23 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
       )}
     </div>
   );
+}
+
+function BlockedPreviewMessage({ info }: { info: ArtifactPreviewInfo }) {
+  const paths = info.blockedPaths?.slice(0, 3);
+  if (!paths?.length) return <span>{blockedPreviewSummary(info)}</span>;
+  const project = info.suggestedRoot?.split("/").pop();
+  return <div>
+    <strong>{info.networkBlocked ? blockedPreviewSummary(info) :
+      info.blockedStylesAndScripts ? "Some styles and scripts were blocked" : "Some local files were blocked"}</strong>
+    <div>This page needs {paths.every(path => path.endsWith("/")) ? "files from " : ""}
+      {paths.map((path, index) => <Fragment key={path}>
+        {index > 0 && (index < paths.length - 1 ? ", " : paths.length === 2 ? " and " : ", and ")}
+        <span className="browser-preview-path">{path}</span>
+      </Fragment>)}
+      {project && <> in the <span className="browser-preview-path">{project}</span> project</>}.
+    </div>
+  </div>;
 }
 
 function BrowserToolbar({

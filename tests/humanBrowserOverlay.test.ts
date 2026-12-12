@@ -229,10 +229,16 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
   const apply = new Promise<string>(resolve => { resolveApply = resolve; });
   let applying = false;
   const navigations: string[] = [];
-  mockIPC((command) => {
+  let appliedRoot: string | undefined;
+  mockIPC((command, args) => {
     if (command === "artifact_preview_info") return { source: "/project/site/index.html", folder: "/project/site",
+      suggestedRoot: "/project", blockedPaths: ["assets/", "site/", "ui/", "vendor/"], blockedStylesAndScripts: true,
       settings: { staticSite: false, allowJson: false, allowNetwork: false }, remembered: false, blockedAssets: 6, networkBlocked: false };
-    if (command === "artifact_preview_configure") { applying = true; return apply; }
+    if (command === "artifact_preview_configure") {
+      appliedRoot = (args as { settings: { siteRoot: string } }).settings.siteRoot;
+      applying = true;
+      return apply;
+    }
     if (command === "human_browser_generation") return 1;
     if (command === "human_browser_sync") return { applied: true, snapshot: null };
     if (command === "plugin:event|listen") return 1;
@@ -242,9 +248,20 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
   await act(() => root.render(h(BrowserSurface, { ...props, url, sandbox: true, onNavigate: (next: string) => navigations.push(next) })));
   await eventually(() => Boolean(container.querySelector(".browser-preview-blocked")));
   assert.equal(container.querySelector<HTMLInputElement>('[aria-label="Address"]')!.value, "/project/site/index.html");
-  await act(() => container.querySelector<HTMLButtonElement>(".browser-preview-blocked button")!.click());
+  const banner = container.querySelector(".browser-preview-blocked")!;
+  const action = banner.querySelector("button")!;
+  assert.equal(action.textContent, "View as site...");
+  assert.equal(banner.querySelector("strong")?.textContent, "Some styles and scripts were blocked");
+  assert.deepEqual([...banner.querySelectorAll(".browser-preview-path")].map(el => el.textContent),
+    ["assets/", "site/", "ui/", "project"]);
+  assert.equal(banner.querySelector("code"), null);
+  await act(() => action.click());
+  assert.equal(document.querySelector<HTMLSelectElement>('[role="dialog"] select')!.value, "/project");
+  assert.equal(document.querySelector('[role="dialog"]')!.textContent!.includes("WebSockets"), false);
+  assert.equal(applying, false);
   await act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Apply & reload")!.click());
   assert.equal(applying, true);
+  assert.equal(appliedRoot, "/project");
   await act(() => root.render(null));
   await act(async () => { resolveApply(url + "?new-origin"); await apply; });
   assert.deepEqual(navigations, []);

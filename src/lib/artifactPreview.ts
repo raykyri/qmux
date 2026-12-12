@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface ArtifactPreviewSettings {
   staticSite: boolean;
+  siteRoot?: string;
   allowJson: boolean;
   allowNetwork: boolean;
 }
@@ -11,6 +12,9 @@ export interface ArtifactPreviewInfo {
   settings: ArtifactPreviewSettings;
   remembered: boolean;
   blockedAssets: number;
+  blockedPaths?: string[];
+  blockedStylesAndScripts?: boolean;
+  suggestedRoot?: string | null;
   networkBlocked: boolean;
 }
 export function getArtifactPreviewInfo(url: string) {
@@ -22,7 +26,8 @@ export function configureArtifactPreview(url: string, settings: ArtifactPreviewS
 
 /** Mirrors the backend: a static site always allows JSON and network access. */
 export function normalizeArtifactPreviewSettings(settings: ArtifactPreviewSettings): ArtifactPreviewSettings {
-  return { staticSite: settings.staticSite, allowJson: settings.staticSite,
+  return { ...(settings.staticSite && settings.siteRoot ? { siteRoot: settings.siteRoot } : {}),
+    staticSite: settings.staticSite, allowJson: settings.staticSite,
     allowNetwork: settings.staticSite || settings.allowNetwork };
 }
 

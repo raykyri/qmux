@@ -272,10 +272,32 @@
 .browser-preview-blocked {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: 10px;
+  padding: 11px 14px;
+  background: var(--warning-callout-bg);
   color: var(--text-secondary);
-  border-bottom: 1px solid var(--surface-divider);
+  border-bottom: 1px solid var(--warning-callout-border);
+  line-height: 1.5;
+  font-size: var(--fs-base);
 }
+
+.browser-preview-blocked > svg {
+  align-self: flex-start;
+  margin-top: 2px;
+  color: var(--status-warning-fg);
+}
+
+.browser-preview-blocked > :nth-child(2) {
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+
+.browser-preview-blocked strong {
+  color: var(--warning-callout-fg);
+  font-weight: 600;
+}
+
+.browser-preview-path { color: var(--text-strong); }
+.browser-preview-blocked > button { margin-left: auto; }
