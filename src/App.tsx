@@ -323,6 +323,7 @@ import { requestComposerInsert } from "./lib/promptLibrary";
 import { browserOverlayShowsLink, resolveTranscriptOrBrowserToggle } from "./domains/browser/browserOverlay";
 import { researchBrowserOwnerId, RESEARCH_BROWSER_OWNER_PREFIX } from "./domains/browser/browserState";
 import { resolveRightPaneLayout, resolveStageInput } from "./lib/rightPaneLayout";
+import { useLocalLinkAction } from "./domains/browser/hooks/useLocalLinkAction";
 import { useBrowserController } from "./domains/browser/hooks/useBrowserController";
 import { artifactTrayVisible } from "./lib/artifacts";
 import { createTranscriptScrollCaptureSlot } from "./lib/transcriptScroll";
@@ -475,10 +476,8 @@ import {
   acknowledgeAgent,
   artifactList,
   attachPane,
-  browserOpenLocalPathExternal,
   browserOpenTerminalPath,
   browserOpenPreviewExternal,
-  browserRevealLocalPath,
   researchFileAction,
   claimNativeTerminalPointerForWebOverlay,
   clearAgentWorkingStatus,
@@ -3018,6 +3017,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       .catch(reportHumanBrowserError);
   }
 
+  const runLocalLinkAction = useLocalLinkAction(setError);
   const openLinkForPane = useCallback(
     (paneId: string | null | undefined, url: string, trigger?: HTMLElement, external = false) => {
       // Command-click bypasses the overlay, including its toggle-on-repeat
@@ -3059,9 +3059,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           return;
         }
         if (external) {
-          void browserOpenLocalPathExternal(paneId, localPath).catch((err) => {
-            setError(err instanceof Error ? err.message : String(err));
-          });
+          void runLocalLinkAction(paneId, localPath, "defaultApp");
           return;
         }
         const paneCwd = panesRef.current.find((pane) => pane.id === paneId)?.cwd;
@@ -3078,29 +3076,25 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         }
         // Pane-scoped local links mint token-scoped file-server URLs. A bare
         // filename may instead return several project matches to choose from.
-        void browserOpenLocalPath(paneId, localPath)
-          .then((result) => {
-            if (result.disposition === "choices") {
-              const activeElement = document.activeElement;
-              const menuTrigger = trigger?.isConnected
-                ? trigger
-                : activeElement instanceof HTMLElement && activeElement.isConnected
-                  ? activeElement
-                  : appRef.current;
-              if (menuTrigger) {
-                setFileMatchMenu({
-                  paneId,
-                  name: localPath,
-                  paths: result.paths,
-                  incomplete: result.incomplete,
-                  trigger: menuTrigger,
-                });
-              }
+        void runLocalLinkAction(paneId, localPath, "preview").then((result) => {
+          if (result?.disposition === "choices") {
+            const activeElement = document.activeElement;
+            const menuTrigger = trigger?.isConnected
+              ? trigger
+              : activeElement instanceof HTMLElement && activeElement.isConnected
+                ? activeElement
+                : appRef.current;
+            if (menuTrigger) {
+              setFileMatchMenu({
+                paneId,
+                name: localPath,
+                paths: result.paths,
+                incomplete: result.incomplete,
+                trigger: menuTrigger,
+              });
             }
-          })
-          .catch((err) => {
-            setError(err instanceof Error ? err.message : String(err));
-          });
+          }
+        });
         return;
       }
       if (paneId && canRenderInInternalBrowser(url)) {
@@ -3119,7 +3113,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         void openExternalUrl(url);
       }
     },
-    [openBrowserOverlay],
+    [openBrowserOverlay, runLocalLinkAction],
   );
 
   const openPaneLink = useCallback(
@@ -12629,9 +12623,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             if (linkMenuLocalPath !== undefined && linkMenuPaneId !== null) {
               if (linkMenuPaneId.startsWith(RESEARCH_BROWSER_OWNER_PREFIX)) {
                 openResearchFile(linkMenuPaneId, linkMenuLocalPath, linkMenu.researchNodeId, "reveal");
-              } else void browserRevealLocalPath(linkMenuPaneId, linkMenuLocalPath).catch((err) => {
-                setError(err instanceof Error ? err.message : String(err));
-              });
+              } else {
+                void runLocalLinkAction(linkMenuPaneId, linkMenuLocalPath, "reveal");
+              }
             } else {
               void openExternalUrl(linkMenu.url).catch((err) => {
                 setError(err instanceof Error ? err.message : String(err));
@@ -12655,11 +12649,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               ? () => {
                   if (linkMenuPaneId.startsWith(RESEARCH_BROWSER_OWNER_PREFIX)) {
                     openResearchFile(linkMenuPaneId, linkMenuLocalPath, linkMenu.researchNodeId, "defaultApp");
-                  } else void browserOpenLocalPathExternal(linkMenuPaneId, linkMenuLocalPath).catch(
-                    (err) => {
-                      setError(err instanceof Error ? err.message : String(err));
-                    },
-                  );
+                  } else {
+                    void runLocalLinkAction(linkMenuPaneId, linkMenuLocalPath, "defaultApp");
+                  }
                   setLinkMenu(null);
                 }
               : null

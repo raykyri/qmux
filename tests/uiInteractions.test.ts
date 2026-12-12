@@ -473,3 +473,60 @@ test("local image failures retain alt text and remote and research images bypass
   assert.ok(container.querySelector(".research-blocked-image"));
   assert.deepEqual(paths, ["/tmp/missing.png"]);
 });
+
+test("Command-click retries a sibling HTML link in the default app without a stale preview warning", async () => {
+  const { useState } = await import("react");
+  const { useLocalLinkAction } = await import("../src/domains/browser/hooks/useLocalLinkAction");
+  const { transcriptFileTarget } = await import("../src/lib/links");
+  const { default: TranscriptMarkdown, TranscriptLinkActionsProvider } = await import("../src/components/TranscriptMarkdown");
+  const path = "../qmux-research-redesign/index.html";
+  const warning = "outside this pane's preview folders";
+  const calls: string[] = [];
+  let rejectPreview: ((reason: string) => void) | undefined;
+  mockIPC(async (command, args) => {
+    assert.equal(args.path, path);
+    calls.push(command);
+    if (command === "browser_open_local_path") {
+      if (calls.length === 1) throw warning;
+      return new Promise((_, reject) => { rejectPreview = reject; });
+    }
+  });
+  function Transcript() {
+    const [error, setError] = useState<string | null>(null);
+    const run = useLocalLinkAction(setError);
+    return h(TranscriptLinkActionsProvider, {
+      actions: {
+        openLink: (url, _trigger, external) => {
+          void run("pane", transcriptFileTarget(url)!.path, external ? "defaultApp" : "preview");
+        },
+        openLinkMenu: () => {},
+      },
+    }, h(TranscriptMarkdown, { text: "[Design](" + path + ") `" + path + "`", artifactLinks: true }),
+    h("output", {}, error));
+  }
+  await act(async () => root.render(h(Transcript)));
+  async function activate(selector: string, down: boolean, up: boolean) {
+    const target = container.querySelector(selector)!;
+    await act(async () => {
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        target.dispatchEvent(new MouseEvent(type, {
+          bubbles: true, cancelable: true, detail: 1, metaKey: type === "mousedown" ? down : up,
+        }));
+      }
+    });
+  }
+  const banner = container.querySelector("output")!;
+  await activate("a", false, false);
+  assert.equal(banner.textContent, warning);
+  await activate("a", true, false);
+  assert.equal(banner.textContent, "");
+  await activate("a", false, false);
+  await activate("a:last-child", true, true);
+  assert.ok(rejectPreview);
+  await act(async () => rejectPreview!(warning));
+  assert.equal(banner.textContent, "");
+  assert.deepEqual(calls, [
+    "browser_open_local_path", "browser_open_local_path_external",
+    "browser_open_local_path", "browser_open_local_path_external",
+  ]);
+});

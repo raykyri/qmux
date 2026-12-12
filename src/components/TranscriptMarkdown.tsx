@@ -10,6 +10,7 @@ import {
 } from "react";
 import type {
   ComponentPropsWithoutRef,
+  MouseEvent,
   ReactElement,
   ReactNode,
 } from "react";
@@ -256,6 +257,21 @@ export function TranscriptLinkActionsProvider({
   return <LinkActionsContext.Provider value={actions}>{children}</LinkActionsContext.Provider>;
 }
 
+// A user can release Command between pressing the mouse and WebKit's click.
+// Remember it for this primary press only. Keyboard clicks have detail zero.
+function useCommandClick() {
+  const commandDown = useRef(false);
+  function onMouseDown(event: MouseEvent) {
+    commandDown.current = event.button === 0 && event.metaKey;
+  }
+  function isExternal(event: MouseEvent) {
+    const external = event.metaKey || (event.detail > 0 && commandDown.current);
+    commandDown.current = false;
+    return external;
+  }
+  return { onMouseDown, isExternal };
+}
+
 function TranscriptArtifactOpenButton({
   label,
   onOpen,
@@ -263,8 +279,10 @@ function TranscriptArtifactOpenButton({
   label: string;
   onOpen: (external: boolean) => void;
 }) {
+  const command = useCommandClick();
   return (
     <button
+      onMouseDown={command.onMouseDown}
       type="button"
       className="turn-markdown-artifact-open"
       title={label}
@@ -274,7 +292,7 @@ function TranscriptArtifactOpenButton({
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onOpen(event.metaKey);
+        onOpen(command.isExternal(event));
       }}
     >
       <ExternalLink aria-hidden="true" />
@@ -294,6 +312,7 @@ function MarkdownLink({
 }: ComponentPropsWithoutRef<"a"> & { node?: TranscriptHastNode }) {
   const { openLink, openLinkMenu, fileLinks } = useContext(LinkActionsContext);
   const artifactLinks = useContext(TranscriptArtifactLinksContext);
+  const command = useCommandClick();
   const safe = artifactLinks || fileLinks ? safeTranscriptHref(href) : safeHref(href);
   if (!safe) {
     return <span {...props} />;
@@ -302,9 +321,10 @@ function MarkdownLink({
     <a
       {...props}
       href={safe}
+      onMouseDown={command.onMouseDown}
       onClick={(event) => {
         event.preventDefault();
-        openLink(safe, event.currentTarget, event.metaKey);
+        openLink(safe, event.currentTarget, command.isExternal(event));
       }}
       onAuxClick={(event) => {
         // A middle (or other auxiliary) click would otherwise keep WebKit's
