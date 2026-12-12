@@ -41,6 +41,9 @@ const GRAPH_CACHE_MAX_CLEAN_BYTES: usize = 128 * 1024 * 1024;
 /// a crash before storage recovers can lose those buffered updates. Graph turns
 /// derive from transcripts, which the next launch re-tails.
 struct CachedGraph {
+    // Validated outside the global lock. An append with an existing parent
+    // cannot change the roots unless a root has a dangling parent reference.
+    can_extend: bool,
     graph: ThreadGraph,
     dirty: bool,
     flushing: bool,
@@ -109,11 +112,20 @@ fn cached_graph(storage_root: &str, thread_id: &str) -> Option<ThreadGraph> {
 }
 
 fn cache_dirty_graph(storage_root: &str, thread_id: &str, graph: ThreadGraph) {
+    let can_extend = graph.nodes.values().all(|node| {
+        let base = node_base(node);
+        base.created_order < graph.next_created_order
+            && base
+                .parent_turn_ids
+                .iter()
+                .all(|id| graph.nodes.contains_key(id))
+    });
     let mut cache = GRAPH_CACHE.lock().unwrap_or_else(|err| err.into_inner());
     let now = Instant::now();
     let replaced = cache.insert(
         (storage_root.to_string(), thread_id.to_string()),
         CachedGraph {
+            can_extend,
             graph,
             dirty: true,
             flushing: false,
@@ -148,6 +160,7 @@ fn cache_clean_graph(
             cache.insert(
                 key,
                 CachedGraph {
+                    can_extend: false,
                     graph: graph.clone(),
                     dirty: false,
                     flushing: false,
@@ -1115,69 +1128,26 @@ impl ThreadStore {
         Ok(graph)
     }
 
-    pub fn append_turn_node(&self, agent: &AgentInfo, turn: &Turn) -> Result<ThreadGraph, String> {
+    pub fn append_turn_node(&self, agent: &AgentInfo, turn: &Turn) -> Result<(), String> {
         let thread_id = agent_thread_id(agent);
-        self.with_agent_graph(agent, |graph| {
-            ensure_next_created_order(graph);
-            let branch_id = agent_branch_id(agent);
-            ensure_branch(graph, agent, &branch_id);
-            if let Some(existing) = graph.nodes.get(&turn.id) {
-                let mut node = turn_node_from_turn(agent, turn, Vec::new(), 0);
-                if let ThreadNode::Turn(existing) = existing {
-                    node.base.parent_turn_ids = existing.base.parent_turn_ids.clone();
-                    node.base.created_at = existing.base.created_at;
-                    node.base.created_order = existing.base.created_order;
-                }
-                // An appended turn is the branch's newest. A same-id re-delivery of
-                // the branch tail keeps its slot, but a positional id collision with
-                // a mid-branch node (a rotated/rewritten transcript's numbering
-                // overlapping a longer past one) must not inherit that slot — every
-                // later turn would render above this one. Re-tail it instead.
-                let lands_mid_branch = branch_max_turn_order(graph, &branch_id)
-                    .is_some_and(|max_order| node.base.created_order < max_order);
-                if lands_mid_branch {
-                    node.base.parent_turn_ids = graph
-                        .branches
-                        .get(&branch_id)
-                        .map(|branch| branch.head_turn_ids.clone())
-                        .unwrap_or_default()
-                        .into_iter()
-                        .filter(|head_id| head_id != &turn.id)
-                        .collect();
-                    node.base.created_order = allocate_created_order(graph);
-                    graph.nodes.insert(turn.id.clone(), ThreadNode::Turn(node));
-                    if let Some(branch) = graph.branches.get_mut(&branch_id) {
-                        branch.head_turn_ids = vec![turn.id.clone()];
-                    }
-                    recompute_root_turn_ids(graph);
-                    return;
-                }
-                graph.nodes.insert(turn.id.clone(), ThreadNode::Turn(node));
-                recompute_root_turn_ids(graph);
-                return;
-            }
-
-            let parent_turn_ids = graph
-                .branches
-                .get(&branch_id)
-                .map(|branch| branch.head_turn_ids.clone())
-                .unwrap_or_default();
-            let created_order = allocate_created_order(graph);
-            graph.nodes.insert(
-                turn.id.clone(),
-                ThreadNode::Turn(turn_node_from_turn(
-                    agent,
-                    turn,
-                    parent_turn_ids,
-                    created_order,
-                )),
-            );
-            if let Some(branch) = graph.branches.get_mut(&branch_id) {
-                branch.head_turn_ids = vec![turn.id.clone()];
-            }
-            recompute_root_turn_ids(graph);
-        })
-        .map_err(|err| format!("thread {thread_id}: {err}"))
+        let lock = thread_lock(&thread_id)?;
+        let _guard = lock.acquire()?;
+        let root = self.storage_root_string();
+        if graph_cache_enabled() && extend_cached_branch(&root, &thread_id, agent, turn) {
+            schedule_graph_flush();
+            return Ok(());
+        }
+        // Cold reads, new branches and reused IDs need full reconciliation.
+        let mut graph = read_snapshot(&root, &thread_id)?
+            .unwrap_or_else(|| ThreadGraph::empty_for_agent(agent));
+        append_to_graph(&mut graph, agent, turn);
+        if graph_cache_enabled() {
+            cache_dirty_graph(&root, &thread_id, graph);
+            schedule_graph_flush();
+            Ok(())
+        } else {
+            write_snapshot_to_disk(&root, &graph).map(|_| ())
+        }
     }
 
     pub fn replace_agent_branch_turns(
@@ -1356,6 +1326,107 @@ impl ThreadStore {
     fn storage_root_string(&self) -> String {
         self.storage_root.display().to_string()
     }
+}
+
+// The caller holds the per-thread lock. Construct potentially large payloads
+// before taking the global cache lock. Flush snapshots own their prior revision.
+fn extend_cached_branch(root: &str, thread_id: &str, agent: &AgentInfo, turn: &Turn) -> bool {
+    let mut node = turn_node_from_turn(agent, turn, Vec::new(), 0);
+    let key = (root.to_owned(), thread_id.to_owned());
+    let mut cache = GRAPH_CACHE.lock().unwrap_or_else(|err| err.into_inner());
+    let Some(entry) = cache.get_mut(&key) else {
+        return false;
+    };
+    let graph = &mut entry.graph;
+    if !entry.can_extend
+        || graph.nodes.contains_key(&turn.id)
+        || graph.next_created_order == u64::MAX
+    {
+        return false;
+    }
+    let Some(branch) = graph.branches.get_mut(&node.base.branch_id) else {
+        return false;
+    };
+    if branch.head_turn_ids.is_empty()
+        || !branch
+            .head_turn_ids
+            .iter()
+            .all(|id| graph.nodes.contains_key(id))
+    {
+        return false;
+    }
+    node.base.parent_turn_ids = std::mem::replace(&mut branch.head_turn_ids, vec![turn.id.clone()]);
+    node.base.created_order = graph.next_created_order;
+    graph.next_created_order += 1;
+    graph.nodes.insert(turn.id.clone(), ThreadNode::Turn(node));
+    entry.dirty = true;
+    entry.flushing = false;
+    entry.revision = GRAPH_CACHE_REVISION.fetch_add(1, Ordering::Relaxed);
+    entry.serialized_bytes = 0;
+    entry.last_accessed_at = Instant::now();
+    entry.last_access_sequence = GRAPH_CACHE_ACCESS_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+fn append_to_graph(graph: &mut ThreadGraph, agent: &AgentInfo, turn: &Turn) {
+    ensure_next_created_order(graph);
+    let branch_id = agent_branch_id(agent);
+    ensure_branch(graph, agent, &branch_id);
+    if let Some(existing) = graph.nodes.get(&turn.id) {
+        let mut node = turn_node_from_turn(agent, turn, Vec::new(), 0);
+        if let ThreadNode::Turn(existing) = existing {
+            node.base.parent_turn_ids = existing.base.parent_turn_ids.clone();
+            node.base.created_at = existing.base.created_at;
+            node.base.created_order = existing.base.created_order;
+        }
+        // An appended turn is the branch's newest. A same-id re-delivery of
+        // the branch tail keeps its slot, but a positional id collision with
+        // a mid-branch node (a rotated/rewritten transcript's numbering
+        // overlapping a longer past one) must not inherit that slot — every
+        // later turn would render above this one. Re-tail it instead.
+        let lands_mid_branch = branch_max_turn_order(graph, &branch_id)
+            .is_some_and(|max_order| node.base.created_order < max_order);
+        if lands_mid_branch {
+            node.base.parent_turn_ids = graph
+                .branches
+                .get(&branch_id)
+                .map(|branch| branch.head_turn_ids.clone())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|head_id| head_id != &turn.id)
+                .collect();
+            node.base.created_order = allocate_created_order(graph);
+            graph.nodes.insert(turn.id.clone(), ThreadNode::Turn(node));
+            if let Some(branch) = graph.branches.get_mut(&branch_id) {
+                branch.head_turn_ids = vec![turn.id.clone()];
+            }
+            recompute_root_turn_ids(graph);
+            return;
+        }
+        graph.nodes.insert(turn.id.clone(), ThreadNode::Turn(node));
+        recompute_root_turn_ids(graph);
+        return;
+    }
+
+    let parent_turn_ids = graph
+        .branches
+        .get(&branch_id)
+        .map(|branch| branch.head_turn_ids.clone())
+        .unwrap_or_default();
+    let created_order = allocate_created_order(graph);
+    graph.nodes.insert(
+        turn.id.clone(),
+        ThreadNode::Turn(turn_node_from_turn(
+            agent,
+            turn,
+            parent_turn_ids,
+            created_order,
+        )),
+    );
+    if let Some(branch) = graph.branches.get_mut(&branch_id) {
+        branch.head_turn_ids = vec![turn.id.clone()];
+    }
+    recompute_root_turn_ids(graph);
 }
 
 fn ensure_branch(graph: &mut ThreadGraph, agent: &AgentInfo, branch_id: &str) {
@@ -1606,15 +1677,14 @@ fn ensure_next_created_order(graph: &mut ThreadGraph) {
     }
 }
 
+// Mutation entry points repair legacy order counters once before the loop.
 fn allocate_created_order(graph: &mut ThreadGraph) -> u64 {
-    ensure_next_created_order(graph);
     let order = graph.next_created_order;
     graph.next_created_order = graph.next_created_order.saturating_add(1);
     order
 }
 
 fn recompute_root_turn_ids(graph: &mut ThreadGraph) {
-    let node_ids = graph.nodes.keys().cloned().collect::<HashSet<_>>();
     let mut roots = graph
         .nodes
         .iter()
@@ -1623,7 +1693,7 @@ fn recompute_root_turn_ids(graph: &mut ThreadGraph) {
             if base
                 .parent_turn_ids
                 .iter()
-                .any(|parent_id| node_ids.contains(parent_id))
+                .any(|parent_id| graph.nodes.contains_key(parent_id))
             {
                 None
             } else {
@@ -1834,6 +1904,7 @@ mod tests {
         serialized_bytes: usize,
     ) -> CachedGraph {
         CachedGraph {
+            can_extend: false,
             graph: ThreadGraph::empty_for_agent(agent),
             dirty,
             flushing: false,
@@ -1864,7 +1935,10 @@ mod tests {
                 let turn = sample_turn(&agent.id, &format!("t{i}"), "assistant", i);
                 store.append_turn_node(&agent, &turn).unwrap();
             }
-            eprintln!("{size} nodes: serialize {bytes} bytes {serialization:?}, mean append {:?}", start.elapsed() / 10);
+            eprintln!(
+                "{size} nodes: serialize {bytes} bytes {serialization:?}, mean append {:?}",
+                start.elapsed() / 10
+            );
             flush_dirty_thread_graphs();
             fs::remove_dir_all(root).unwrap();
         }
@@ -2262,6 +2336,25 @@ mod tests {
             "failed retries leaked temporary snapshots"
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cached_append_matches_full_mutation_across_reused_ids_and_flushes() {
+        let test = ProductionCacheTest::new("qmux-cached-append");
+        let mut reference = ThreadGraph::empty_for_agent(&test.agent);
+        for id in ["one", "two", "three", "two", "four", "five"] {
+            let turn = sample_turn(&test.agent.id, id, "user", 0);
+            append_to_graph(&mut reference, &test.agent, &turn);
+            test.append(id);
+            let actual = test.store().read_thread(&test.key().1).unwrap().unwrap();
+            assert_eq!(
+                serde_json::to_value(actual).unwrap(),
+                serde_json::to_value(&reference).unwrap()
+            );
+            if id == "three" {
+                flush_dirty_thread_graph(&test.key().0, &test.key().1).unwrap();
+            }
+        }
     }
 
     #[test]
