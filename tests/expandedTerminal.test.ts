@@ -227,7 +227,7 @@ test("the corner toolbar groups window controls with expand and yields the corne
     deferGeometryUpdates: false, coveredByOverlay: false, inputBlocked: false,
     webEditableFocused: false, requestAttach: () => {},
     onCloseRemote: () => {}, onRetryRemote: async () => {},
-    toolbarControls: h("button", { type: "button", "aria-label": "Show left sidebar" }),
+    sidebarCollapsed: true, onToggleSidebar: () => {},
     ref: handle,
   };
   const toolbar = () => document.querySelector(".terminal-pane-toolbar");
@@ -236,7 +236,7 @@ test("the corner toolbar groups window controls with expand and yields the corne
     await act(async () => { root.render(h(TerminalPane, props)); });
     assert.deepEqual(
       [...toolbar()!.querySelectorAll("button")].map(button => button.getAttribute("aria-label")),
-      ["Show left sidebar", "Expand terminal"],
+      ["Show right sidebar", "Expand terminal"],
       "window controls and expand share one group, expand last",
     );
     const region = regionUpdates().at(-1)!.args.region;
@@ -254,7 +254,7 @@ test("the corner toolbar groups window controls with expand and yields the corne
     assert.ok(toolbar(), "the toolbar returns when search closes");
 
     await act(async () => {
-      root.render(h(TerminalPane, { ...props, toolbarControls: undefined, inputBlocked: true }));
+      root.render(h(TerminalPane, { ...props, sidebarCollapsed: undefined, inputBlocked: true }));
     });
     assert.equal(toolbar(), null, "nothing to show without controls or an available expand");
   } finally {

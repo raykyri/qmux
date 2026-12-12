@@ -1,3 +1,4 @@
+import { paneSample } from "../panes/panePerformance";
 import type { NativeTerminalLayout } from "../../lib/api";
 
 export interface TerminalInteraction {
@@ -46,6 +47,7 @@ export function createLayoutPublisher(send: (layout: NativeTerminalLayout) => Pr
   let last: { layout: NativeTerminalLayout; ack: Promise<void> } | undefined;
   return (layout: NativeTerminalLayout) => {
     if (last && sameLayout(last.layout, layout)) return last.ack;
+    paneSample("native-layout", layout.paneId);
     const ack = send(layout);
     last = { layout, ack };
     void ack.catch(() => {

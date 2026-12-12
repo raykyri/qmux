@@ -1,6 +1,9 @@
+import { ExpandTranscriptsButton, EXPAND_TOGGLE_SHORTCUT_LABEL, RIGHT_BAR_TOGGLE_SHORTCUT_LABEL } from "./domains/terminal/TerminalToolbar";
 import { TerminalAttachments } from "./domains/terminal/terminalAttachment";
 import { useTranscriptHistory } from "./domains/transcript/useTranscriptHistory";
 import type { AgentTurnInfo } from "./domains/transcript/useAgentTurnInfo";
+import { useCommittedCallback } from "./hooks/useCommittedCallback";
+import { measurePaneFrame } from "./domains/panes/panePerformance";
 import { useResearchNavigation } from "./domains/research/useResearchNavigation";
 import { ACTIVE_RESEARCH_TREE_KEY, ACTIVE_RESEARCH_PANE_KEY, useResearchSelection } from "./domains/research/useResearchSelection";
 import { useWorkspaceFolders } from "./domains/research/useWorkspaceFolders";
@@ -756,9 +759,7 @@ function TerminalSplitResizer({
 }
 
 const BROWSER_OVERLAY_LEFT_MARGIN = 64;
-const EXPAND_TOGGLE_SHORTCUT_LABEL = "⌘⇧E / Ctrl+Shift+E";
 const LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL = "⇧⌘G";
-const RIGHT_BAR_TOGGLE_SHORTCUT_LABEL = "⇧⌘L";
 const TERMINAL_HORIZONTAL_PADDING = 10;
 const TERMINAL_VERTICAL_PADDING = 20;
 // Hit slop grown around the gutter on both sides, so a press that lands a
@@ -4962,6 +4963,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     terminalPaneRefs.current.get(paneId)?.reportUserInput();
   }, []);
   const activateTerminalPane = useCallback((paneId: string) => {
+    measurePaneFrame("activate", paneId);
     const treeId = researchNodeByPaneIdRef.current.get(paneId)?.treeId;
     const researchExposureChanged = Boolean(
       treeId &&
@@ -9642,53 +9644,32 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     );
   }
 
-  // Window-level buttons for the active pane: expand the transcripts, show
-  // the right bar. The collapsed left sidebar reopens from its own group
-  // beside the traffic lights. The active terminal hosts these in its corner
-  // toolbar; the floating group below is the fallback when no terminal is on
-  // screen.
-  function renderTerminalPaneControls(pane: PaneInfo) {
-    const showExpand = pane.id === paneToolbarHostId && floatingStageTranscriptExpandVisible;
-    const canToggleSidebar = agentByPaneId.has(pane.id) || orphanedQueuesForPane(pane).length > 0;
-    if (!showExpand && !canToggleSidebar) return null;
-    const collapsed = rightBarCollapsedByGroup[pane.groupId] === true;
-    return (
-      <>
-        {showExpand ? renderPaneRestoreButtons("turn-pane-header-button", false) : null}
-        {canToggleSidebar ? (
-          <Button
-            variant="icon"
-            className="turn-pane-header-button"
-            title={`${collapsed ? "Show" : "Collapse"} right sidebar (${RIGHT_BAR_TOGGLE_SHORTCUT_LABEL})`}
-            aria-label={collapsed ? "Show right sidebar" : "Collapse right sidebar"}
-            onClick={() => {
-              activateTerminalPane(pane.id);
-              setRightBarCollapsedForPane(!collapsed, pane.id);
-            }}
-          >
-            {collapsed
-              ? <PanelRightOpen size={14} aria-hidden="true" />
-              : <PanelRightClose size={14} aria-hidden="true" />}
-          </Button>
-        ) : null}
-      </>
-    );
-  }
+  const expandTerminal = useCommittedCallback((paneId: string) => {
+    activateTerminalPane(paneId);
+    setExpandedTerminalPaneId(paneId);
+  });
+  const restoreTerminal = useCallback(() => setExpandedTerminalPaneId(null), []);
+  const closeRemote = useCommittedCallback((pane: PaneInfo) => void closePane(pane));
+  const retryRemote = useCommittedCallback(async (paneId: string) => {
+    try {
+      await reconnectPane(paneId);
+    } catch (error) {
+      setError(String(error));
+      throw error;
+    }
+  });
+  const togglePaneSidebar = useCommittedCallback((paneId: string, collapsed: boolean) => {
+    activateTerminalPane(paneId);
+    setRightBarCollapsedForPane(!collapsed, paneId);
+  });
+  const expandTranscripts = useCommittedCallback(toggleActiveTranscriptExpanded);
 
-  function renderPaneRestoreButtons(buttonClassName: string, includeRightBar = true) {
-    const surface = includeRightBar && floatingRestoreButtonVisible ? activeTurnPaneSurface : null;
+  function renderPaneRestoreButtons(buttonClassName: string) {
+    const surface = floatingRestoreButtonVisible ? activeTurnPaneSurface : null;
     return (
       <>
         {floatingStageTranscriptExpandVisible ? (
-          <Button
-            variant="icon"
-            className={buttonClassName}
-            title={`Expand transcripts (${EXPAND_TOGGLE_SHORTCUT_LABEL})`}
-            aria-label="Expand transcripts"
-            onClick={() => toggleActiveTranscriptExpanded()}
-          >
-            <Maximize2 size={14} aria-hidden="true" />
-          </Button>
+          <ExpandTranscriptsButton className={buttonClassName} onClick={expandTranscripts} />
         ) : null}
         {surface ? (
           <Button
@@ -11879,12 +11860,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               visible={visibleTerminalPaneIdSet.has(pane.id) && (!expandedTerminalId || expandedTerminalId === pane.id)}
               expandable={terminalExpansionAvailable}
               expanded={expandedTerminalId === pane.id}
-              toolbarControls={renderTerminalPaneControls(pane)}
-              onExpand={() => {
-                activateTerminalPane(pane.id);
-                setExpandedTerminalPaneId(pane.id);
-              }}
-              onRestore={() => setExpandedTerminalPaneId(null)}
+              showTranscriptExpand={pane.id === paneToolbarHostId && floatingStageTranscriptExpandVisible}
+              sidebarCollapsed={agentByPaneId.has(pane.id) || orphanedQueuesForPane(pane).length
+                ? rightBarCollapsedByGroup[pane.groupId] === true : undefined}
+              onToggleSidebar={togglePaneSidebar}
+              onExpandTranscripts={expandTranscripts}
+              onExpand={expandTerminal}
+              onRestore={restoreTerminal}
               active={pane.id === activePane?.id}
               waitTargetPreview={
                 agentByPaneId.get(pane.id)?.id === waitTargetHoverAgentId
@@ -11932,15 +11914,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 (webEditableFocused || webSelectionActive || webTranscriptFocused)
               }
               requestAttach={attachments.request}
-              onCloseRemote={() => void closePane(pane)}
-              onRetryRemote={async () => {
-                try {
-                  await reconnectPane(pane.id);
-                } catch (error) {
-                  setError(String(error));
-                  throw error;
-                }
-              }}
+              onCloseRemote={closeRemote}
+              onRetryRemote={retryRemote}
               onUserInput={stableNoteUserInput}
               onActivate={activateTerminalPane}
               onOverlayStateChange={updateTerminalOverlayState}

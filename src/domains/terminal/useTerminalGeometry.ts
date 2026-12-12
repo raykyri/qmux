@@ -1,5 +1,6 @@
 import {
   useLayoutEffect,
+  useMemo,
   useRef,
   type CSSProperties,
   type RefObject,
@@ -54,7 +55,7 @@ export function useTerminalGeometry({
 }: GeometryOptions) {
   const lastVisibleRectRef = useRef<NativeTerminalRect | null>(null);
   const measure = useRef<((rect: DOMRect) => void) | undefined>(undefined);
-  const publisher = useRef(createLayoutPublisher(setNativeTerminalLayout));
+  const publish = useMemo(() => createLayoutPublisher(setNativeTerminalLayout), [paneId]);
   // The last visibility reported to the native surface, and whether the one-frame
   // reveal hold has already been spent for the current covered→visible transition.
   // Together these keep the surface's hidden→visible AppKit reveal from beating
@@ -75,7 +76,6 @@ export function useTerminalGeometry({
     if (!host) {
       return;
     }
-    const publish = publisher.current;
     let frame: number | null = null;
     let cancelled = false;
     let sequence = 0;
@@ -211,6 +211,7 @@ export function useTerminalGeometry({
     terminalInputBlocked,
     readOnly,
     paneId,
+    publish,
     searchOpen,
     style,
     visible,

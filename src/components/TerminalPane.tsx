@@ -16,7 +16,9 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { TerminalToolbar } from "../domains/terminal/TerminalToolbar";
+import { paneSample } from "../domains/panes/panePerformance";
+import type { CSSProperties } from "react";
 import { useConfirm } from "../hooks/useConfirm";
 import {
   focusNativeTerminal,
@@ -43,11 +45,14 @@ interface TerminalPaneProps {
   active: boolean;
   expandable?: boolean;
   expanded?: boolean;
-  onExpand?: () => void;
+  onExpand?: (paneId: string) => void;
   onRestore?: () => void;
   /** Window-level buttons (sidebar, map, transcripts) that the active pane
    * shows in its corner toolbar, ahead of its own expand button. */
-  toolbarControls?: ReactNode;
+  sidebarCollapsed?: boolean;
+  showTranscriptExpand?: boolean;
+  onToggleSidebar?: (paneId: string, collapsed: boolean) => void;
+  onExpandTranscripts?: () => void;
   /** Previewed as the destination of a queue/wait option in another pane. */
   waitTargetPreview?: boolean;
   style?: CSSProperties;
@@ -80,8 +85,8 @@ interface TerminalPaneProps {
   /// would steal the keyboard mid-typing.
   webEditableFocused: boolean;
   requestAttach: (paneId: string) => void;
-  onCloseRemote: () => void;
-  onRetryRemote: () => Promise<void>;
+  onCloseRemote: (pane: PaneInfo) => void;
+  onRetryRemote: (paneId: string) => Promise<void>;
   onUserInput?: (agentId: string) => void;
   onActivate?: (paneId: string) => void;
   onOverlayStateChange?: (paneId: string, open: boolean) => void;
@@ -103,7 +108,10 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     expanded = false,
     onExpand,
     onRestore,
-    toolbarControls,
+    sidebarCollapsed,
+    showTranscriptExpand,
+    onToggleSidebar,
+    onExpandTranscripts,
     waitTargetPreview = false,
     style,
     fontSize,
@@ -141,6 +149,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   const showRemoteCloseButton = remotePaneCloseButtonVisible(pane);
   const terminalInputBlocked = inputBlocked || remoteUnavailable;
   const [expandedRect, setExpandedRect] = useState<NativeTerminalRect | null>(null);
+  paneSample("terminal-render", pane.id);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef(active);
   const visibleRef = useRef(visible);
@@ -167,7 +176,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     retryPendingRef.current = true;
     setRetryPending(true);
     try {
-      await onRetryRemote();
+      await onRetryRemote(pane.id);
     } catch {
       // App reports the request error through its existing error display.
     } finally {
@@ -179,7 +188,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     if (await confirm({
       message: "End this remote session? This closes the tab and attempts to stop its shell and agents. If the remote host is unreachable, they may keep running there.",
       confirmLabel: "End session",
-    })) onCloseRemote();
+    })) onCloseRemote(pane);
   };
   const confirmOpen = Boolean(confirmDialog);
   const confirmRef = useRef(confirm);
@@ -211,7 +220,7 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   // The find bar takes the corner while it is open; the toolbar returns when
   // it closes.
   const toolbarVisible =
-    !expanded && !searchOpen && (expandButtonVisible || Boolean(toolbarControls));
+    !expanded && !searchOpen && (expandButtonVisible || showTranscriptExpand || sidebarCollapsed !== undefined);
   // One region for the whole joined group, seams included, so Ghostty cannot
   // capture any part of it.
   const toolbarRef = useNativeWebOverlayRegion<HTMLDivElement>(
@@ -425,14 +434,20 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
           className="terminal-pane-toolbar turn-pane-sidebar-controls is-grouped"
           ref={toolbarRef}
         >
-          {toolbarControls}
+          <TerminalToolbar
+            paneId={pane.id}
+            collapsed={sidebarCollapsed}
+            showExpand={showTranscriptExpand}
+            toggle={onToggleSidebar}
+            expand={onExpandTranscripts}
+          />
           {expandButtonVisible ? (
             <Button
               variant="icon"
               className="turn-pane-header-button"
               aria-label="Expand terminal"
               title="Expand terminal (⌘⇧Enter)"
-              onClick={onExpand}
+              onClick={() => onExpand?.(pane.id)}
             >
               <Maximize2 size={14} aria-hidden="true" />
             </Button>
