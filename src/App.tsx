@@ -1,6 +1,8 @@
+import { useShortcutCapture } from "./domains/settings/hooks/useShortcutCapture";
+import { useThemePicker } from "./domains/settings/hooks/useThemePicker";
 import { TerminalSettings } from "./domains/settings/components/TerminalSettings";
 import { AppearanceSettings } from "./domains/settings/components/AppearanceSettings";
-import { themeCssColor, themePreviewColors } from "./domains/settings/themeColors";
+import { themeCssColor } from "./domains/settings/themeColors";
 import { RemoteSettings } from "./domains/settings/components/RemoteSettings";
 import { AgentSettings } from "./domains/settings/components/AgentSettings";
 import { WorkspaceSettings } from "./domains/settings/components/WorkspaceSettings";
@@ -94,7 +96,6 @@ import type {
 } from "react";
 import {
   BookOpen,
-  Check,
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
@@ -347,7 +348,6 @@ import {
   expandedTerminalShortcutDisposition,
   terminalExpansionShortcutAllowed,
   resolveAppShortcut,
-  showHideShortcutConflict,
   type AppShortcutCommand,
 } from "./lib/appShortcuts";
 import { requestComposerInsert } from "./lib/promptLibrary";
@@ -525,7 +525,6 @@ import {
   scrollSensitivityFor,
   SYSTEM_BODY_FONT_ID,
   themeIdForAppearance,
-  type Appearance,
   type AppSettings,
   type BodyFontOption,
 } from "./lib/settings";
@@ -574,10 +573,8 @@ import {
   getAgentDraft,
   getComposerSnapshot,
   getThreadGraph,
-  getGlobalTaskLauncherHotkey,
   openAssistantReader,
   openGlobalTaskLauncher,
-  getShowHideShortcut,
   activatePane,
   getUseLoginShell,
   getResearchLaunchInstruction,
@@ -640,10 +637,7 @@ import {
   setAgentDraft as persistAgentDraft,
   setAgentTranscript,
   setAgentTyping,
-  setGlobalTaskLauncherHotkey,
   setMenuBarVisible,
-  setShowHideShortcut,
-  setShowHideShortcutCaptureActive,
   setPreventSleep,
   setUseLoginShell,
   setResearchLaunchInstruction,
@@ -661,7 +655,6 @@ import type {
   ConversationHistoryEntry,
   ConversationHistoryLaunchMode,
   GlobalTaskLauncherHotkey,
-  GlobalTaskLauncherSetting,
   GroupInfo,
   InitialPaneSize,
   MessageAnchor,
@@ -685,7 +678,7 @@ import type {
   Turn,
   WaitTarget,
 } from "./types";
-import type { NativeTerminalTheme, ShowHideShortcutSetting } from "./lib/api";
+import type { NativeTerminalTheme } from "./lib/api";
 import type { MenuBarSnapshot, MenuBarStatusTone } from "./lib/api";
 
 const LEFT_SIDEBAR_DEFAULT_WIDTH = 268;
@@ -1048,130 +1041,6 @@ function isShowHideShortcutCaptureTarget(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     target.closest("[data-shortcut-capture='show-hide']") !== null
   );
-}
-
-function shortcutKeyLabel(event: KeyboardEvent | ReactKeyboardEvent): string | null {
-  if (
-    event.key === "Shift" ||
-    event.key === "Control" ||
-    event.key === "Alt" ||
-    event.key === "Meta"
-  ) {
-    return null;
-  }
-
-  const code = event.code;
-  if (/^Key[A-Z]$/.test(code)) {
-    return code.slice(3);
-  }
-  if (/^Digit[0-9]$/.test(code)) {
-    return code.slice(5);
-  }
-  if (/^F(?:[1-9]|1[0-9]|2[0-4])$/.test(code)) {
-    return code;
-  }
-  if (/^Numpad[0-9]$/.test(code)) {
-    return code;
-  }
-
-  switch (code) {
-    case "Space":
-    case "Enter":
-    case "Tab":
-    case "Backspace":
-    case "Delete":
-    case "Home":
-    case "End":
-    case "PageUp":
-    case "PageDown":
-    case "Insert":
-    case "CapsLock":
-      return code;
-    case "Escape":
-      return "Escape";
-    case "ArrowUp":
-      return "Up";
-    case "ArrowDown":
-      return "Down";
-    case "ArrowLeft":
-      return "Left";
-    case "ArrowRight":
-      return "Right";
-    case "Minus":
-      return "-";
-    case "Equal":
-      return "=";
-    case "BracketLeft":
-      return "[";
-    case "BracketRight":
-      return "]";
-    case "Backslash":
-      return "\\";
-    case "Semicolon":
-      return ";";
-    case "Quote":
-      return "'";
-    case "Comma":
-      return ",";
-    case "Period":
-      return ".";
-    case "Slash":
-      return "/";
-    case "Backquote":
-      return "`";
-    case "NumpadAdd":
-    case "NumpadDecimal":
-    case "NumpadDivide":
-    case "NumpadEnter":
-    case "NumpadEqual":
-    case "NumpadMultiply":
-    case "NumpadSubtract":
-      return code;
-    case "AudioVolumeDown":
-      return "VolumeDown";
-    case "AudioVolumeUp":
-      return "VolumeUp";
-    case "AudioVolumeMute":
-      return "VolumeMute";
-    case "MediaPlayPause":
-    case "MediaStop":
-    case "MediaTrackNext":
-    case "MediaTrackPrevious":
-      return code;
-    default:
-      return null;
-  }
-}
-
-function shortcutFromKeyboardEvent(
-  event: KeyboardEvent | ReactKeyboardEvent,
-): { accelerator: string | null; error: string | null } {
-  const key = shortcutKeyLabel(event);
-  if (!key) {
-    return { accelerator: null, error: null };
-  }
-
-  const modifiers: string[] = [];
-  if (event.ctrlKey) {
-    modifiers.push("Control");
-  }
-  if (event.altKey) {
-    modifiers.push("Option");
-  }
-  if (event.shiftKey) {
-    modifiers.push("Shift");
-  }
-  if (event.metaKey) {
-    modifiers.push("Command");
-  }
-  if (modifiers.length === 0) {
-    return {
-      accelerator: null,
-      error: "Use at least one modifier, such as Option or Command.",
-    };
-  }
-
-  return { accelerator: [...modifiers, key].join("+"), error: null };
 }
 
 function latestUserTurnId(turns: Turn[]): string | null {
@@ -1866,24 +1735,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [openThemePicker, setOpenThemePicker] = useState<Appearance | null>(null);
-  const [previewTheme, setPreviewTheme] = useState<{
-    appearance: Appearance;
-    themeId: string;
-  } | null>(null);
-  const themePickerFieldRefs = useRef<Record<Appearance, HTMLDivElement | null>>({
-    dark: null,
-    light: null,
-  });
-  const themePickerTriggerRefs = useRef<Record<Appearance, HTMLButtonElement | null>>({
-    dark: null,
-    light: null,
-  });
-  const themeOptionRefs = useRef(new Map<string, HTMLButtonElement>());
-  const closeThemePicker = useCallback(() => {
-    setOpenThemePicker(null);
-    setPreviewTheme(null);
-  }, []);
+  // The theme catalog (qmux default first, then every bundled Ghostty scheme).
+  // Loaded once at startup: the theme select needs it when settings open, and
+  // --terminal-bg below needs the selected theme's background right away.
+  const [themeCatalog, setThemeCatalog] = useState<NativeTerminalTheme[] | null>(null);
+  const themePicker = useThemePicker({ settings, setSettings, settingsRef, themeCatalog });
+  const { openThemePicker, previewTheme, themePickerTriggerRefs, closeThemePicker } = themePicker;
   const [newResearchOpen, setNewResearchOpen] = useState(
     () => readSessionDraftJson(SESSION_DRAFT_KEYS.newResearchModal) !== null,
   );
@@ -2076,43 +1933,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       cancelled = true;
     };
   }, [settingsOpen]);
-  const [showHideShortcutSetting, setShowHideShortcutSetting] =
-    useState<ShowHideShortcutSetting>({
-      accelerator: null,
-      registered: false,
-      error: null,
-      captureActive: false,
-    });
-  const [showHideShortcutSaving, setShowHideShortcutSaving] = useState(false);
-  const showHideShortcutRequestRef = useRef(0);
-  const [globalTaskLauncherSetting, setGlobalTaskLauncherSetting] =
-    useState<GlobalTaskLauncherSetting>({
-      hotkey: null,
-      registered: false,
-      error: null,
-    });
-  const [globalTaskLauncherHotkeySaving, setGlobalTaskLauncherHotkeySaving] =
-    useState(false);
-  const globalTaskLauncherHotkeyRequestRef = useRef(0);
-  const showHideShortcutValue = showHideShortcutSetting.accelerator ?? "";
-  const showHideShortcutMessage =
-    showHideShortcutSetting.error ??
-    (showHideShortcutValue &&
-    !showHideShortcutSetting.registered &&
-    !showHideShortcutSetting.captureActive
-      ? "Shortcut is saved but not active."
-      : null);
-  // A system-wide hotkey consumes its chord before the app sees any key event,
-  // so a registration that collides with an in-app shortcut silently disables
-  // that command everywhere. Warn, don't block: the collision may be wanted.
-  const showHideShortcutConflictLabel = showHideShortcutConflict(
-    showHideShortcutValue || null,
-  );
-  const globalTaskLauncherHotkeyMessage =
-    globalTaskLauncherSetting.error ??
-    (globalTaskLauncherSetting.hotkey && !globalTaskLauncherSetting.registered
-      ? "Global quick launch hotkey is not active."
-      : null);
+  const {
+    showHideShortcutSetting, showHideShortcutSaving, globalTaskLauncherSetting,
+    globalTaskLauncherHotkeySaving, showHideShortcutValue, showHideShortcutMessage,
+    showHideShortcutConflictLabel, globalTaskLauncherHotkeyMessage,
+    updateGlobalTaskLauncherHotkey, captureShowHideShortcut, clearShowHideShortcut,
+    setShowHideShortcutCapturing,
+  } = useShortcutCapture({
+    settingsOpen,
+  });
   const bodyFontFamily = bodyFontStackFor(settings.bodyFontId);
   const terminalFontSize = settings.fontSize;
   const terminalFontFamily = fontStackFor(settings.fontId);
@@ -2229,25 +2058,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     };
   }, []);
 
-  useEffect(() => {
-    let disposed = false;
-    void getGlobalTaskLauncherHotkey()
-      .then((setting) => {
-        if (!disposed) setGlobalTaskLauncherSetting(setting);
-      })
-      .catch((err) => {
-        if (!disposed) {
-          setGlobalTaskLauncherSetting((current) => ({
-            ...current,
-            registered: false,
-            error: unknownErrorMessage(err),
-          }));
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, []);
 
   // Seed the native host with the current terminal settings so a pane created
   // later can build its Ghostty surface at creation time instead of waiting
@@ -2284,10 +2094,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     terminalNativeFontFamily,
     terminalScrollSensitivity,
   ]);
-  // The theme catalog (qmux default first, then every bundled Ghostty scheme).
-  // Loaded once at startup: the theme select needs it when settings open, and
-  // --terminal-bg below needs the selected theme's background right away.
-  const [themeCatalog, setThemeCatalog] = useState<NativeTerminalTheme[] | null>(null);
   useEffect(() => {
     let cancelled = false;
     void listNativeTerminalThemes()
@@ -2309,161 +2115,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     () => themeCatalog?.find((theme) => theme.name === effectiveThemeId) ?? null,
     [effectiveThemeId, themeCatalog],
   );
-  const themeGroups = useMemo(() => {
-    const named = (themeCatalog ?? []).filter((theme) => theme.name !== DEFAULT_THEME_ID);
-    return {
-      dark: named.filter((theme) => theme.isDark),
-      light: named.filter((theme) => !theme.isDark),
-    };
-  }, [themeCatalog]);
-  const themeOptionNamesFor = useCallback(
-    (pickerAppearance: Appearance) => {
-      const selectedId =
-        pickerAppearance === "light" ? settings.lightThemeId : settings.darkThemeId;
-      const inCatalog = themeCatalog?.some((theme) => theme.name === selectedId) ?? false;
-      const names = [DEFAULT_THEME_ID];
-      if (!inCatalog && selectedId !== DEFAULT_THEME_ID) {
-        names.push(selectedId);
-      }
-      const primary = pickerAppearance === "light" ? themeGroups.light : themeGroups.dark;
-      const secondary = pickerAppearance === "light" ? themeGroups.dark : themeGroups.light;
-      names.push(...primary.map((theme) => theme.name));
-      names.push(...secondary.map((theme) => theme.name));
-      return names;
-    },
-    [settings.darkThemeId, settings.lightThemeId, themeCatalog, themeGroups],
-  );
-
-  const focusThemeOption = useCallback((themeId: string) => {
-    themeOptionRefs.current.get(themeId)?.focus();
-  }, []);
-
-  const openThemePickerFor = useCallback(
-    (pickerAppearance: Appearance) => {
-      setOpenThemePicker(pickerAppearance);
-      setPreviewTheme(null);
-      const selectedId =
-        pickerAppearance === "light"
-          ? settingsRef.current.lightThemeId
-          : settingsRef.current.darkThemeId;
-      requestAnimationFrame(() => focusThemeOption(selectedId));
-    },
-    [focusThemeOption],
-  );
-
-  const chooseTheme = useCallback((pickerAppearance: Appearance, themeId: string) => {
-    setSettings((current) =>
-      pickerAppearance === "light"
-        ? { ...current, lightThemeId: themeId }
-        : { ...current, darkThemeId: themeId },
-    );
-    setOpenThemePicker(null);
-    setPreviewTheme(null);
-    requestAnimationFrame(() => themePickerTriggerRefs.current[pickerAppearance]?.focus());
-  }, []);
-
-  const handleThemeOptionKeyDown = useCallback(
-    (
-      event: ReactKeyboardEvent<HTMLButtonElement>,
-      pickerAppearance: Appearance,
-      themeId: string,
-    ) => {
-      const optionNames = themeOptionNamesFor(pickerAppearance);
-      let nextIndex: number | null = null;
-      const currentIndex = optionNames.indexOf(themeId);
-      if (event.key === "ArrowDown") {
-        nextIndex = Math.min(currentIndex + 1, optionNames.length - 1);
-      } else if (event.key === "ArrowUp") {
-        nextIndex = Math.max(currentIndex - 1, 0);
-      } else if (event.key === "Home") {
-        nextIndex = 0;
-      } else if (event.key === "End") {
-        nextIndex = optionNames.length - 1;
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        closeThemePicker();
-        requestAnimationFrame(() => themePickerTriggerRefs.current[pickerAppearance]?.focus());
-        return;
-      } else {
-        return;
-      }
-
-      event.preventDefault();
-      const nextThemeId = optionNames[nextIndex];
-      if (nextThemeId) {
-        focusThemeOption(nextThemeId);
-      }
-    },
-    [closeThemePicker, focusThemeOption, themeOptionNamesFor],
-  );
-
-  function renderThemeOption(
-    pickerAppearance: Appearance,
-    themeId: string,
-    label: string,
-    theme: NativeTerminalTheme | null,
-  ) {
-    const selectedId =
-      pickerAppearance === "light" ? settings.lightThemeId : settings.darkThemeId;
-    const selected = selectedId === themeId;
-    const previewed =
-      previewTheme?.appearance === pickerAppearance
-        ? previewTheme.themeId === themeId
-        : selected;
-    return (
-      <button
-        key={themeId}
-        ref={(node) => {
-          if (node) {
-            themeOptionRefs.current.set(themeId, node);
-          } else {
-            themeOptionRefs.current.delete(themeId);
-          }
-        }}
-        type="button"
-        role="option"
-        aria-selected={selected}
-        className={`settings-theme-option${previewed ? " is-previewed" : ""}`}
-        onMouseEnter={() => setPreviewTheme({ appearance: pickerAppearance, themeId })}
-        onFocus={() => setPreviewTheme({ appearance: pickerAppearance, themeId })}
-        // macOS WebKit does not focus buttons on mouse-down. Without keeping
-        // focus on the trigger, the field's blur handler sees relatedTarget as
-        // null and unmounts this list before the ensuing click can select it.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => chooseTheme(pickerAppearance, themeId)}
-        onKeyDown={(event) => handleThemeOptionKeyDown(event, pickerAppearance, themeId)}
-      >
-        <span className="settings-theme-option-name">{label}</span>
-        <span className="settings-theme-option-preview" aria-hidden="true">
-          {theme
-            ? themePreviewColors(theme).map((color, index) => (
-                <span key={index} style={{ background: color }} />
-              ))
-            : null}
-        </span>
-        <Check
-          size={13}
-          className="settings-theme-option-check"
-          aria-hidden="true"
-        />
-      </button>
-    );
-  }
-
-  useEffect(() => {
-    if (!openThemePicker) {
-      return;
-    }
-    const handlePointerDown = (event: MouseEvent) => {
-      const field = themePickerFieldRefs.current[openThemePicker];
-      if (!field?.contains(event.target as Node)) {
-        closeThemePicker();
-      }
-    };
-    window.addEventListener("mousedown", handlePointerDown, true);
-    return () => window.removeEventListener("mousedown", handlePointerDown, true);
-  }, [closeThemePicker, openThemePicker]);
   // Chrome that sits flush against terminal pixels (the stage, split gutters,
   // the empty state) follows a selected Ghostty theme. The built-in qmux theme
   // removes the inline override so the application surface token can tint it.
@@ -11701,36 +11352,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     config?.tabTitleGeneration.appleFoundationModelsAvailable,
   ]);
 
-  useEffect(() => {
-    let disposed = false;
-    void getShowHideShortcut()
-      .then((setting) => {
-        if (!disposed) {
-          setShowHideShortcutSetting(setting);
-        }
-      })
-      .catch((err) => {
-        if (!disposed) {
-          setShowHideShortcutSetting({
-            accelerator: null,
-            registered: false,
-            error: unknownErrorMessage(err),
-            captureActive: false,
-          });
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, []);
-
-  // Closing Settings can unmount the focused capture input without a reliable
-  // blur event. Always restore the configured global shortcut in that case.
-  useEffect(() => {
-    if (!settingsOpen && showHideShortcutSetting.captureActive) {
-      setShowHideShortcutCapturing(false);
-    }
-  }, [settingsOpen, showHideShortcutSetting.captureActive]);
 
   useEffect(
     () => () => {
@@ -12320,92 +11941,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return () => window.removeEventListener("resize", handleResize);
   }, [hasVisibleRightBar, dockedTranscriptReserved, turnPaneWidth, reservedTerminalStageMinWidth]);
 
-  async function updateShowHideShortcut(accelerator: string | null) {
-    const request = ++showHideShortcutRequestRef.current;
-    setShowHideShortcutSaving(true);
-    setShowHideShortcutSetting((current) => ({
-      ...current,
-      accelerator,
-      error: null,
-    }));
-    try {
-      const setting = await setShowHideShortcut(accelerator);
-      if (showHideShortcutRequestRef.current === request) {
-        setShowHideShortcutSetting(setting);
-      }
-    } catch (err) {
-      if (showHideShortcutRequestRef.current === request) {
-        setShowHideShortcutSetting((current) => ({
-          ...current,
-          error: unknownErrorMessage(err),
-        }));
-      }
-    } finally {
-      setShowHideShortcutSaving(false);
-    }
-  }
-
-  async function updateGlobalTaskLauncherHotkey(hotkey: GlobalTaskLauncherHotkey | null) {
-    const request = ++globalTaskLauncherHotkeyRequestRef.current;
-    setGlobalTaskLauncherHotkeySaving(true);
-    setGlobalTaskLauncherSetting((current) => ({ ...current, hotkey, error: null }));
-    try {
-      const setting = await setGlobalTaskLauncherHotkey(hotkey);
-      if (globalTaskLauncherHotkeyRequestRef.current === request) {
-        setGlobalTaskLauncherSetting(setting);
-      }
-    } catch (err) {
-      if (globalTaskLauncherHotkeyRequestRef.current === request) {
-        setGlobalTaskLauncherSetting((current) => ({
-          ...current,
-          error: unknownErrorMessage(err),
-        }));
-      }
-    } finally {
-      if (globalTaskLauncherHotkeyRequestRef.current === request) {
-        setGlobalTaskLauncherHotkeySaving(false);
-      }
-    }
-  }
-
-  function captureShowHideShortcut(event: ReactKeyboardEvent<HTMLInputElement>) {
-    event.preventDefault();
-    event.stopPropagation();
-
-    const { accelerator, error } = shortcutFromKeyboardEvent(event);
-    if (error) {
-      setShowHideShortcutSetting((current) => ({ ...current, error }));
-      return;
-    }
-    if (!accelerator) {
-      return;
-    }
-    void updateShowHideShortcut(accelerator);
-  }
-
-  function clearShowHideShortcut() {
-    void updateShowHideShortcut(null);
-  }
-
-  function setShowHideShortcutCapturing(active: boolean) {
-    const request = ++showHideShortcutRequestRef.current;
-    setShowHideShortcutSetting((current) => ({ ...current, captureActive: active }));
-    void setShowHideShortcutCaptureActive(active)
-      .then((setting) => {
-        if (showHideShortcutRequestRef.current === request) {
-          setShowHideShortcutSetting(setting);
-        }
-      })
-      .catch((err) => {
-        if (showHideShortcutRequestRef.current === request) {
-          setShowHideShortcutSetting((current) => ({
-            ...current,
-            captureActive: false,
-            error: unknownErrorMessage(err),
-          }));
-        }
-      });
-  }
 
   function startTurnPaneResize(event: ReactPointerEvent<HTMLDivElement>) {
     event.preventDefault();
@@ -13932,16 +13467,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           <TerminalSettings
             settings={settings}
             setSettings={setSettings}
-            openThemePicker={openThemePicker}
-            setPreviewTheme={setPreviewTheme}
-            themePickerFieldRefs={themePickerFieldRefs}
-            themePickerTriggerRefs={themePickerTriggerRefs}
-            closeThemePicker={closeThemePicker}
             themeCatalog={themeCatalog}
-            themeGroups={themeGroups}
-            openThemePickerFor={openThemePickerFor}
-            renderThemeOption={renderThemeOption}
-            previewTheme={previewTheme}
+            themePicker={themePicker}
             terminalFontSize={terminalFontSize}
             terminalFontFamily={terminalFontFamily}
           />

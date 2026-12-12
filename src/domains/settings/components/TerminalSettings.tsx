@@ -1,5 +1,6 @@
+import type { useThemePicker } from "../hooks/useThemePicker";
 import { themeCssColor } from "../themeColors";
-import type { SetStateAction, RefObject, Dispatch, ReactElement } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import { Minus, Plus } from "lucide-react";
 import {
   Button,
@@ -33,7 +34,6 @@ import {
   MOUSE_WHEEL_SENSITIVITY_OPTIONS,
   SCROLLBACK_ROWS_MAX,
   SCROLLBACK_ROWS_MIN,
-  type Appearance,
   type AppSettings,
 } from "../../../lib/settings";
 import type { NativeTerminalTheme } from "../../../lib/api";
@@ -41,25 +41,20 @@ import type { NativeTerminalTheme } from "../../../lib/api";
 type TerminalSettingsProps = {
   settings: AppSettings;
   setSettings: Dispatch<SetStateAction<AppSettings>>;
-  openThemePicker: Appearance | null;
-  setPreviewTheme: Dispatch<SetStateAction<{ appearance: Appearance; themeId: string; } | null>>;
-  themePickerFieldRefs: RefObject<Record<Appearance, HTMLDivElement | null>>;
-  themePickerTriggerRefs: RefObject<Record<Appearance, HTMLButtonElement | null>>;
-  closeThemePicker: () => void;
+  themePicker: ReturnType<typeof useThemePicker>;
   themeCatalog: NativeTerminalTheme[] | null;
-  themeGroups: { dark: NativeTerminalTheme[]; light: NativeTerminalTheme[]; };
-  openThemePickerFor: (pickerAppearance: Appearance) => void;
-  renderThemeOption: (pickerAppearance: Appearance, themeId: string, label: string, theme: NativeTerminalTheme | null) => ReactElement;
-  previewTheme: { appearance: Appearance; themeId: string; } | null;
   terminalFontSize: number;
   terminalFontFamily: string;
 };
 
 export function TerminalSettings({
-  settings, setSettings, openThemePicker, setPreviewTheme, themePickerFieldRefs,
-  themePickerTriggerRefs, closeThemePicker, themeCatalog, themeGroups, openThemePickerFor,
-  renderThemeOption, previewTheme, terminalFontSize, terminalFontFamily,
+  settings, setSettings, themePicker, themeCatalog, terminalFontSize, terminalFontFamily,
 }: TerminalSettingsProps) {
+  const {
+    openThemePicker, setPreviewTheme, themePickerFieldRefs, themePickerTriggerRefs,
+    closeThemePicker, themeGroups, openThemePickerFor, renderThemeOption, previewTheme,
+  } = themePicker;
+
   function renderSettingsTerminalPreview() {
     const previewAppearance = previewTheme?.appearance ?? openThemePicker ?? settings.appearance;
     const previewSelectedId =
