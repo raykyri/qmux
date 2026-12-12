@@ -1,3 +1,4 @@
+import type { TranscriptStore } from "../domains/transcript/model/transcriptStore";
 import { recordRemoteStartup, forgetRemoteStartup, forgetRemotePane, rememberRemoteStartupConnection } from "../lib/remoteStartup";
 import { parseRemoteConnection } from "../lib/remoteConnection";
 import { dispatchSideBranchEvent } from "../lib/sideBranches";
@@ -16,7 +17,6 @@ import {
   isAgentInfo,
   isQueuedTurn,
   isTurn,
-  reconcileReplacedTurns,
   transcriptHookEvent,
   upsertAgent,
 } from "../lib/appHelpers";
@@ -33,7 +33,6 @@ import type {
   QueuedTurn,
   ShellAgentJobInfo,
   TranscriptHookEvent,
-  Turn,
 } from "../types";
 
 // How long events accumulate before the batch is handled. A busy agent emits
@@ -51,12 +50,6 @@ import type {
 // of queued pane/agent events would let a shortcut act on state the queued
 // events are about to change, and one frame is imperceptible for those actions.
 const EVENT_COALESCE_MS = 16;
-
-// Mirror the backend's per-agent turn cap (MAX_TURNS_PER_AGENT in state.rs). The
-// backend only ever holds the most recent N turns per agent, but the frontend
-// appended to its global turns array forever — a long-lived session grew memory and
-// per-render cost without bound. Keep the newest N per agent to match.
-const MAX_TURNS_PER_AGENT = 200;
 
 // The backend event stream drives most of the app's live state. This hook owns
 // the single global subscription: it is intentionally set up once (empty deps),
@@ -79,7 +72,8 @@ export interface UseQmuxEventsHandlers {
   // indicator. Only live transitions into a working status flip it on, so an
   // agent restored into a working status never falsely shows it (see below).
   setThinkingAgentIds: Dispatch<SetStateAction<Set<string>>>;
-  setTurns: Dispatch<SetStateAction<Turn[]>>;
+  transcripts: TranscriptStore;
+  onTranscriptReplaced: (id: string) => void;
   setTranscriptNoticeByAgent: Dispatch<SetStateAction<Record<string, string | null>>>;
   setShellJobByAgent: Dispatch<SetStateAction<Record<string, ShellAgentJobInfo>>>;
   setAgentQueuedTurns: (agentId: string, queuedTurns: QueuedTurn[]) => void;
@@ -184,7 +178,8 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
     setAgents,
     setGroups,
     setThinkingAgentIds,
-    setTurns,
+    transcripts,
+    onTranscriptReplaced,
     setTranscriptNoticeByAgent,
     setShellJobByAgent,
     setAgentQueuedTurns,
@@ -584,55 +579,18 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
         const turn = event.payload.turn;
         if (isTurn(turn)) {
           if (shouldRetainAgentTurns?.(turn.agentId) !== false) {
-            setTurns((current) => {
-              const existingIndex = current.findIndex((existing) => existing.id === turn.id);
-              if (existingIndex !== -1) {
-                // Positional turn ids can be reused across a transcript
-                // rewrite/rebind, so a same-id append carries the id's newest
-                // content and belongs at the tail. An identical re-delivery
-                // keeps the array (and downstream memos) untouched.
-                if (JSON.stringify(current[existingIndex]) === JSON.stringify(turn)) {
-                  return current;
-                }
-                return [...current.filter((_, index) => index !== existingIndex), turn];
-              }
-              const next = [...current, turn];
-              const agentTurnCount = next.reduce(
-                (count, existing) => (existing.agentId === turn.agentId ? count + 1 : count),
-                0,
-              );
-              if (agentTurnCount <= MAX_TURNS_PER_AGENT) {
-                return next;
-              }
-              // Over the cap: drop the oldest turns for this agent (the earliest matches in
-              // arrival order) so the global array can't grow without bound.
-              let toDrop = agentTurnCount - MAX_TURNS_PER_AGENT;
-              return next.filter((existing) => {
-                if (toDrop > 0 && existing.agentId === turn.agentId) {
-                  toDrop -= 1;
-                  return false;
-                }
-                return true;
-              });
-            });
+            transcripts.append(turn);
           }
           refreshThreadGraphs(turn.agentId);
         }
       }
       if (event.type === "turn.updated" && event.payload.reset) {
         const agentId = event.agentId;
-        // A reset can carry more than the per-agent cap (the backend truncates its
-        // stored copy but emits the full parsed window). Keep the newest N here too,
-        // so the fallback timeline holds a stable-size window instead of flipping
-        // between a full list on reset and a capped one on the next append.
-        const replacementTurns = (
-          Array.isArray(event.payload.turns) ? event.payload.turns.filter(isTurn) : []
-        ).slice(-MAX_TURNS_PER_AGENT);
-        // Reuse prior turn objects for content-identical replacements so the
-        // per-agent turn caches (and per-message memos) hold across a reset;
-        // see reconcileReplacedTurns.
-        if (!agentId || shouldRetainAgentTurns?.(agentId) !== false) {
-          setTurns((current) => reconcileReplacedTurns(current, agentId, replacementTurns));
+        if (agentId && shouldRetainAgentTurns?.(agentId) !== false) {
+          const turns = event.payload.turns;
+          if (transcripts.reset(agentId, Array.isArray(turns) ? turns.filter(isTurn) : [])) {
+            onTranscriptReplaced(agentId);
+          }
         }
         refreshThreadGraphs(agentId);
       }
@@ -668,9 +626,7 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
       const batch = pendingEvents.splice(0, pendingEvents.length);
       // Every setState across the batch runs in this one synchronous block, so
       // React commits a single render for the whole burst.
-      for (const event of batch) {
-        handleEvent(event);
-      }
+      transcripts.batch(() => batch.forEach(handleEvent));
     };
 
     let retryTimer: number | null = null;

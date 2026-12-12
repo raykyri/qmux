@@ -454,14 +454,14 @@ export function usePaneTitles({
     applyPendingFirstMessageTitle(agentId, prompt);
   }
 
-  function applyPendingTitlesFromTurns(turns: Turn[]) {
+  function applyPendingTitlesFromTurns(turns: ReadonlyMap<string, Turn[]>) {
     const pendingAgentIds = Array.from(pendingFirstTitleByAgentRef.current.keys());
     if (pendingAgentIds.length === 0) {
       return;
     }
 
     for (const agentId of pendingAgentIds) {
-      for (const turn of turns) {
+      for (const turn of turns.get(agentId) ?? []) {
         if (!pendingFirstTitleByAgentRef.current.has(agentId)) {
           break;
         }

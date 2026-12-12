@@ -1,3 +1,5 @@
+import { TranscriptStore } from "./domains/transcript/model/transcriptStore";
+import { useAgentTurnInfo, type AgentTurnInfo } from "./domains/transcript/useAgentTurnInfo";
 import { useResearchNavigation } from "./domains/research/useResearchNavigation";
 import { ACTIVE_RESEARCH_TREE_KEY, ACTIVE_RESEARCH_PANE_KEY, useResearchSelection } from "./domains/research/useResearchSelection";
 import { useWorkspaceFolders } from "./domains/research/useWorkspaceFolders";
@@ -197,7 +199,6 @@ import type { TerminalPaneHandle } from "./components/TerminalPane";
 import { UserNotificationStack } from "./components/UserNotificationStack";
 import { terminalThemeNameFor } from "./lib/terminalThemeName";
 import TurnOverlay, {
-  formatTurnsTranscript,
   type ConversationHistorySegment,
   type TranscriptScrollPosition,
 } from "./components/TurnOverlay";
@@ -329,15 +330,10 @@ import { artifactTrayVisible } from "./lib/artifacts";
 import { createTranscriptScrollCaptureSlot } from "./lib/transcriptScroll";
 import { TranscriptOptionsRequestTracker } from "./lib/transcriptSessions";
 import {
-  buildSingleAgentThreadGraph,
-  focusedBranchTurns,
-  pendingGraphOverlayTurns,
-  overlayLiveTurnState,
   threadIdForAgent,
 } from "./lib/threadGraph";
 import {
   buildTimelineItems,
-  formatPlainTextTranscript,
   lastVisibleTranscriptMessageCopyText,
 } from "./lib/turnTimeline";
 import {
@@ -577,7 +573,6 @@ import {
 import type {
   AgentInfo,
   ArtifactInfo,
-  ConversationHistoryRef,
   ConversationHistorySnapshot,
   ConversationHistoryEntry,
   ConversationHistoryLaunchMode,
@@ -804,18 +799,6 @@ const APP_TOAST_TIMEOUT_MS = 5000;
 // N is generous enough that the copy export stays complete for any realistic
 // session.
 const MAX_HOOK_EVENTS_PER_AGENT = 2000;
-
-interface AgentTurnInfo {
-  turns: Turn[];
-  assistantLabel: string;
-  // Formats transcript strings on first call and caches them. Only the copy
-  // actions consume these, so eagerly formatting every agent's transcript on
-  // every turn/status event was pure waste; use hasTranscript for emptiness.
-  getTranscript: () => string;
-  getPlainTextTranscript: () => string;
-  hasTranscript: boolean;
-  conversationHistory: ConversationHistoryRef | null;
-}
 
 interface ConversationHistoryState {
   /** Immediate parent first; rendering reverses this into chronological order. */
@@ -1125,9 +1108,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [processingNewMessageByAgent, setProcessingNewMessageByAgent] = useState<
     Record<string, string | null>
   >({});
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const turnsRef = useRef(turns);
-  turnsRef.current = turns;
+  const [transcripts] = useState(() => new TranscriptStore());
   const [threadGraphs, setThreadGraphs] = useState<ThreadGraph[]>([]);
   const [conversationHistoryByThread, setConversationHistoryByThread] = useState<
     Record<string, ConversationHistoryState>
@@ -1984,141 +1965,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
     return result;
   }, [agents]);
-  // Per-agent cache behind agentTurnInfoById. Rebuilding an agent's thread graph
-  // and (worse) handing out a fresh `turns` array identity invalidates the
-  // transcript timeline's memoization and re-parses all of its markdown — so an
-  // event about agent A must not churn agent B's entry, and a status-only change
-  // to A must not churn A's own turns. Entries are reused when the inputs that
-  // actually feed the computation are unchanged: the per-agent turn list
-  // (element-wise — turn objects are immutable once appended), the stored graph
-  // object, and the agent fields the graph builders read.
-  const turnInfoCacheRef = useRef(
-    new Map<
-      string,
-      {
-        agentKey: string;
-        agentTurns: Turn[];
-        storedGraph: ThreadGraph | undefined;
-        // focusedBranchTurns(storedGraph) materializes a Turn object per node
-        // and sorts the whole branch — O(full history). Cached per stored-graph
-        // identity so a streaming append (which only changes agentTurns)
-        // reuses the branch prefix and pays only for the pending suffix.
-        // Undefined when the agent had no stored graph.
-        storedBranchTurns: Turn[] | undefined;
-        info: AgentTurnInfo;
-      }
-    >(),
-  );
-  const agentTurnInfoById = useMemo(() => {
-    // The fields consulted by buildSingleAgentThreadGraph / focusedBranchTurns /
-    // pendingGraphOverlayTurns / participantForTurn. Status flips and other
-    // activity metadata deliberately don't invalidate.
-    const agentCacheKey = (agent: AgentInfo) =>
-      [
-        agent.id,
-        agent.adapter,
-        agent.threadId ?? "",
-        agent.branchId ?? "",
-        agent.sessionId ?? "",
-        agent.transcriptPath ?? "",
-        agent.createdAt,
-      ].join("\0");
-    const sameTurnList = (a: Turn[], b: Turn[]) =>
-      a.length === b.length && a.every((turn, index) => turn === b[index]);
-
-    const threadGraphById = new Map(threadGraphs.map((graph) => [graph.threadId, graph]));
-    const turnsByAgent = new Map<string, Turn[]>();
-    for (const turn of turns) {
-      const agentTurns = turnsByAgent.get(turn.agentId);
-      if (agentTurns) {
-        agentTurns.push(turn);
-      } else {
-        turnsByAgent.set(turn.agentId, [turn]);
-      }
-    }
-    const cache = turnInfoCacheRef.current;
-    const liveAgentIds = new Set<string>();
-    const result = new Map<string, AgentTurnInfo>();
-    for (const agent of agents) {
-      liveAgentIds.add(agent.id);
-      const agentTurns = turnsByAgent.get(agent.id) ?? [];
-      const agentKey = agentCacheKey(agent);
-      // Same fallback the backend keys graph records by, so agents that never
-      // got an explicit thread id still find their stored graph.
-      const storedGraph = threadGraphById.get(threadIdForAgent(agent));
-      const cached = cache.get(agent.id);
-      if (
-        cached &&
-        cached.agentKey === agentKey &&
-        cached.storedGraph === storedGraph &&
-        sameTurnList(cached.agentTurns, agentTurns)
-      ) {
-        result.set(agent.id, cached.info);
-        continue;
-      }
-      const adapter = getAgentUiAdapter(agent.adapter);
-      const normalizedTurns = adapter.normalizeTurns?.(agentTurns) ?? agentTurns;
-      // Prefer the stored graph whenever it can represent this history, even if
-      // the newest turns haven't reached it yet (its refresh is debounced behind
-      // the live stream): render the graph and overlay the pending suffix.
-      // Falling back to the 200-capped turn list whenever the graph missed one
-      // turn used to swap the whole visible history (full → capped → full) on
-      // every append of a long transcript.
-      let storedBranchTurns: Turn[] | undefined;
-      let pendingTurns: Turn[] | null = null;
-      if (storedGraph) {
-        storedBranchTurns =
-          cached && cached.agentKey === agentKey && cached.storedGraph === storedGraph
-            ? cached.storedBranchTurns
-            : undefined;
-        storedBranchTurns ??= focusedBranchTurns(storedGraph, agent);
-        pendingTurns = pendingGraphOverlayTurns(
-          storedGraph,
-          agent,
-          storedBranchTurns,
-          normalizedTurns,
-        );
-      }
-      const usesStoredGraph = Boolean(storedGraph && pendingTurns !== null);
-      const branchTurnsBase =
-        usesStoredGraph && storedBranchTurns
-          ? storedBranchTurns
-          : focusedBranchTurns(buildSingleAgentThreadGraph(agent, normalizedTurns), agent);
-      const branchTurns = usesStoredGraph
-        ? overlayLiveTurnState(branchTurnsBase, normalizedTurns)
-        : branchTurnsBase;
-      const graphTurns =
-        pendingTurns && pendingTurns.length > 0 ? [...branchTurns, ...pendingTurns] : branchTurns;
-      // Stored graphs can predate an adapter's presentation normalization and
-      // therefore still contain native metadata turns (Claude queue operations in
-      // particular). Normalize once more at the final UI boundary so the timeline
-      // and copied transcript agree regardless of which graph source won above.
-      const visibleTurns = adapter.normalizeTurns?.(graphTurns) ?? graphTurns;
-      const assistantLabel = adapter.label;
-      // Every turn formats at least its role label, so emptiness is just "no
-      // turns" — the full string is only ever built for the copy actions.
-      let transcript: string | null = null;
-      let plainTextTranscript: string | null = null;
-      const info: AgentTurnInfo = {
-        turns: visibleTurns,
-        assistantLabel,
-        getTranscript: () =>
-          (transcript ??= formatTurnsTranscript(visibleTurns, assistantLabel)),
-        getPlainTextTranscript: () =>
-          (plainTextTranscript ??= formatPlainTextTranscript(visibleTurns, assistantLabel)),
-        hasTranscript: visibleTurns.length > 0,
-        conversationHistory: storedGraph?.conversationHistory ?? null,
-      };
-      cache.set(agent.id, { agentKey, agentTurns, storedGraph, storedBranchTurns, info });
-      result.set(agent.id, info);
-    }
-    for (const agentId of cache.keys()) {
-      if (!liveAgentIds.has(agentId)) {
-        cache.delete(agentId);
-      }
-    }
-    return result;
-  }, [agents, threadGraphs, turns]);
   const activeAgent = activePane ? agentByPaneId.get(activePane.id) : undefined;
   const activePaneSplitMembership = useMemo(
     () => paneSplitForPane(paneSplits, activePane?.id),
@@ -2360,7 +2206,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // React. Terminal views retain full graphs for their visible split only. Home
   // retains the backend's bounded turn windows for its live workstream summaries,
   // but never full graphs. Leaving either surface evicts what it owned.
-  const turnHistoryRequestKeyByAgentRef = useRef(new Map<string, string>());
   const graphHistoryRequestKeyByAgentRef = useRef(new Map<string, string>());
   const retainedTurnHistoryAgentIdsRef = useRef(new Set<string>());
   const retainedGraphHistoryAgentIdsRef = useRef(new Set<string>());
@@ -2415,82 +2260,27 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [],
   );
+  const invalidateGraph = useCallback((threadId: string) => {
+    threadGraphRequestTrackerRef.current.begin(threadId);
+    setThreadGraphs(current => current.filter(graph => graph.threadId !== threadId));
+  }, []);
   const hydrateAgentHistory = useCallback(async (agent: AgentInfo, includeGraph: boolean) => {
     const threadId = threadIdForAgent(agent);
     const requestKey = agentHistoryRequestKey(agent);
-    const needsTurns = turnHistoryRequestKeyByAgentRef.current.get(agent.id) !== requestKey;
     const needsGraph =
       includeGraph && graphHistoryRequestKeyByAgentRef.current.get(agent.id) !== requestKey;
-    if (!needsTurns && !needsGraph) {
-      return;
-    }
-    if (needsTurns) {
-      turnHistoryRequestKeyByAgentRef.current.set(agent.id, requestKey);
-    }
+    const requests = [
+      transcripts.hydrate(agent.id, requestKey, () => listTurns(agent.id)).catch((err) => {
+        setError(err instanceof Error ? err.message : String(err));
+      }),
+    ];
     if (needsGraph) {
+      if (graphHistoryRequestKeyByAgentRef.current.has(agent.id)) invalidateGraph(threadId);
       graphHistoryRequestKeyByAgentRef.current.set(agent.id, requestKey);
-    }
-    const requests: Promise<void>[] = [];
-    if (needsTurns) {
-      const turnsAtRequestStart = new Map(
-        turnsRef.current
-          .filter((turn) => turn.agentId === agent.id)
-          .map((turn) => [turn.id, turn]),
-      );
-      requests.push(
-        listTurns(agent.id)
-          .then((existingTurns) => {
-            if (
-              !retainedTurnHistoryAgentIdsRef.current.has(agent.id) ||
-              turnHistoryRequestKeyByAgentRef.current.get(agent.id) !== requestKey
-            ) {
-              return;
-            }
-            // Do not let the snapshot overwrite turns delivered by the live event
-            // stream while the request was in flight. Same-id live objects win;
-            // genuinely new live turns are appended after the snapshot.
-            setTurns((current) => {
-              const liveById = new Map(
-                current
-                  .filter((turn) => turn.agentId === agent.id)
-                  .map((turn) => [turn.id, turn]),
-              );
-              const merged = existingTurns.map((turn) => {
-                const live = liveById.get(turn.id);
-                // Prefer only turns that arrived or changed after this request
-                // began. Previously hydrated same-id turns may belong to an old
-                // transcript generation and must be replaced by this snapshot.
-                return live && live !== turnsAtRequestStart.get(turn.id) ? live : turn;
-              });
-              const snapshotIds = new Set(existingTurns.map((turn) => turn.id));
-              for (const turn of liveById.values()) {
-                if (!snapshotIds.has(turn.id)) {
-                  merged.push(turn);
-                }
-              }
-              const next = [
-                ...current.filter((turn) => turn.agentId !== agent.id),
-                ...merged,
-              ];
-              return next.length === current.length &&
-                next.every((turn, index) => turn === current[index])
-                ? current
-                : next;
-            });
-          })
-          .catch((err) => {
-            if (turnHistoryRequestKeyByAgentRef.current.get(agent.id) === requestKey) {
-              turnHistoryRequestKeyByAgentRef.current.delete(agent.id);
-              setError(err instanceof Error ? err.message : String(err));
-            }
-          }),
-      );
-    }
-    if (needsGraph) {
       requests.push(fetchRetainedThreadGraph(threadId, { agentId: agent.id, requestKey }));
     }
     await Promise.all(requests);
-  }, [fetchRetainedThreadGraph]);
+  }, [fetchRetainedThreadGraph, invalidateGraph, transcripts]);
   const historyTargetAgents = useMemo(
     () =>
       visibleTerminalPanes.flatMap((pane) => {
@@ -2503,6 +2293,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     () => new Set(historyTargetAgents.map((agent) => agent.id)),
     [historyTargetAgents],
   );
+  const visibleHistory = useMemo(
+    () => transcripts.select(retainedTurnHistoryAgentIds),
+    [transcripts, retainedTurnHistoryAgentIds],
+  );
+  const turnsByAgent = useSyncExternalStore(visibleHistory.subscribe, visibleHistory.getSnapshot);
+  const agentTurnInfoById = useAgentTurnInfo(historyTargetAgents, threadGraphs, turnsByAgent);
   const retainedGraphHistoryAgentIds = useMemo(
     () => new Set(historyTargetAgents.map((agent) => agent.id)),
     [historyTargetAgents],
@@ -2571,21 +2367,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     [],
   );
   useEffect(() => {
-    setTurns((current) => {
-      const retained = current.filter((turn) => retainedTurnHistoryAgentIds.has(turn.agentId));
-      return retained.length === current.length ? current : retained;
-    });
+    transcripts.retain(retainedTurnHistoryAgentIds);
     setThreadGraphs((current) => {
       const retained = current.filter((graph) =>
         retainedGraphHistoryThreadIds.has(graph.threadId),
       );
       return retained.length === current.length ? current : retained;
     });
-    for (const agentId of turnHistoryRequestKeyByAgentRef.current.keys()) {
-      if (!retainedTurnHistoryAgentIds.has(agentId)) {
-        turnHistoryRequestKeyByAgentRef.current.delete(agentId);
-      }
-    }
     for (const agentId of graphHistoryRequestKeyByAgentRef.current.keys()) {
       if (!retainedGraphHistoryAgentIds.has(agentId)) {
         graphHistoryRequestKeyByAgentRef.current.delete(agentId);
@@ -2952,7 +2740,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           continue;
         }
 
-        const agentTurns = turns.filter((turn) => turn.agentId === agentId);
+        const agentTurns = turnsByAgent.get(agentId) ?? [];
         const adapter = getAgentUiAdapter(agent.adapter);
         const normalizedTurns = adapter.normalizeTurns?.(agentTurns) ?? agentTurns;
         const latestTurnId = latestUserTurnId(normalizedTurns);
@@ -2963,12 +2751,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
       return next ?? current;
     });
-  }, [agents, processingNewMessageByAgent, turns]);
+  }, [agents, processingNewMessageByAgent, turnsByAgent]);
 
 
   useEffect(() => {
-    applyPendingTitlesFromTurns(turns);
-  }, [turns]);
+    applyPendingTitlesFromTurns(turnsByAgent);
+  }, [turnsByAgent]);
 
   const shellLaunchGroup = groupById.get(launchGroupId() ?? "") ?? null;
   const {
@@ -7034,7 +6822,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setAgents,
     setGroups,
     setThinkingAgentIds,
-    setTurns,
+    transcripts,
+    onTranscriptReplaced: (id) => {
+      const agent = agentsRef.current.find(agent => agent.id === id);
+      if (agent) invalidateGraph(threadIdForAgent(agent));
+    },
     setTranscriptNoticeByAgent,
     setShellJobByAgent: setShellJobByAgentFromEvent,
     setAgentQueuedTurns,
