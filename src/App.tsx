@@ -12,7 +12,7 @@ import { ComposerDrafts } from "./lib/composerDrafts";
 import { composerFileDrops } from "./lib/composerFileDrop";
 import { afterStartupPaint, loadInitialWorkspace, reconcileStartupArtifacts, reconcileStartupDrafts, startupResearchPane } from "./lib/startupHydration";
 import RemoteLinkContextMenu from "./components/RemoteLinkContextMenu";
-import { openRemoteFileExternal, useRemoteFilePreviews } from "./hooks/useRemoteFilePreviews";
+import { openRemoteFileExternal } from "./hooks/useRemoteFilePreviews";
 import RemotePreviewStatus from "./components/RemotePreviewStatus";
 import type { RemotePreviewTarget } from "./lib/remotePreview";
 import type {
@@ -343,34 +343,10 @@ import {
   type AppShortcutCommand,
 } from "./lib/appShortcuts";
 import { requestComposerInsert } from "./lib/promptLibrary";
-import {
-  humanBrowserNavigationStateFor,
-  nativeHumanBrowserOwnerIds,
-  pruneHumanBrowserNavigationState,
-  type HumanBrowserNavigationState,
-} from "./lib/humanBrowserState";
-import { openAfterBrowserHide } from "./lib/humanBrowserLifecycleQueue";
-import {
-  browserPreviewScrollFor,
-  browserOverlayShowsLink,
-  browserOverlayTerminalFocusTarget,
-  pruneBrowserPreviewScroll,
-  rememberBrowserPreviewScroll,
-  resolveTranscriptOrBrowserToggle,
-  type BrowserPreviewScrollCache,
-} from "./lib/browserOverlay";
-import {
-  anyBrowserOverlayOpen,
-  closeAllBrowserOverlaysState,
-  closeBrowserState,
-  openBrowserState,
-  toggleBrowserState,
-  updateBrowserLocation,
-  updateBrowserPopout,
-  reloadBrowserState,
-  type BrowsersByOwner,
-} from "./lib/browserState";
-import { artifactTrayVisible, isArtifactBrowserOpen } from "./lib/artifacts";
+import { browserOverlayShowsLink, resolveTranscriptOrBrowserToggle } from "./lib/browserOverlay";
+import { researchBrowserOwnerId, RESEARCH_BROWSER_OWNER_PREFIX } from "./lib/browserState";
+import { useBrowserController } from "./hooks/useBrowserController";
+import { artifactTrayVisible } from "./lib/artifacts";
 import { createTranscriptScrollCaptureSlot } from "./lib/transcriptScroll";
 import { TranscriptOptionsRequestTracker } from "./lib/transcriptSessions";
 import {
@@ -399,7 +375,6 @@ import type { PublicationBinding } from "./lib/publication";
 import { useNativeWebOverlayRegion } from "./hooks/useNativeWebOverlayRegion";
 import { useQmuxEvents } from "./hooks/useQmuxEvents";
 import type {
-  BrowserOverlaySize,
   BrowserState,
   CloseGroupContinuation,
   CloseDialogState,
@@ -642,9 +617,6 @@ import {
   listAgentTranscripts,
   listAgentTurnQueue,
   launchConversationHistory,
-  destroyHumanBrowser,
-  hideAllHumanBrowsers,
-  reloadHumanBrowser,
   listTurns,
   listPanes,
   listPublications,
@@ -811,13 +783,6 @@ const RESEARCH_FOLDER_SCOPE_KEY = "qmux.research-folder-scope.v1";
 // Whether the Journal page is forward on the research surface. Selection-level
 // UI state, like the active tree id — the journal's contents live backend-side.
 const JOURNAL_OPEN_KEY = "qmux.journal-open.v1";
-// Browser-overlay / link-action owner for a research tree's document. Keyed
-// per tree so an overlay opened from one tree's links doesn't follow the user
-// into another tree (each tree keeps its own overlay, like panes do).
-const RESEARCH_BROWSER_OWNER_PREFIX = "__research_document__:";
-function researchBrowserOwnerId(treeId: string) {
-  return `${RESEARCH_BROWSER_OWNER_PREFIX}${treeId}`;
-}
 // How long after the user's last keystroke we keep holding the queue before letting a
 // finished turn auto-send the next queued message.
 const INPUT_DEQUEUE_HOLD_MS = 1500;
@@ -1860,11 +1825,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const paneTabPointerDragRef = useRef<PaneTabPointerDrag | null>(null);
   const groupPointerDragRef = useRef<GroupPointerDrag | null>(null);
   const suppressGroupMenuButtonClickRef = useRef(false);
-  const browserByOwnerRef = useRef<BrowsersByOwner>({});
-  const browserPreviewScrollByOwnerRef = useRef<BrowserPreviewScrollCache>(new Map());
-  const nativeHumanBrowserOwnerIdsRef = useRef<Set<string>>(new Set());
-  const humanBrowserNavigationByOwnerRef = useRef(new Map<string, HumanBrowserNavigationState>());
-  const activeBrowserOwnerIdRef = useRef<string | null>(null);
   const toggleActiveBrowserOverlayRef = useRef<() => void>(() => {});
   const closeActiveBrowserOverlayRef = useRef<() => void>(() => {});
   const browserChildEscapeRef = useRef<(() => boolean) | null>(null);
@@ -3170,11 +3130,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   } | null>(null);
   const [draggingGroupId, setDraggingGroupId] = useState<string | null>(null);
   const [groupDropTarget, setGroupDropTarget] = useState<GroupDropTarget | null>(null);
-  // Per-pane browser overlay state, so each tab keeps its own page and open/closed.
-  const [browserByOwner, setBrowserByOwner] = useState<
-    BrowsersByOwner
-  >({});
-  browserByOwnerRef.current = browserByOwner;
   // Artifact tray: files/URLs agent panes opened via `qmux open`. The backend owns
   // the durable list (oldest first); this mirror is hydrated at startup and kept
   // current by artifact.added/removed events.
@@ -3234,8 +3189,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   );
   // Right-click chooser for a link: web URLs choose internal vs external;
   // local paths choose protected preview, reveal, or an explicit OS open.
-  const { previews: remotePreviews, requests: remotePreviewRequests } = useRemoteFilePreviews();
-  const remotePreviewTriggersRef = useRef(new Map<string, HTMLElement>());
+
   const [linkMenuBounds, setLinkMenuBounds] = useState<DOMRect | null>(null);
   const [linkMenu, setLinkMenu] = useState<{
     url: string;
@@ -4021,9 +3975,18 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       ? researchBrowserOwnerId(activeResearchTreeId)
       : null
     : (activePane?.id ?? null);
-  const activeBrowserOverlay = activeBrowserOwnerId
-    ? browserByOwner[activeBrowserOwnerId]
-    : undefined;
+  const {
+    browserByOwner, activeBrowserOverlay, activeRemotePreview, activeBrowserProps,
+    getBrowser, hasOpenBrowser, openBrowserOverlay, startRemotePreview,
+    closeBrowserOverlayForPane, closeArtifactBrowser, reportHumanBrowserError,
+    toggleActiveBrowserOverlay, closeActiveBrowserOverlay, hideEveryHumanBrowser,
+  } = useBrowserController({
+    activeBrowserOwnerId, panes, agents, researchTrees, archivedResearchTrees,
+    configRef, setError,
+    terminalPaneIds: () => terminalPaneRefs.current.keys(),
+    focusTerminalPaneAfterChromeChange,
+    activeTerminalId: () => activeSurfaceRef.current === "pane" ? activePaneIdRef.current : null,
+  });
   useEffect(() => {
     if (
       activePane?.groupId &&
@@ -4534,18 +4497,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     applyPendingFirstMessageTitle(agentId, prompt);
   }
 
-  // Drop browser/UI state only when its real owner disappears. Browser owners
-  // include research trees as well as terminal panes; unrelated pane metadata
-  // updates must not retire a research document's preserved browser.
   useEffect(() => {
     panesRef.current = panes;
     const ids = new Set(panes.map((pane) => pane.id));
-    const browserOwnerIds = new Set(ids);
-    for (const tree of [...researchTrees, ...archivedResearchTrees]) {
-      browserOwnerIds.add(researchBrowserOwnerId(tree.id));
-    }
-    pruneBrowserPreviewScroll(browserPreviewScrollByOwnerRef.current, browserOwnerIds);
-    pruneHumanBrowserNavigationState(humanBrowserNavigationByOwnerRef.current, browserOwnerIds);
     setTerminalTitleByPane((current) => {
       const next = Object.fromEntries(
         Object.entries(current).filter(([paneId]) => ids.has(paneId)),
@@ -4563,12 +4517,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
       regeneratingTitlePaneIdsRef.current = next;
       return next;
-    });
-    setBrowserByOwner((current) => {
-      const next = Object.fromEntries(
-        Object.entries(current).filter(([ownerId]) => browserOwnerIds.has(ownerId)),
-      );
-      return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
     setStickyUserMessagesByPane((current) => {
       const next = Object.fromEntries(Object.entries(current).filter(([paneId]) => ids.has(paneId)));
@@ -4596,30 +4544,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         delete titleRegenerationSeqByPaneRef.current[paneId];
       }
     }
-  }, [archivedResearchTrees, panes, researchTrees]);
-
-  // A child stays alive while its overlay remains open, including inactive-tab
-  // round trips. Closing the overlay, switching to Agent mode, moving to a
-  // sandboxed preview, or deleting its owner retires it after the child effect
-  // has published its final hidden revision.
-  useEffect(() => {
-    const nextOwnerIds = nativeHumanBrowserOwnerIds(browserByOwner);
-    const retired = [...nativeHumanBrowserOwnerIdsRef.current].filter(
-      (ownerId) => !nextOwnerIds.has(ownerId),
-    );
-    nativeHumanBrowserOwnerIdsRef.current = nextOwnerIds;
-    if (retired.length === 0) {
-      return;
-    }
-    // Each acknowledged retirement also sweeps orphaned native children.
-    // Do not publish another global hide here: it can supersede an external
-    // handoff's hide or a newly mounted owner's show.
-    for (const ownerId of retired) {
-      void destroyHumanBrowser(ownerId).catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
-    }
-  }, [browserByOwner]);
+  }, [panes]);
 
   // Drop per-agent UI state for agents that no longer exist, so these maps and refs
   // don't grow unbounded across a long session of spawning and closing agents.
@@ -4762,79 +4687,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     agentTypingRef.current = { agentId, timer };
   }
 
-  // Opens (or replaces) a pane's browser overlay with a URL, bumping the reload nonce
-  // so even re-opening the same URL reloads. Driven by the browser.open event.
-  // `sandbox` is set for token-bearing file-server URLs so the iframe loads them in an
-  // opaque origin (see BrowserOverlay); plain http(s) URLs are not sandboxed.
-  const openBrowserOverlay = useCallback(
-    (paneId: string, url: string, sandbox = false, artifactId: string | null = null) => {
-      remotePreviewRequests.close(paneId);
-      remotePreviewTriggersRef.current.delete(paneId);
-      // Force the sandbox on for any token-bearing file-server URL regardless of the
-      // caller's flag: only the backend browser.open event passes sandbox=true, so typed
-      // navigation and link opens would otherwise load a file-server URL as a trusted
-      // same-origin document and defeat the token protection. Dev-server URLs are excluded
-      // by isFileServerUrl and keep their real same-origin context.
-      const effectiveSandbox =
-        sandbox || isFileServerUrl(url, configRef.current?.fileServerPort ?? null);
-      setBrowserByOwner((current) =>
-        openBrowserState(current, paneId, { url, artifactId, sandbox: effectiveSandbox }),
-      );
-    },
-    [remotePreviewRequests],
-  );
-
-  function focusTerminalAfterBrowserClose(ownerId: string | null | undefined) {
-    const trigger = ownerId ? remotePreviewTriggersRef.current.get(ownerId) : undefined;
-    if (ownerId) remotePreviewTriggersRef.current.delete(ownerId);
-    if (trigger?.isConnected) {
-      requestAnimationFrame(() => trigger.focus());
-      return;
-    }
-    const paneId = browserOverlayTerminalFocusTarget(
-      browserByOwnerRef.current,
-      ownerId,
-      new Set(terminalPaneRefs.current.keys()),
-    );
-    if (!paneId) {
-      return;
-    }
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.closest(".browser-overlay")) {
-      focused.blur();
-    }
-    requestAnimationFrame(() => focusTerminalPaneAfterChromeChange(paneId));
-  }
-
-  function closeBrowserOverlayForPane(paneId: string) {
-    remotePreviewRequests.close(paneId);
-    setBrowserByOwner((current) => closeBrowserState(current, paneId));
-    focusTerminalAfterBrowserClose(paneId);
-  }
-
-  function startRemotePreview(target: RemotePreviewTarget, cachedOnly = false, trigger?: HTMLElement) {
-    if (trigger?.isConnected) remotePreviewTriggersRef.current.set(target.paneId, trigger);
-    setBrowserByOwner((current) =>
-      openBrowserState(current, target.paneId, { url: null, sandbox: true }),
-    );
-    remotePreviewRequests.open(target, cachedOnly);
-  }
-
-  useEffect(() => {
-    for (const [paneId, preview] of Object.entries(remotePreviews)) {
-      const agent = agents.find((a) => a.paneId === paneId);
-      if (
-        !panes.some((p) => p.id === paneId) ||
-        !browserByOwner[paneId]?.open ||
-        agent?.transcriptPath !== preview.target.transcript
-      ) {
-        remotePreviewRequests.close(paneId);
-        remotePreviewTriggersRef.current.delete(paneId);
-        setBrowserByOwner((current) => closeBrowserState(current, paneId));
-      }
-    }
-  }, [remotePreviews, remotePreviewRequests, agents, panes, browserByOwner]);
-
   function openResearchFile(ownerId: string, path: string, nodeId: string | undefined, action: "open" | "reveal" | "defaultApp", fragment = "") {
     if (!nodeId) {
       setError("This file link has no originating research node");
@@ -4895,7 +4747,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         const resolvedPath = resolveLocalLinkPath(localPath, paneCwd);
         if (
           browserOverlayShowsLink(
-            browserByOwnerRef.current[paneId],
+            getBrowser(paneId),
             { path: resolvedPath },
             fileServerPort,
           )
@@ -4933,7 +4785,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       if (paneId && canRenderInInternalBrowser(url)) {
         if (
           browserOverlayShowsLink(
-            browserByOwnerRef.current[paneId],
+            getBrowser(paneId),
             { url },
             fileServerPort,
           )
@@ -4966,7 +4818,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       const resolvedPath = resolveLocalLinkPath(target.path, paneCwd);
       if (
         browserOverlayShowsLink(
-          browserByOwnerRef.current[paneId],
+          getBrowser(paneId),
           { path: resolvedPath },
           configRef.current?.fileServerPort ?? null,
         )
@@ -4980,84 +4832,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [],
   );
-
-  function toggleBrowserOverlay(ownerId: string) {
-    setBrowserByOwner((current) => toggleBrowserState(current, ownerId));
-  }
-
-  function reportHumanBrowserError(error: unknown) {
-    setError(error instanceof Error ? error.message : String(error));
-  }
-
-  // Reconcile native children even when React already considers them closed.
-  function hideEveryHumanBrowser() {
-    return hideAllHumanBrowsers().catch((error) => {
-      reportHumanBrowserError(error);
-      return false;
-    });
-  }
-
-  function focusActiveTerminalAfterHiddenBrowserClose() {
-    focusTerminalPaneAfterChromeChange(
-      activeSurfaceRef.current === "pane" ? activePaneIdRef.current : null,
-    );
-  }
-
-  function closeAllBrowserOverlays(ownerId = activeBrowserOwnerIdRef.current) {
-    remotePreviewRequests.dispose();
-    setBrowserByOwner((current) => closeAllBrowserOverlaysState(current));
-    void hideEveryHumanBrowser();
-    focusTerminalAfterBrowserClose(ownerId);
-  }
-
-  function toggleActiveBrowserOverlay() {
-    if (anyBrowserOverlayOpen(browserByOwnerRef.current)) {
-      closeAllBrowserOverlays();
-      return;
-    }
-    // Recovery is independent of the requested toggle. Cached hidden children
-    // must never consume the user's request to open the overlay.
-    void hideEveryHumanBrowser();
-    const ownerId = activeBrowserOwnerIdRef.current;
-    if (ownerId) toggleBrowserOverlay(ownerId);
-  }
-
-  function closeActiveBrowserOverlay(ownerId = activeBrowserOwnerIdRef.current) {
-    if (anyBrowserOverlayOpen(browserByOwnerRef.current)) {
-      closeAllBrowserOverlays(ownerId);
-      return;
-    }
-    void hideEveryHumanBrowser().then(() => focusActiveTerminalAfterHiddenBrowserClose());
-  }
-
-  async function openBrowserOverlayExternally(ownerId: string, currentUrl: string) {
-    const previous = browserByOwnerRef.current[ownerId];
-    if (!previous?.open) return;
-    const closed = { ...previous, open: false };
-    const next = { ...browserByOwnerRef.current, [ownerId]: closed };
-    browserByOwnerRef.current = next;
-    setBrowserByOwner(next);
-    await openAfterBrowserHide({
-      hide: hideAllHumanBrowsers,
-      isCurrent: () => browserByOwnerRef.current[ownerId] === closed,
-      open: () => isFileServerUrl(currentUrl, configRef.current?.fileServerPort ?? null)
-        ? browserOpenPreviewExternal(currentUrl) : openExternalUrl(currentUrl),
-      restore: () => setBrowserByOwner((current) => current[ownerId] === closed
-        ? { ...current, [ownerId]: previous } : current),
-    }).catch(reportHumanBrowserError);
-  }
-
-  function setBrowserOverlaySize(ownerId: string, size: BrowserOverlaySize) {
-    setBrowserByOwner((current) => updateBrowserPopout(current, ownerId, { size }));
-  }
-
-  function setBrowserOverlayFullWidth(ownerId: string, fullWidth: boolean) {
-    setBrowserByOwner((current) => updateBrowserPopout(current, ownerId, { fullWidth }));
-  }
-
-  function setHumanBrowserLocation(ownerId: string, url: string) {
-    setBrowserByOwner((current) => updateBrowserLocation(current, ownerId, url));
-  }
 
   function toggledPaneRecord(current: Record<string, boolean>, paneId: string) {
     const next = { ...current };
@@ -5190,25 +4964,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setQueueSplitHeightByAgent((current) => ({ ...current, [agentId]: height }));
   }
 
-  function refreshActiveBrowserOverlay() {
-    if (!activeBrowserOwnerId) {
-      return;
-    }
-    const remotePreview = remotePreviews[activeBrowserOwnerId];
-    if (remotePreview) {
-      startRemotePreview(remotePreview.target);
-      return;
-    }
-    const overlay = browserByOwnerRef.current[activeBrowserOwnerId];
-    if (overlay?.open && !overlay.sandbox) {
-      void reloadHumanBrowser(activeBrowserOwnerId).catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
-      return;
-    }
-    setBrowserByOwner((current) => reloadBrowserState(current, activeBrowserOwnerId));
-  }
-
   const getQueueScroll = useCallback(
     (agentId: string) => queueScrollByAgentRef.current[agentId],
     [],
@@ -5227,27 +4982,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [],
   );
-
-  // Navigate the overlay's selected browser. A bare host (no scheme) gets http://
-  // so `localhost:5173` works; file paths still go through `qmux open`.
-  function navigateActiveBrowserOverlay(rawInput: string) {
-    const trimmed = rawInput.trim();
-    if (!activeBrowserOwnerId || !trimmed) {
-      return;
-    }
-    const candidate = /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `http://${trimmed}`;
-    let parsed: URL;
-    try {
-      parsed = new URL(candidate);
-    } catch {
-      return;
-    }
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      openBrowserOverlay(activeBrowserOwnerId, parsed.href);
-    } else if (parsed.protocol === "mailto:") {
-      void openExternalUrl(parsed.href);
-    }
-  }
 
   // One stable LinkActions object per transcript owner. TurnOverlay and the
   // research document feed this into the shared provider. Context changes bypass
@@ -7931,17 +7665,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       if (targetPaneId !== activePaneIdRef.current) {
         activateTerminalPane(targetPaneId);
       }
-      if (isArtifactBrowserOpen(browserByOwnerRef.current[targetPaneId], artifact.id)) {
-        setBrowserByOwner((current) => {
-          const overlay = current[targetPaneId];
-          if (!isArtifactBrowserOpen(overlay, artifact.id)) {
-            return current;
-          }
-          return closeBrowserState(current, targetPaneId);
-        });
-        focusTerminalAfterBrowserClose(targetPaneId);
-        return;
-      }
+      if (closeArtifactBrowser(targetPaneId, artifact.id)) return;
       if (artifact.path) {
         void browserOpenLocalPath(targetPaneId, artifact.path, artifact.id).catch((err) => {
           setError(err instanceof Error ? err.message : String(err));
@@ -12294,8 +12018,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // stale state.
   useEffect(() => {
     activePaneRef.current = activePane;
-    browserByOwnerRef.current = browserByOwner;
-    activeBrowserOwnerIdRef.current = activeBrowserOwnerId;
     toggleActiveBrowserOverlayRef.current = toggleActiveBrowserOverlay;
     closeActiveBrowserOverlayRef.current = closeActiveBrowserOverlay;
     requestClosePaneRef.current = requestClosePane;
@@ -13495,7 +13217,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           toggleActiveBrowserOverlayRef.current();
           return;
         case "toggleTranscriptOrBrowser": {
-          const anyBrowserOpen = anyBrowserOverlayOpen(browserByOwnerRef.current);
+          const anyBrowserOpen = hasOpenBrowser();
           const action = resolveTranscriptOrBrowserToggle({
             anyBrowserOpen,
             canToggleTranscript: Boolean(
@@ -13503,17 +13225,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 canToggleActiveTranscriptExpandedRef.current,
             ),
           });
-          if (action.type === "close-browser") {
-            closeAllBrowserOverlays();
-            return;
-          }
-          void hideEveryHumanBrowser();
           if (action.type === "toggle-transcript") {
+            void hideEveryHumanBrowser();
             toggleActiveTranscriptExpandedRef.current();
-            return;
+          } else {
+            toggleActiveBrowserOverlayRef.current();
           }
-          const browserOwnerId = activeBrowserOwnerIdRef.current;
-          if (browserOwnerId) toggleBrowserOverlay(browserOwnerId);
           return;
         }
         case "splitPaneBelow": {
@@ -15021,7 +14738,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const renamingGroup = renameGroupId ? groupById.get(renameGroupId) : undefined;
   const renamingResearchFolder =
     renamingGroup?.scope === "research" ? renamingGroup : undefined;
-  const activeRemotePreview = activeBrowserOwnerId ? remotePreviews[activeBrowserOwnerId] : undefined;
+
   const activePreviewUrl = activeRemotePreview
     ? activeRemotePreview.url && activeRemotePreview.url + activeRemotePreview.target.fragment
     : activeBrowserOverlay?.url ?? null;
@@ -18359,7 +18076,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           {focusedAssistantTurn ? null : renderAgentDebugPanel(activeTurnPaneSurface)}
         </aside>
       ) : null}
-      {activeBrowserOwnerId && activeBrowserOverlay?.open ? (
+      {activeBrowserOwnerId && activeBrowserProps ? (
         <BrowserOverlay
           key={activeBrowserOwnerId}
           paneId={activeBrowserOwnerId}
@@ -18378,45 +18095,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             }}
             onClose={() => closeActiveBrowserOverlay(activeBrowserOwnerId)}
           /> : undefined}
-          reloadNonce={activeBrowserOverlay.reloadNonce}
-          navigationState={humanBrowserNavigationStateFor(
-            humanBrowserNavigationByOwnerRef.current, activeBrowserOwnerId,
-          )}
-          sandbox={activeBrowserOverlay.sandbox}
+          {...activeBrowserProps}
           bodyFontId={settings.bodyFontId}
-          initialPreviewScroll={browserPreviewScrollFor(
-            browserPreviewScrollByOwnerRef.current,
-            activeBrowserOwnerId,
-            activeBrowserOverlay.url,
-          )}
-          size={activeBrowserOverlay.popout?.size}
-          fullWidth={activeBrowserOverlay.popout?.fullWidth ?? false}
           toggleShortcutLabel="⌘⇧B"
           onEscapeHandlerChange={setBrowserChildEscape}
           occluded={nativeBrowserOccluded}
           occludingRect={linkMenu ? linkMenuBounds : null}
           geometryRevision={nativeBrowserGeometryRevision}
-          onNavigate={navigateActiveBrowserOverlay}
-          onLocationChange={(url) => setHumanBrowserLocation(activeBrowserOwnerId, url)}
-          onPreviewScroll={(position) =>
-            rememberBrowserPreviewScroll(
-              browserPreviewScrollByOwnerRef.current,
-              activeBrowserOwnerId,
-              position,
-            )
-          }
-          onRefresh={refreshActiveBrowserOverlay}
-          onOpenExternal={(currentUrl) => {
-            if (!currentUrl) {
-              return;
-            }
-            void openBrowserOverlayExternally(activeBrowserOwnerId, currentUrl);
-          }}
-          onClose={() => closeActiveBrowserOverlay(activeBrowserOwnerId)}
-          onResize={(size) => setBrowserOverlaySize(activeBrowserOwnerId, size)}
-          onFullWidthChange={(fullWidth) =>
-            setBrowserOverlayFullWidth(activeBrowserOwnerId, fullWidth)
-          }
         />
       ) : null}
       {linkMenu && remoteMenuTarget ? (

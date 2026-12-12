@@ -2,6 +2,14 @@ import type { BrowserState } from "../appTypes";
 
 export type BrowsersByOwner = Record<string, BrowserState>;
 
+// Browser-overlay / link-action owner for a research tree's document. Keyed
+// per tree so an overlay opened from one tree's links doesn't follow the user
+// into another tree (each tree keeps its own overlay, like panes do).
+export const RESEARCH_BROWSER_OWNER_PREFIX = "__research_document__:";
+export function researchBrowserOwnerId(treeId: string) {
+  return `${RESEARCH_BROWSER_OWNER_PREFIX}${treeId}`;
+}
+
 function emptyBrowser(): BrowserState {
   return { open: false, url: null, sandbox: false, reloadNonce: 0, artifactId: null };
 }
