@@ -2420,6 +2420,7 @@ function MessageBlockView({ block, role }: { block: MessageBlock; role: string }
       <TranscriptMarkdown
         text={block.text}
         oversizedContent={OVERSIZED_ASSISTANT_MARKDOWN}
+        imageBehavior="transcript"
         artifactLinks
       />
     );

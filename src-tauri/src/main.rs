@@ -2227,11 +2227,9 @@ async fn read_markdown_document_file(path: String) -> Result<String, String> {
     .map_err(|err| format!("read_markdown_document_file task failed: {err}"))?
 }
 
-/// Reads a pasted image referenced by a transcript "[Image: source: <path>]"
-/// marker and returns it as a data: URL (the webview CSP blocks file paths in
-/// <img> tags). The backend enforces the home-directory confinement, raster
-/// extension allowlist, regular-file requirement, and byte cap before any
-/// content reaches the webview.
+/// Reads a pasted or Markdown transcript image as a data URL. The reader
+/// confines paths to home and temporary directories and validates raster
+/// type, regular-file status and size before returning content.
 #[tauri::command]
 async fn read_transcript_image(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {

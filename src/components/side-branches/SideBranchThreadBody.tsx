@@ -177,7 +177,7 @@ export default function SideBranchThreadBody({
 
                   {displayText ? (
                     <div className="sb-msg-markdown">
-                      <TranscriptMarkdown text={displayText} />
+                      <TranscriptMarkdown text={displayText} imageBehavior="transcript" />
                     </div>
                   ) : live ? (
                     <div className="sb-streaming-placeholder" aria-live="polite">

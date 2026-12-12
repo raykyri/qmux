@@ -30,6 +30,7 @@ import {
   safeTranscriptHref,
 } from "../lib/links";
 import { normalizeLatexMathDelimiters } from "../lib/markdownMathDelimiters";
+import { LocalTranscriptImage } from "./TranscriptImage";
 import DiagramBlock, { diagramLangFromClassName, nodeText } from "./DiagramBlock";
 
 // The TeX pipeline (remark-math + rehype-mathjax) weighs a couple of
@@ -242,6 +243,7 @@ const LinkActionsContext = createContext<LinkActions>({
   openLinkMenu: () => undefined,
 });
 
+const InsideMarkdownLink = createContext(false);
 const TranscriptArtifactLinksContext = createContext(false);
 
 export function TranscriptLinkActionsProvider({
@@ -319,7 +321,9 @@ function MarkdownLink({
         event.preventDefault();
         openLinkMenu(safe, event.clientX, event.clientY, event.currentTarget);
       }}
-    />
+    >
+      <InsideMarkdownLink.Provider value>{props.children}</InsideMarkdownLink.Provider>
+    </a>
   );
   const localHtmlUrl = markedValue(node, LOCAL_HTML_DATA_KEY);
   return artifactLinks && localHtmlUrl ? (
@@ -647,6 +651,35 @@ const markdownComponents: Components = {
   },
 };
 
+// Only assistant transcripts opt into native reads. Keep protocol-relative
+// URLs on the remote path and reject non-local file authorities.
+function localImagePath(src: string): string | null {
+  const raw = src.replace(/^file:\/\/(?:localhost)?(?=\/)/iu, "");
+  if (!raw.startsWith("/") || raw.startsWith("//")) return null;
+  try {
+    const path = decodeURIComponent(raw.split(/[?#]/u, 1)[0]);
+    if (path.startsWith("//") || PATH_CONTROL_CHARACTER_PATTERN.test(path)) return null;
+    return /\.(?:png|jpe?g|gif|webp|bmp)$/iu.test(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+function AssistantImage({ src, alt, ...props }: ComponentPropsWithoutRef<"img">) {
+  const linked = useContext(InsideMarkdownLink);
+  if (!src) return <span className="turn-image-chip">{alt || "[Image]"}</span>;
+  if (!/^file:/iu.test(src) && !/^\/(?!\/)/u.test(src)) {
+    return <img src={src} alt={alt} {...props} />;
+  }
+  const path = localImagePath(src);
+  return <LocalTranscriptImage key={path} path={path} alt={alt ?? ""} linked={linked} />;
+}
+
+const assistantMarkdownComponents: Components = {
+  ...markdownComponents,
+  img: ({ node: _node, ...props }) => <AssistantImage {...props} />,
+};
+
 const researchMarkdownComponents: Components = {
   ...markdownComponents,
   img: ({ node: _node, ...props }) => <BlockedMarkdownImage {...props} />,
@@ -709,7 +742,7 @@ export interface OversizedMarkdownPolicy {
 interface TranscriptMarkdownProps {
   text: string;
   className?: string;
-  imageBehavior?: "render" | "open";
+  imageBehavior?: "render" | "open" | "transcript";
   oversizedContent?: OversizedMarkdownPolicy;
   /** Strip block-level wrappers (headings, lists, code fences, tables), retain
    * safe inline formatting such as emphasis and links, and render code as plain
@@ -753,9 +786,13 @@ export default memo(function TranscriptMarkdown({
     <TranscriptArtifactLinksContext.Provider value={artifactLinks}>
       <div className={`turn-markdown${className ? ` ${className}` : ""}`}>
         <ReactMarkdown
-          urlTransform={(url, key) => (artifactLinks || fileLinks) && key === "href"
-            ? safeTranscriptHref(url) ?? ""
-            : defaultUrlTransform(url)}
+          urlTransform={(url, key, node) => {
+            if ((artifactLinks || fileLinks) && key === "href") return safeTranscriptHref(url) ?? "";
+            // Only AssistantImage consumes file URLs, never a native <img>.
+            if (!inline && imageBehavior === "transcript" && node.tagName === "img" &&
+                key === "src" && /^file:/iu.test(url)) return url;
+            return defaultUrlTransform(url);
+          }}
           components={
             inline
               ? imageBehavior === "open"
@@ -763,7 +800,9 @@ export default memo(function TranscriptMarkdown({
                 : inlineMarkdownComponents
               : imageBehavior === "open"
                 ? researchMarkdownComponents
-                : markdownComponents
+                : imageBehavior === "transcript"
+                  ? assistantMarkdownComponents
+                  : markdownComponents
           }
           remarkPlugins={math ? math.remark : baseRemarkPlugins}
           rehypePlugins={math ? math.rehype : baseRehypePlugins}

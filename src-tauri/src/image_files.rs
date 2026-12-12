@@ -1,4 +1,4 @@
-//! Reads pasted transcript images for inline rendering in the webview.
+//! Reads pasted images and assistant Markdown images for inline rendering in the webview.
 //!
 //! Claude Code stores pasted image bytes in `~/.claude/image-cache` and writes a
 //! literal `[Image: source: <path>]` marker into the transcript. The webview CSP
@@ -7,8 +7,8 @@
 //!
 //! The read is confined to the user's home directory (where the Claude image
 //! cache lives) and the platform temporary directory (where Codex stores its
-//! clipboard images). The command is reachable only from the trusted webview,
-//! but confining it keeps a compromised renderer from repurposing it as a
+//! clipboard images), plus the shared Unix /tmp directory. Confinement keeps
+//! a compromised renderer from repurposing this command as a
 //! general file-read oracle: the path is canonicalized first, so a symlink whose
 //! name merely ends in `.png` cannot smuggle out a secret — the location and
 //! (re-checked on the canonical target) extension tests both apply to the real
@@ -51,7 +51,9 @@ pub fn read_transcript_image(path: &Path) -> Result<String, String> {
         .filter(|home| !home.as_os_str().is_empty())
         .ok_or_else(|| "cannot determine your home directory to validate the image".to_string())?;
     let temp = std::env::temp_dir();
-    read_transcript_image_within(path, &[home.as_path(), temp.as_path()])
+    // macOS temp_dir() is per-user, while agents often write to /tmp.
+    // Canonicalize /tmp through the same path as every other root.
+    read_transcript_image_within(path, &[&home, &temp, Path::new("/tmp")])
 }
 
 /// Confinement-root-injectable core of [`read_transcript_image`], kept separate
@@ -61,11 +63,13 @@ pub fn read_transcript_image(path: &Path) -> Result<String, String> {
 /// and size against the real target, and never buffer more than the cap even if
 /// the file grows between inspection and reading.
 fn read_transcript_image_within(path: &Path, allowed_roots: &[&Path]) -> Result<String, String> {
+    if !path.is_absolute() {
+        return Err("expected an absolute image path".to_string());
+    }
     let canonical = fs::canonicalize(path)
         .map_err(|err| format!("failed to resolve {}: {err}", path.display()))?;
     let is_within_allowed_root = allowed_roots.iter().any(|allowed_root| {
-        let root = fs::canonicalize(allowed_root).unwrap_or_else(|_| (*allowed_root).to_path_buf());
-        canonical.starts_with(root)
+        fs::canonicalize(allowed_root).is_ok_and(|root| canonical.starts_with(root))
     });
     if !is_within_allowed_root {
         return Err(
@@ -91,8 +95,21 @@ fn read_transcript_image_within(path: &Path, allowed_roots: &[&Path]) -> Result<
         ));
     }
 
-    let file = fs::File::open(&canonical)
+    // Shared /tmp can change between canonicalization and open. On macOS
+    // refuse symlinks in any component of the already-resolved path.
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW_ANY | libc::O_NONBLOCK);
+    }
+    let file = options
+        .open(&canonical)
         .map_err(|err| format!("failed to open {}: {err}", canonical.display()))?;
+    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+        return Err("expected a regular image file".to_string());
+    }
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(MAX_TRANSCRIPT_IMAGE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
@@ -104,6 +121,20 @@ fn read_transcript_image_within(path: &Path, allowed_roots: &[&Path]) -> Result<
         ));
     }
 
+    // Assistant-authored paths load automatically. Never send arbitrary
+    // text or markup to the renderer just because it has a raster suffix.
+    // The webview decoder handles malformed images beyond the signature.
+    let matches_type = match mime {
+        "image/png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => bytes.starts_with(b"\xff\xd8\xff"),
+        "image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
+        "image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        "image/bmp" => bytes.starts_with(b"BM"),
+        _ => false,
+    };
+    if !matches_type {
+        return Err("image content does not match its file extension".to_string());
+    }
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
 }
 
@@ -172,6 +203,10 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_folder() -> PathBuf {
+        temp_folder_in(&std::env::temp_dir())
+    }
+
+    fn temp_folder_in(parent: &Path) -> PathBuf {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let nanos = std::time::SystemTime::now()
@@ -179,16 +214,14 @@ mod tests {
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
         let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("qmux-image-files-{nanos}-{seq}"));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = parent.join(format!("qmux-image-files-{nanos}-{seq}"));
+        fs::create_dir(&dir).unwrap();
         dir
     }
 
     #[test]
     fn image_read_returns_a_data_url_with_the_extension_mime() {
         let folder = temp_folder();
-        // Content is opaque bytes to this module, which trusts the
-        // (canonical-target) extension for the mime type.
         let bytes: &[u8] = &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         let png = folder.join("paste.PNG");
         fs::write(&png, bytes).unwrap();
@@ -199,7 +232,7 @@ mod tests {
         );
 
         let jpeg = folder.join("photo.jpeg");
-        fs::write(&jpeg, [0xff, 0xd8]).unwrap();
+        fs::write(&jpeg, [0xff, 0xd8, 0xff]).unwrap();
         let url = read_transcript_image_within(&jpeg, &[folder.as_path()]).unwrap();
         assert!(url.starts_with("data:image/jpeg;base64,"), "{url}");
 
@@ -210,12 +243,38 @@ mod tests {
     fn image_read_accepts_codex_images_from_the_platform_temp_directory() {
         let folder = temp_folder();
         let image = folder.join("codex-clipboard-example.png");
-        fs::write(&image, [0x89, b'P', b'N', b'G']).unwrap();
+        fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
 
         let url = read_transcript_image(&image).unwrap();
 
         assert!(url.starts_with("data:image/png;base64,"), "{url}");
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn reads_shared_tmp_images_by_both_paths_and_checks_the_target() {
+        let dir = temp_folder_in(Path::new("/tmp"));
+        let image = dir.join("session preview.png");
+        fs::write(&image, b"\x89PNG\r\n\x1a\n").unwrap();
+        let url = read_transcript_image(&image).unwrap();
+        assert_eq!(
+            read_transcript_image(&image.canonicalize().unwrap()).unwrap(),
+            url
+        );
+
+        let fake = dir.join("fake.png");
+        fs::write(&fake, "<svg/>").unwrap();
+        assert!(
+            read_transcript_image(&fake)
+                .unwrap_err()
+                .contains("content")
+        );
+        let link = dir.join("preview.png");
+        let text = dir.join("text.txt");
+        fs::write(&text, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::os::unix::fs::symlink(text, &link).unwrap();
+        assert!(read_transcript_image(&link).unwrap_err().contains("PNG"));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -268,11 +327,15 @@ mod tests {
 
         // A .png outside the confinement root is refused even though it exists.
         let external = outside.join("external.png");
-        fs::write(&external, [0x89]).unwrap();
+        fs::write(&external, b"\x89PNG\r\n\x1a\n").unwrap();
         assert!(read_transcript_image_within(&external, &[root.as_path()]).is_err());
         assert!(
             read_transcript_image_within(&external, &[root.as_path(), outside.as_path()]).is_ok()
         );
+
+        let escape = root.join("escape.png");
+        std::os::unix::fs::symlink(&external, &escape).unwrap();
+        assert!(read_transcript_image_within(&escape, &[&root]).is_err());
 
         // A .png symlink inside the root pointing at a non-image secret outside
         // it is rejected: canonicalization resolves the link, so the location

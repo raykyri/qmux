@@ -20,7 +20,7 @@ function loadTranscriptImage(path: string): Promise<string> {
   }
   const loading = readTranscriptImage(path);
   loading.catch(() => {
-    imageCache.delete(path);
+    if (imageCache.get(path) === loading) imageCache.delete(path);
   });
   imageCache.set(path, loading);
   if (imageCache.size > MAX_CACHED_IMAGES) {
@@ -46,7 +46,21 @@ export default function TranscriptImage({
   marker: string;
   variant?: "inline" | "thumbnail";
 }) {
-  const path = imageMarkerSourcePath(marker);
+  return <LocalTranscriptImage path={imageMarkerSourcePath(marker)} variant={variant} />;
+}
+
+export function LocalTranscriptImage({
+  path,
+  variant = "inline",
+  alt,
+  linked = false,
+}: {
+  path: string | null;
+  variant?: "inline" | "thumbnail";
+  alt?: string;
+  linked?: boolean;
+}) {
+  const label = alt === undefined ? "Pasted image" : alt || "Image";
   const [dataUrl, setDataUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -74,30 +88,40 @@ export default function TranscriptImage({
     };
   }, [path]);
 
-  if (!path || !dataUrl) {
+  if (!path || !dataUrl || error !== null) {
     return (
       <span
         className={variant === "thumbnail" ? "queued-turn-image-chip" : "turn-image-chip"}
         title={error ?? path ?? undefined}
       >
-        {COLLAPSED_IMAGE_LABEL}
+        {alt || COLLAPSED_IMAGE_LABEL}
       </span>
     );
   }
+  const image = (
+    <img
+      className="turn-image"
+      src={dataUrl}
+      alt={alt ?? label}
+      onError={() => setError("Could not display this image")}
+    />
+  );
+  // A Markdown image inside a link already has a click target.
+  if (linked) return image;
   return (
     <button
       type="button"
       className={variant === "thumbnail" ? "turn-image-thumb" : "turn-image-button"}
       title={path}
-      aria-label="View pasted image"
+      aria-label={alt === undefined ? "View pasted image" : `View image: ${label}`}
       onClick={(event) => {
         // Rail cards are drag handles and double-click selects text; keep the
         // click that opens the lightbox from bubbling into either.
         event.stopPropagation();
-        openImageLightbox({ src: dataUrl, alt: "Pasted image" });
+        openImageLightbox({ src: dataUrl, alt: label });
       }}
     >
-      <img className="turn-image" src={dataUrl} alt="Pasted image" />
+      {image}
     </button>
   );
 }

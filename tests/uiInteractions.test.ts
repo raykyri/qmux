@@ -46,7 +46,7 @@ const container = document.getElementById("root")!;
 let root = createRoot(container);
 const click = async (el: Element) =>
   act(() => {
-    el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   });
 async function key(value: string, shiftKey = false) {
   await act(async () => {
@@ -406,4 +406,70 @@ test("reselecting a placeholder prompt already in the composer skips the fill fo
   } finally {
     stop();
   }
+});
+
+test("assistant Markdown shares pasted-image reads and lightbox, preserving linked images", async () => {
+  const { default: TranscriptMarkdown, TranscriptLinkActionsProvider } = await import("../src/components/TranscriptMarkdown");
+  const { default: TranscriptImage } = await import("../src/components/TranscriptImage");
+  const { getImageLightbox } = await import("../src/lib/imageLightbox");
+  const paths: string[] = [];
+  const opened: string[] = [];
+  const src = "data:image/png;base64,iVBORw0KGgo=";
+  mockIPC((command, args) => {
+    assert.equal(command, "read_transcript_image");
+    paths.push(args.path);
+    return src;
+  });
+  const text = [
+    "![Research harness](/tmp/qmux-fx/harness.png)",
+    "![FX session](file:///tmp/qmux-fx/session%20%23.png)",
+    "[![Linked](/tmp/qmux-fx/session%20%23.png)](https://example.com/view)",
+    "[Report](file:///tmp/report.md)",
+  ].join("\n\n");
+  await act(async () => root.render(h(TranscriptLinkActionsProvider, {
+    actions: { openLink: (url) => opened.push(url), openLinkMenu: () => {} },
+  }, h(TranscriptMarkdown, { text, imageBehavior: "transcript", artifactLinks: true }),
+  h(TranscriptImage, { marker: "[Image: /tmp/qmux-fx/harness.png]" }))));
+  assert.deepEqual(paths, ["/tmp/qmux-fx/harness.png", "/tmp/qmux-fx/session #.png"]);
+  const images = [...container.querySelectorAll("img")];
+  assert.deepEqual(images.map((img) => img.alt), ["Research harness", "FX session", "Linked", "Pasted image"]);
+  assert.ok(images.every((img) => img.src === src));
+  assert.equal(container.querySelector("a button"), null);
+  await click(images[2]);
+  await click(container.querySelectorAll("a")[1]);
+  assert.deepEqual(opened, ["https://example.com/view", "qmux-file:/tmp/report.md"]);
+  assert.equal(getImageLightbox(), null);
+  await click(images[1]);
+  assert.deepEqual(getImageLightbox(), { src, alt: "FX session" });
+  await act(() => { images[0].dispatchEvent(new Event("error")); });
+  assert.equal(container.querySelector(".turn-image-chip")?.textContent, "Research harness");
+});
+
+test("local image failures retain alt text and remote and research images bypass IPC", async () => {
+  const { default: TranscriptMarkdown } = await import("../src/components/TranscriptMarkdown");
+  const paths: string[] = [];
+  mockIPC(async (_command, args) => {
+    paths.push(args.path);
+    throw new Error("unreadable");
+  });
+  const text = [
+    "![Missing](file://localhost/tmp/missing.png)",
+    "![Unsupported](/tmp/file.svg)",
+    "![Host](file://server/tmp/share.png)",
+    "![Invalid](/tmp/%FF.png)",
+    "![Remote](https://example.com/image.png)",
+    "![Network](//example.com/image.png)",
+  ].join("\n\n");
+  await act(async () => root.render(h(TranscriptMarkdown, { text, imageBehavior: "transcript" })));
+  assert.deepEqual(paths, ["/tmp/missing.png"]);
+  assert.deepEqual([...container.querySelectorAll(".turn-image-chip")].map((el) => el.textContent),
+    ["Missing", "Unsupported", "Host", "Invalid"]);
+  assert.deepEqual([...container.querySelectorAll("img")].map((img) => img.getAttribute("src")),
+    ["https://example.com/image.png", "//example.com/image.png"]);
+  await act(async () => root.render(h(TranscriptMarkdown, {
+    text: text + "\n\n![Local](/tmp/research.png)", imageBehavior: "open",
+  })));
+  assert.equal(container.querySelector("img"), null);
+  assert.ok(container.querySelector(".research-blocked-image"));
+  assert.deepEqual(paths, ["/tmp/missing.png"]);
 });
