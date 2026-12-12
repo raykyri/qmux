@@ -1,3 +1,4 @@
+import { PaneTabRow } from "./domains/sidebar/components/PaneTabRow";
 import { SettingsDialog } from "./domains/settings/components/SettingsDialog";
 import { GeneralSettings } from "./domains/settings/components/GeneralSettings";
 import { GLOBAL_TASK_LAUNCHER_HOTKEY_OPTIONS } from "./domains/settings/launcherOptions";
@@ -118,7 +119,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Pencil,
-  PictureInPicture2,
   Plus,
   RefreshCw,
   Rows2,
@@ -285,9 +285,7 @@ import {
   desiredPreventSleepState,
   agentCanFork,
   agentDisplayBranch,
-  agentDisplayCheckoutRoot,
   agentDisplayDirectory,
-  agentDisplayWorktreeRoot,
   agentSupportsForkAtMessage,
   agentStatusTone,
   clamp,
@@ -301,7 +299,6 @@ import {
   IS_MAC,
   isTerminalTarget,
   measureTerminalCellSize,
-  paneBranchLocationLabel,
   selectPaneAfterClose,
   statusLabel,
   upsertThreadGraphs,
@@ -12005,281 +12002,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     );
   }
 
-  function renderPaneTabRow(
-    pane: PaneInfo,
-    index: number,
-    groupPanes: PaneInfo[],
-    groupId: string,
-    allowDrag = true,
-  ) {
-    const paneAgent = agentByPaneId.get(pane.id);
-    const paneDisplayTitle = displayPaneTitle(pane, paneAgent);
-    const paneTitleIsUserSet = paneHasUserSetTitle(pane, paneAgent);
-    const rootStatus = rootProgramStatus(pane.id);
-    const displayStatus = rootStatus ? programActivity(rootStatus) : paneAgent?.status;
-    const canClearWorkingStatus =
-      allowDrag && !rootStatus && (paneAgent?.status === "running" || paneAgent?.status === "starting");
-    const paneTopQueueWaitsOnOtherPane = paneWaitsOnOtherPane(paneAgent);
-    const paneDotClass = agentTabStatusDotClass(displayStatus, paneTopQueueWaitsOnOtherPane);
-    const paneStatus = paneTabStatusLabel(pane, paneAgent);
-    const showRestoredBadge = pane.recovered && !pane.remoteSession;
-    const showBrowserBadge = !showRestoredBadge && browserByOwner[pane.id]?.open;
-    const paneStatusQueueClass =
-      paneAgent &&
-      !rootStatus && (displayStatus === "running" || displayStatus === "idle") &&
-      queuedTurnsForAgent(paneAgent).length > 0
-        ? paneTopQueueWaitsOnOtherPane
-          ? " pane-tab-status-waiting"
-          : " pane-tab-status-queued"
-        : "";
-    const paneSplit = paneSplitForPane(paneSplits, pane.id);
-    // Every split keeps a bracket in the sidebar so its membership remains legible
-    // after focus moves elsewhere. The active split additionally renders as one
-    // connected card. Members are contiguous within their group, so neighbouring
-    // split ids identify the bracket's top and bottom caps.
-    const paneInActiveSplit =
-      Boolean(activePaneSplitMembership) && activeSplitMemberIdSet.has(pane.id);
-    const previousPaneSplit = paneSplitForPane(paneSplits, groupPanes[index - 1]?.id);
-    const nextPaneSplit = paneSplitForPane(paneSplits, groupPanes[index + 1]?.id);
-    const isSplitFirst = Boolean(paneSplit) && previousPaneSplit?.id !== paneSplit?.id;
-    const isSplitLast = Boolean(paneSplit) && nextPaneSplit?.id !== paneSplit?.id;
-    const paneDir = agentDisplayDirectory(paneAgent, pane.cwd);
-    const splitMembersShareDir = Boolean(
-      paneSplit &&
-        paneSplit.paneIds.length > 1 &&
-        paneSplit.paneIds.every((paneId) => {
-          const splitPane = paneById.get(paneId);
-          if (!splitPane) {
-            return false;
-          }
-          const splitPaneAgent = agentByPaneId.get(paneId);
-          return agentDisplayDirectory(splitPaneAgent, splitPane.cwd) === paneDir;
-        }),
-    );
-    const hidePaneDir =
-      splitMembersShareDir && paneSplit?.paneIds[paneSplit.paneIds.length - 1] !== pane.id;
-    // Shell tabs carry their own backend-resolved workspace observation; agent
-    // tabs keep using their transcript-tailed live workspace (with the launch
-    // worktree as fallback before the first observation lands).
-    const paneShellWorkspace = paneAgent ? null : (pane.activeWorkspace ?? null);
-    const paneBranch =
-      agentDisplayBranch(paneAgent) ?? (paneShellWorkspace?.branch ?? null);
-    const paneGroup = groupById.get(groupId);
-    const rootShell = groupPanes.find((candidate) => candidate.kind === "shell") ?? groupPanes[0];
-    const paneBranchLocationName =
-      paneGroup?.scope === "terminal"
-        ? paneBranchLocationLabel(
-            pane,
-            paneAgent,
-            rootShell,
-            rootShell ? agentByPaneId.get(rootShell.id) : undefined,
-            paneGroup.dir,
-          )
-        : null;
-    const paneWorktreeRoot =
-      agentDisplayWorktreeRoot(paneAgent) ??
-      (paneShellWorkspace?.kind === "linkedWorktree"
-        ? (paneShellWorkspace.gitRoot ?? null)
-        : null);
-    const paneCheckoutRoot = paneAgent
-      ? agentDisplayCheckoutRoot(paneAgent)
-      : (paneShellWorkspace?.gitRoot ?? null);
-    // Name comes from the root alone so a detached-HEAD worktree still badges
-    // (with just the directory name) instead of silently hiding the indicator.
-    const paneWorktreeName = paneWorktreeRoot
-      ? (paneWorktreeRoot.split("/").filter(Boolean).pop() ?? null)
-      : null;
-    const showPaneWorktreeBadge = Boolean(paneWorktreeName && !paneBranchLocationName);
-    const hasGitMeta = Boolean(paneBranch || paneWorktreeName);
-    const paneGitMetaTitle = [
-      paneBranchLocationName ? paneCheckoutRoot : null,
-      paneBranch,
-      showPaneWorktreeBadge ? paneWorktreeRoot : null,
-    ]
-      .filter(Boolean)
-      .join(" ");
-    const dropGap =
-      allowDrag && paneDropTarget?.kind === "gap" && paneDropTarget.groupId === groupId
-        ? paneDropTarget.index
-        : null;
-    const isDraggingRow = allowDrag && draggingPaneId === pane.id;
-    const shortcutIndex = sidebarPaneIndexById.get(pane.id) ?? -1;
-    const className = [
-      "pane-tab-row",
-      pane.id === activePane?.id ? "is-selected" : "",
-      paneSplit ? "is-split-member" : "",
-      paneInActiveSplit ? "is-split-active" : "",
-      isSplitFirst ? "is-split-first" : "",
-      isSplitLast ? "is-split-last" : "",
-      paneAgent?.id === waitTargetHoverAgentId ? "is-wait-target-preview" : "",
-      canClearWorkingStatus ? "has-clearable-status" : "",
-      isDraggingRow ? "is-dragging" : "",
-      dropGap === index ? "is-drop-before" : "",
-      dropGap === groupPanes.length && index === groupPanes.length - 1 ? "is-drop-after" : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+  const paneTabActions = {
+    acknowledgeAgentStatus, clearAgentWorkingIndicator, handlePaneTabPointerDown,
+    handlePaneTabPointerMove, handlePaneTabPointerUp, handlePaneTabPointerCancel,
+    handlePaneTabClick, handlePaneTabDoubleClick, openPaneContextMenu, requestClosePane,
+    handlePaneTabClosePointerDown, handlePaneTabCloseClick,
+  };
 
-    return (
-      <div
-        key={pane.id}
-        className={className}
-        data-pane-id={pane.id}
-        data-group-id={groupId}
-        data-pane-drag-disabled={allowDrag ? undefined : "true"}
-        onContextMenu={
-          allowDrag
-            ? (event) => openPaneContextMenu(event, pane)
-            : (event) => event.preventDefault()
-        }
-        onPointerDown={allowDrag ? (event) => handlePaneTabPointerDown(event, pane.id) : undefined}
-        onPointerMove={allowDrag ? handlePaneTabPointerMove : undefined}
-        onPointerUp={allowDrag ? handlePaneTabPointerUp : undefined}
-        onPointerCancel={allowDrag ? handlePaneTabPointerCancel : undefined}
-        onClick={() => handlePaneTabClick(pane.id)}
-        onDoubleClick={allowDrag ? () => handlePaneTabDoubleClick(pane) : undefined}
-      >
-        {paneSplit ? <span className="pane-tab-split-bracket" aria-hidden="true" /> : null}
-        <button
-          type="button"
-          className="control-button pane-tab"
-          onClick={(event) => {
-            event.stopPropagation();
-            handlePaneTabClick(pane.id);
-          }}
-          onDoubleClick={
-            allowDrag
-              ? (event) => {
-                  event.stopPropagation();
-                  handlePaneTabDoubleClick(pane);
-                }
-              : undefined
-          }
-        >
-          <span
-            className={`${paneDotClass}${canClearWorkingStatus ? " is-clearable-placeholder" : ""}`}
-            aria-hidden="true"
-          />
-          <span className="pane-tab-content">
-            <span className={`pane-tab-title${paneTitleIsUserSet ? " is-user-set" : ""}`}>
-              {paneDisplayTitle}
-            </span>
-            {settings.codeMode && settings.showTabDirectories && paneDir && !hidePaneDir ? (
-              <span className="pane-tab-path" title={paneDir}>
-                {formatPaneDir(paneDir)}
-              </span>
-            ) : null}
-            {settings.codeMode && hasGitMeta ? (
-              <span className="pane-tab-gitmeta" title={paneGitMetaTitle}>
-                {paneBranchLocationName ? (
-                  <span className="pane-tab-gitmeta-location">{paneBranchLocationName}</span>
-                ) : null}
-                {paneBranchLocationName && paneBranch ? " · " : null}
-                {paneBranch ? (
-                  <span className="pane-tab-gitmeta-branch">{paneBranch}</span>
-                ) : null}
-                {paneBranch && showPaneWorktreeBadge ? "\u00A0" : null}
-                {showPaneWorktreeBadge ? (
-                  <span className="pane-tab-gitmeta-worktree">
-                    <FolderGit2 size={11} aria-hidden="true" className="pane-tab-gitmeta-icon" />
-                    {paneWorktreeName}
-                  </span>
-                ) : null}
-              </span>
-            ) : null}
-          </span>
-          {showRestoredBadge || showBrowserBadge || paneStatus ? (
-            <span className="pane-tab-meta">
-              {showRestoredBadge ? (
-                <small className="pane-tab-status" title="Restored after restart">
-                  Restored
-                </small>
-              ) : showBrowserBadge ? (
-                <small className="pane-tab-status" title="Browser open" aria-label="Browser open">
-                  <PictureInPicture2 size={14} aria-hidden="true" />
-                </small>
-              ) : null}
-              {paneStatus ? (
-                !rootStatus && paneAgent?.status === "failed" ? (
-                  <small
-                    className="pane-tab-status pane-tab-status-clickable"
-                    role="button"
-                    tabIndex={0}
-                    title="Dismiss failed status"
-                    aria-label="Dismiss failed status"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void acknowledgeAgentStatus(paneAgent.id, true);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        void acknowledgeAgentStatus(paneAgent.id, true);
-                      }
-                    }}
-                  >
-                    {paneStatus}
-                  </small>
-                ) : (
-                  <small className={`pane-tab-status${paneStatusQueueClass}`}>
-                    {paneStatus}
-                  </small>
-                )
-              ) : null}
-            </span>
-          ) : null}
-        </button>
-        {canClearWorkingStatus && paneAgent ? (
-          <button
-            type="button"
-            className="control-button pane-tab-clear-status pane-tab-dot-button"
-            aria-label={`Clear working status for ${paneDisplayTitle}`}
-            title="Clear working status"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-            }}
-            onDoubleClick={(event) => {
-              event.stopPropagation();
-            }}
-            onClick={(event) => {
-              event.stopPropagation();
-              void clearAgentWorkingIndicator(paneAgent.id);
-            }}
-          >
-            <span
-              className={paneDotClass}
-              aria-hidden="true"
-            />
-          </button>
-        ) : null}
-        <a
-          className="pane-tab-close"
-          role="button"
-          tabIndex={0}
-          aria-label={`Close ${paneDisplayTitle}`}
-          title={`Close ${paneDisplayTitle}`}
-          onPointerDown={(event) => handlePaneTabClosePointerDown(event, pane)}
-          onClick={(event) => handlePaneTabCloseClick(event, pane)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              event.stopPropagation();
-              void requestClosePane(pane, { confirmAlways: true });
-            }
-          }}
-        >
-          <X size={13.5} aria-hidden="true" />
-        </a>
-        {shortcutHintsShown && shortcutIndex >= 0 && shortcutIndex < 9 ? (
-          <span className="pane-tab-shortcut-hint" aria-hidden="true">
-            ⌘{shortcutIndex + 1}
-          </span>
-        ) : null}
-      </div>
-    );
-  }
-
+  const paneTabProps = {
+    actions: paneTabActions, settings, paneSplits, paneById, agentByPaneId,
+    formatPaneDir, shortcutHintsShown, draggingPaneId, paneDropTarget,
+  };
   function renderTurnPaneResizer() {
     return (
       <NativeResizeHandle
@@ -13529,9 +13262,30 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 </div>
                 {!hasGroupPanes || isCollapsedGroup ? null : (
                   <div className="pane-list-body">
-                    {groupPanes.map((pane, index) =>
-                      renderPaneTabRow(pane, index, groupPanes, group.id),
-                    )}
+                    {groupPanes.map((pane, index) => {
+                      const agent = agentByPaneId.get(pane.id);
+                      return (
+                        <PaneTabRow
+                          key={pane.id}
+                          pane={pane}
+                          index={index}
+                          groupPanes={groupPanes}
+                          paneGroup={group}
+                          rootStatus={rootProgramStatus(pane.id)}
+                          paneDisplayTitle={displayPaneTitle(pane, agent)}
+                          paneTitleIsUserSet={paneHasUserSetTitle(pane, agent)}
+                          paneStatus={paneTabStatusLabel(pane, agent)}
+                          hasQueuedTurns={queuedTurnsForAgent(agent).length > 0}
+                          paneTopQueueWaitsOnOtherPane={paneWaitsOnOtherPane(agent)}
+                          browserOpen={Boolean(browserByOwner[pane.id]?.open)}
+                          inActiveSplit={Boolean(activePaneSplitMembership) && activeSplitMemberIdSet.has(pane.id)}
+                          selected={pane.id === activePane?.id}
+                          waitTargetHoverAgentId={waitTargetHoverAgentId}
+                          shortcutIndex={sidebarPaneIndexById.get(pane.id) ?? -1}
+                          {...paneTabProps}
+                        />
+                      );
+                    })}
                   </div>
                 )}
               </section>
