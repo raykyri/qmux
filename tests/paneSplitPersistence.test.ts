@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { after, afterEach, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { act, createElement as h, StrictMode } from "react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import ts from "typescript";
+import { useSplitResize } from "../src/domains/panes/useSplitResize";
 import { usePaneSplitPersistence } from "../src/hooks/usePaneSplitPersistence";
-import {
-  normalizePaneSplitsForPanes, paneSplitsEqual, resizeSplitNodeFractions,
-} from "../src/lib/paneSplits";
 import type { PaneInfo, PaneSplitInfo } from "../src/types";
 
 const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -18,12 +14,22 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import("react-dom/client");
 const container = document.getElementById("root")!;
 let root = createRoot(container);
+let resizeController: ReturnType<typeof useSplitResize>;
 let controller: ReturnType<typeof usePaneSplitPersistence>;
 const paneSplitsRef = { current: [] as PaneSplitInfo[] };
 const panesRef = { current: [] as PaneInfo[] };
 const errors: string[] = [];
 function Harness() {
   controller = usePaneSplitPersistence(paneSplitsRef, panesRef, (message) => errors.push(message));
+  resizeController = useSplitResize({
+    mainStageRef: { current: null },
+    paneSplitsRef,
+    setPaneSplitsState: controller.setPaneSplitsState,
+    savePaneSplits: controller.savePaneSplits,
+    activePaneSplit: controller.paneSplits[0] ?? null,
+    activeSplitLayout: null,
+    setTerminalGeometryResizing: () => {},
+  });
   return h("output", {}, JSON.stringify(controller.paneSplits));
 }
 function pane(id: string): PaneInfo {
@@ -80,48 +86,8 @@ afterEach(async () => {
 });
 after(async () => { await act(() => root.unmount()); dom.window.close(); });
 
-// Exercise the production App keyboard/effect bodies with the real hook. The
-// large native-terminal App cannot be mounted in jsdom; only its surrounding
-// DOM/native services are omitted. These callbacks are not rewritten models.
-const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-const ast = ts.createSourceFile("App.tsx", appSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-function findNode(predicate: (node: ts.Node) => boolean): ts.Node {
-  let result: ts.Node | undefined;
-  function visit(node: ts.Node) {
-    if (!result && predicate(node)) result = node;
-    if (!result) ts.forEachChild(node, visit);
-  }
-  visit(ast);
-  assert.ok(result, "production callback must exist");
-  return result;
-}
-function callback(source: string, context: Record<string, unknown>) {
-  const code = ts.transpileModule(`const callback = ${source};`, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText;
-  return new Function(...Object.keys(context), `${code}\nreturn callback;`)(...Object.values(context));
-}
-function keyboard() {
-  const fn = findNode((node) => ts.isFunctionDeclaration(node) && node.name?.text === "resizeTerminalSplitWithKeyboard");
-  return callback(fn.getText(ast), {
-    paneSplitsRef, paneSplits: controller.paneSplits,
-    savePaneSplits: controller.savePaneSplits, resizeSplitNodeFractions,
-  });
-}
-function normalize() {
-  const call = findNode((node) => ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect" &&
-    node.arguments[0]?.getText(ast).includes("const normalized = normalizePaneSplitsForPanes(current, panes)")
-  ) as ts.CallExpression;
-  return callback(call.arguments[0].getText(ast), {
-    paneSplitsRef, panes: panesRef.current, normalizePaneSplitsForPanes, paneSplitsEqual,
-    setPaneSplitsState: controller.setPaneSplitsState, savePaneSplits: controller.savePaneSplits,
-    // Baseline callback invokes this API directly inside a state updater.
-    persistPaneSplits: async (splits: PaneSplitInfo[]) => {
-      const { setPaneSplits } = await import("../src/lib/api");
-      return setPaneSplits(splits);
-    },
-  });
-}
 const key = (key = "ArrowRight", shiftKey = false) => ({ key, shiftKey, preventDefault() {}, stopPropagation() {} });
-const divider = { axis: "horizontal", path: "", index: 0 };
+const divider = { axis: "horizontal", path: "", index: 0 } as const;
 
 test("an older response does not replace a newer optimistic resize", async () => {
   await mount();
@@ -283,7 +249,7 @@ test("a pending GET cannot mutate a newly mounted owner's ref", async () => {
 
 test("App keyboard steps accumulate within one render batch", async () => {
   await mount();
-  const resize = keyboard();
+  const resize = resizeController.resizeTerminalSplitWithKeyboard;
   const renderedSplit = controller.paneSplits[0];
   await act(() => {
     resize(key(), renderedSplit, divider);
@@ -299,7 +265,7 @@ test("App keyboard steps accumulate within one render batch", async () => {
 
 test("App keyboard ignores unrelated keys and no longer existing splits", async () => {
   await mount();
-  const resize = keyboard();
+  const resize = resizeController.resizeTerminalSplitWithKeyboard;
   const renderedSplit = controller.paneSplits[0];
   await act(() => resize(key("Tab"), renderedSplit, divider));
   assert.equal(saves.length, 0);
@@ -312,7 +278,7 @@ test("App keyboard ignores unrelated keys and no longer existing splits", async 
 test("App normalization runs once even if the effect is replayed", async () => {
   await mount();
   panesRef.current = [pane("a")];
-  const normalizeSplits = normalize();
+  const normalizeSplits = () => resizeController.normalizeSplits(panesRef.current);
   await act(() => { normalizeSplits(); normalizeSplits(); });
   assert.equal(saves.length, 1);
   assert.deepEqual(saves[0].splits, []);
@@ -349,7 +315,7 @@ test("a pending response does not replace a newer pointer preview", async () => 
 test("App keyboard reads the latest split and preserves other split identities", async () => {
   await mount();
   panesRef.current = [...panesRef.current, pane("c"), pane("d")];
-  const resize = keyboard();
+  const resize = resizeController.resizeTerminalSplitWithKeyboard;
   const renderedSplit = controller.paneSplits[0];
   const sibling: PaneSplitInfo = { id: "split-cd", paneIds: ["c", "d"], sizes: { c: 0.4, d: 0.6 } };
   await act(() => controller.setPaneSplitsState([...layout(0.6), sibling]));

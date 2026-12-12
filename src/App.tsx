@@ -1,3 +1,16 @@
+import { useTerminalPaneStyles } from "./domains/panes/useTerminalPaneStyles";
+import { useColumnResize } from "./domains/panes/useColumnResize";
+import { useSplitResize } from "./domains/panes/useSplitResize";
+import {
+  LEFT_SIDEBAR_MIN_WIDTH,
+  TERMINAL_MIN_WIDTH,
+  TURN_PANE_MIN_WIDTH,
+  TURN_PANE_DEFAULT_WIDTH,
+  TERMINAL_SPLIT_MIN_HEIGHT,
+  TERMINAL_SPLIT_MIN_WIDTH,
+  TERMINAL_SPLIT_GUTTER_PX,
+  splitRectStyle,
+} from "./domains/panes/geometry";
 import { useSidebarDrag } from "./domains/sidebar/useSidebarDrag";
 import { useTurnQueues } from "./domains/composer/useTurnQueues";
 import { useComposerDrafts } from "./domains/composer/useComposerDrafts";
@@ -379,16 +392,11 @@ import {
   paneSplitForPane,
   paneSplitIsNested,
   paneSplitLayout,
-  paneSplitsEqual,
   rememberActiveSplitPane,
   reservedTerminalStageWidth,
-  resizeSplitNodeFractions,
   setPaneSplitFlagEnabled,
   splitAxisForPane,
   splitBranchChildCountForPane,
-  splitBranchContentExtent,
-  splitBranchOffsets,
-  splitBranchSpanRect,
   splitCalc,
   splitFractions,
   splitRectOffsets,
@@ -398,7 +406,7 @@ import {
   togglePaneSplitAxis,
   transcriptStripDividers,
 } from "./lib/paneSplits";
-import type { SplitDivider, SplitRect } from "./lib/paneSplits";
+import type { SplitRect } from "./lib/paneSplits";
 import {
   activeSidebarScrollRegion,
   sidebarScrollRegionsForMode,
@@ -491,7 +499,6 @@ import {
   browserOpenPreviewExternal,
   browserRevealLocalPath,
   researchFileAction,
-  claimNativeTerminalPointerForWebDrag,
   claimNativeTerminalPointerForWebOverlay,
   clearAgentWorkingStatus,
   closeWorktreePane,
@@ -626,8 +633,6 @@ import type { MenuBarSnapshot, MenuBarStatusTone } from "./lib/api";
 
 const LEFT_SIDEBAR_DEFAULT_WIDTH = 268;
 
-const LEFT_SIDEBAR_MIN_WIDTH = 160;
-const LEFT_SIDEBAR_MAX_WIDTH = 420;
 type ResearchViewedAckOptions = {
   /** A real exposure edge (selection, focus, composer close) should check the
    * backend even when the current sidebar snapshot carries no attention bit. */
@@ -685,24 +690,6 @@ function NativeResizeHandle({
       className={className}
     />
   );
-}
-
-function claimResizePointer(event: ReactPointerEvent<HTMLDivElement>): () => void {
-  const handle = event.currentTarget;
-  const pointerId = event.pointerId;
-  handle.setPointerCapture(pointerId);
-  const releaseNativePointer = claimNativeTerminalPointerForWebDrag();
-  let released = false;
-  return () => {
-    if (released) {
-      return;
-    }
-    released = true;
-    if (handle.hasPointerCapture(pointerId)) {
-      handle.releasePointerCapture(pointerId);
-    }
-    releaseNativePointer();
-  };
 }
 
 function TerminalSplitResizer({
@@ -824,15 +811,8 @@ const BROWSER_OVERLAY_LEFT_MARGIN = 64;
 const EXPAND_TOGGLE_SHORTCUT_LABEL = "⌘⇧E / Ctrl+Shift+E";
 const LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL = "⇧⌘G";
 const RIGHT_BAR_TOGGLE_SHORTCUT_LABEL = "⇧⌘L";
-const TERMINAL_MIN_WIDTH = 380;
-const TURN_PANE_MIN_WIDTH = 300;
-const TURN_PANE_DEFAULT_WIDTH = 420;
-const TURN_PANE_MAX_WIDTH = 720;
 const TERMINAL_HORIZONTAL_PADDING = 10;
 const TERMINAL_VERTICAL_PADDING = 20;
-const TERMINAL_SPLIT_MIN_HEIGHT = 140;
-const TERMINAL_SPLIT_MIN_WIDTH = 200;
-const TERMINAL_SPLIT_GUTTER_PX = 8;
 // Hit slop grown around the gutter on both sides, so a press that lands a
 // couple of pixels inside a neighbouring terminal still grabs the divider.
 // Kept in sync with `.terminal-split-resizer::after` in terminal.css.
@@ -1047,15 +1027,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const browserEscapeDispatcherRef = useRef<() => "exclusive" | "theme" | null>(
     () => null,
   );
-  const terminalSplitResizeRef = useRef<{
-    splitId: string;
-    path: string;
-    index: number;
-    startClient: number;
-    /** Pixels the resized branch shares among its children, gutters excluded. */
-    stageExtent: number;
-    startSplit: PaneSplitInfo;
-  } | null>(null);
   // Debounced "user is typing" hold per agent: while active the backend won't
   // auto-drain that agent's queue. Holds the agent id + the pending release timer.
   const agentTypingRef = useRef<{ agentId: string; timer: number } | null>(null);
@@ -2018,16 +1989,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // layout keeps following the pointer while the native frames stay committed
   // at their pre-drag size until pointerup/pointercancel.
   const [terminalGeometryResizing, setTerminalGeometryResizing] = useState(false);
-  // A split drag additionally keeps the committed divider position so the
-  // mismatched band between it and the live divider can be veiled.
-  const [terminalSplitResizeMask, setTerminalSplitResizeMask] = useState<{
-    splitId: string;
-    /** Path of the branch being resized, so a nested divider is identified
-     * uniquely — a flat index would collide across branches. */
-    path: string;
-    index: number;
-    startOffset: number;
-  } | null>(null);
   const {
     artifactUndo, artifactTrayUiByWorkspace, hideOpenArtifactTray, handleArtifactEvent,
     removeArtifact, undoArtifactRemove, clearGroupArtifacts, openArtifactExternally,
@@ -3850,6 +3811,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     terminalSplitDropAxis, applyDropTarget, applyGroupDropTarget,
   });
 
+  const {
+    terminalSplitResizeMask, terminalSplitResizeMaskStyle, terminalSplitResizeMaskIsColumn,
+    startTerminalSplitResize, resizeTerminalSplitWithKeyboard, normalizeSplits,
+  } = useSplitResize({
+    mainStageRef, paneSplitsRef, setPaneSplitsState, savePaneSplits,
+    setTerminalGeometryResizing, activePaneSplit, activeSplitLayout,
+  });
+
   // This is the shared hard-input policy for every visible native surface and
   // for the logical owner calculation below. Keeping it single-sourced avoids
   // a modal disabling pointer claims while the owner coordinator still grants
@@ -4704,34 +4673,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     void acknowledgeAgentStatuses(agentsForSplitStatusGroup(paneId), false, checkBackend);
   }
 
-  function maxTurnPaneWidth() {
-    const appWidth = appRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-    const available = Math.floor(appWidth - effectiveSidebarWidth - TERMINAL_MIN_WIDTH);
-    return Math.max(TURN_PANE_MIN_WIDTH, Math.min(TURN_PANE_MAX_WIDTH, available));
-  }
-
-  function clampTurnPaneWidth(width: number) {
-    return clamp(width, TURN_PANE_MIN_WIDTH, maxTurnPaneWidth());
-  }
-
-  // The sidebar may grow until the terminal stage would fall below its minimum
-  // (with the turn pane's current width reserved), capped by a comfortable
-  // absolute maximum. Column splits reserve 200px per pane plus gutters.
-  function maxSidebarWidth() {
-    const appWidth = appRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-    const reservedTurnPane = rightPane.reservedWidth;
-    const available = Math.floor(
-      appWidth - reservedTerminalStageMinWidth - reservedTurnPane,
-    );
-    return Math.max(LEFT_SIDEBAR_MIN_WIDTH, Math.min(LEFT_SIDEBAR_MAX_WIDTH, available));
-  }
-
-  function clampSidebarWidth(width: number) {
-    // Keep the sidebar boundary on a whole CSS pixel so its 1px separator
-    // cannot be antialiased across two adjacent pixel columns.
-    return Math.round(clamp(width, LEFT_SIDEBAR_MIN_WIDTH, maxSidebarWidth()));
-  }
-
+  const {
+    maxTurnPaneWidth, clampTurnPaneWidth, maxSidebarWidth, startTurnPaneResize,
+    resizeTurnPaneWithKeyboard, startSidebarResize, resizeSidebarWithKeyboard,
+  } = useColumnResize({
+    appRef, turnPaneWidth, setTurnPaneWidth, sidebarWidth, setSidebarWidth,
+    effectiveSidebarWidth, setTerminalGeometryResizing, reservedTerminalStageMinWidth,
+    rightPane,
+  });
   function estimateInitialPaneSize(willShowTurnPane: boolean): InitialPaneSize {
     const stageRect = mainStageRef.current?.getBoundingClientRect();
     const appWidth = appRef.current?.getBoundingClientRect().width;
@@ -4809,10 +4758,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     ? dockedTurnPaneSurfaces.map((surface) => surface.pane.id).join("\n")
     : "";
 
-  function splitRectStyle(rect: SplitRect): CSSProperties {
-    return { ...splitRectOffsets(rect), right: "auto", bottom: "auto" };
-  }
-
   // The rectangle a visible pane occupies on the stage. With no split there is
   // one pane filling it, which is what drag-to-split targets before any split
   // exists.
@@ -4823,50 +4768,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return visibleTerminalPaneIds[0] === paneId ? fullStageSplitRect() : null;
   }
 
-  // Per-pane split styles with stable identities: TerminalPane receives the
-  // style as a prop and lists it in its native layout-sync effect deps, so a
-  // fresh object every render would defeat its memo and re-issue a layout FFI
-  // call per visible pane on every unrelated App re-render.
-  const terminalPaneStyleByPaneId = useMemo(() => {
-    const styles = new Map<string, CSSProperties>();
-    if (!activePaneSplit || !activeSplitLayout) {
-      return styles;
-    }
-    const reservedInlineTurnPaneIds = new Set(
-      reservedInlineTurnPaneKey ? reservedInlineTurnPaneKey.split("\n") : [],
-    );
-    const reservedDockedTurnPaneIds = new Set(
-      reservedDockedTurnPaneKey ? reservedDockedTurnPaneKey.split("\n") : [],
-    );
-    activePaneSplit.paneIds.forEach((paneId) => {
-      const rect = activeSplitLayout.panes.get(paneId);
-      if (!rect) {
-        return;
-      }
-      const style = splitRectStyle(rect);
-      if (reservedInlineTurnPaneIds.has(paneId) || reservedDockedTurnPaneIds.has(paneId)) {
-        // Both sets contain only panes that span the stage width: a flat
-        // top/bottom stack, or a full-width leaf of a nested split. Inset
-        // just that terminal. Keep the inset while the transcript is
-        // expanded: the overlay covers the stage, so the strip is invisible,
-        // and holding terminal geometry constant means expand/collapse never
-        // resizes the PTY. A resize would SIGWINCH full-screen TUIs (Claude
-        // Code clears and re-lays-out on every resize), losing their scroll
-        // position. Column panes are absent from both sets; giving them
-        // width:auto and a stage-right edge would stretch them over their
-        // siblings.
-        style.width = "auto";
-        style.right = "var(--inline-turn-pane-width)";
-      }
-      styles.set(paneId, style);
-    });
-    return styles;
-  }, [activePaneSplit, activeSplitLayout, reservedInlineTurnPaneKey, reservedDockedTurnPaneKey]);
-
-  function terminalPaneStyle(paneId: string): CSSProperties | undefined {
-    return terminalPaneStyleByPaneId.get(paneId);
-  }
-
+  const {
+    terminalPaneStyle,
+  } = useTerminalPaneStyles({
+    activePaneSplit, activeSplitLayout, reservedInlineTurnPaneKey, reservedDockedTurnPaneKey,
+  });
   /** Axis a drop on this pane would split along: whatever its own branch uses. */
   function terminalSplitDropAxis(paneId: string): PaneSplitAxis {
     if (!activePaneSplit) {
@@ -4929,153 +4835,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     };
   }
 
-  // Veils the region the divider has swept, in the branch's own coordinates.
-  // Node-local offsets are plain comparable numbers; the composed
-  // fraction/pixel pairs are not, because the pixel term moves opposite to the
-  // fraction term as gutters are redistributed.
-  const terminalSplitResizeMaskStyle = (() => {
-    const mask = terminalSplitResizeMask;
-    if (!mask || !activeSplitLayout || activePaneSplit?.id !== mask.splitId) {
-      return undefined;
-    }
-    const branch = activeSplitLayout.branches.get(mask.path);
-    if (!branch) {
-      return undefined;
-    }
-    const currentOffset = splitBranchOffsets(branch)[mask.index + 1];
-    if (
-      currentOffset === undefined ||
-      Math.abs(currentOffset - mask.startOffset) < Number.EPSILON
-    ) {
-      return undefined;
-    }
-    return splitRectStyle(
-      splitBranchSpanRect(
-        branch,
-        Math.min(currentOffset, mask.startOffset),
-        Math.abs(currentOffset - mask.startOffset),
-        mask.index,
-        TERMINAL_SPLIT_GUTTER_PX,
-      ),
-    );
-  })();
-
-  const terminalSplitResizeMaskIsColumn =
-    terminalSplitResizeMask &&
-    activeSplitLayout?.branches.get(terminalSplitResizeMask.path)?.axis === "horizontal";
-
-  function startTerminalSplitResize(
-    event: ReactPointerEvent<HTMLDivElement>,
-    split: PaneSplitInfo,
-    divider: SplitDivider,
-  ) {
-    event.preventDefault();
-    event.stopPropagation();
-    const branch = activeSplitLayout?.branches.get(divider.path);
-    const stageRect = mainStageRef.current?.getBoundingClientRect();
-    if (!branch || !stageRect) {
-      return;
-    }
-    const horizontal = divider.axis === "horizontal";
-    const minExtent = horizontal ? TERMINAL_SPLIT_MIN_WIDTH : TERMINAL_SPLIT_MIN_HEIGHT;
-    const stage = { width: stageRect.width, height: stageRect.height };
-    // Drag deltas are fractions of the branch's own content, not the stage, so a
-    // nested divider tracks the pointer at its own scale.
-    const contentExtent = splitBranchContentExtent(branch, stage, TERMINAL_SPLIT_GUTTER_PX);
-    if (contentExtent < minExtent * branch.fractions.length || contentExtent <= 0) {
-      return;
-    }
-
-    const releasePointer = claimResizePointer(event);
-    let latestSplit = split;
-    const startOffset = splitBranchOffsets(branch)[divider.index + 1];
-    // Hold the resize cursor and suppress selection for the whole gesture, as
-    // the sidebar and turn-pane drags do. Without it the cursor reverts to the
-    // terminal I-beam the moment the pointer leaves the 8px gutter and WebKit
-    // starts selecting stage content behind the drag.
-    const previousCursor = document.body.style.cursor;
-    const previousUserSelect = document.body.style.userSelect;
-    document.body.style.cursor = horizontal ? "col-resize" : "row-resize";
-    document.body.style.userSelect = "none";
-    setTerminalGeometryResizing(true);
-    setTerminalSplitResizeMask({
-      splitId: split.id,
-      path: divider.path,
-      index: divider.index,
-      startOffset,
-    });
-    terminalSplitResizeRef.current = {
-      splitId: split.id,
-      path: divider.path,
-      index: divider.index,
-      startClient: horizontal ? event.clientX : event.clientY,
-      stageExtent: contentExtent,
-      startSplit: split,
-    };
-
-    const handlePointerMove = (pointerEvent: PointerEvent) => {
-      const drag = terminalSplitResizeRef.current;
-      if (!drag || drag.splitId !== split.id) {
-        return;
-      }
-      const client = horizontal ? pointerEvent.clientX : pointerEvent.clientY;
-      latestSplit = resizeSplitNodeFractions(
-        drag.startSplit,
-        drag.path,
-        drag.index,
-        (client - drag.startClient) / drag.stageExtent,
-      );
-      setPaneSplitsState(
-        paneSplitsRef.current.map((candidate) =>
-          candidate.id === latestSplit.id ? latestSplit : candidate,
-        ),
-      );
-    };
-
-    const finishResize = () => {
-      window.removeEventListener("pointermove", handlePointerMove, true);
-      window.removeEventListener("pointerup", finishResize, true);
-      window.removeEventListener("pointercancel", finishResize, true);
-      document.body.style.cursor = previousCursor;
-      document.body.style.userSelect = previousUserSelect;
-      releasePointer();
-      terminalSplitResizeRef.current = null;
-      setTerminalGeometryResizing(false);
-      setTerminalSplitResizeMask(null);
-      savePaneSplits(
-        paneSplitsRef.current.map((candidate) =>
-          candidate.id === latestSplit.id ? latestSplit : candidate,
-        ),
-      );
-    };
-
-    window.addEventListener("pointermove", handlePointerMove, true);
-    window.addEventListener("pointerup", finishResize, true);
-    window.addEventListener("pointercancel", finishResize, true);
-  }
-
-  function resizeTerminalSplitWithKeyboard(
-    event: ReactKeyboardEvent<HTMLDivElement>,
-    split: PaneSplitInfo,
-    divider: SplitDivider,
-  ) {
-    const horizontal = divider.axis === "horizontal";
-    const backward = horizontal ? "ArrowLeft" : "ArrowUp";
-    const forward = horizontal ? "ArrowRight" : "ArrowDown";
-    if (event.key !== backward && event.key !== forward) {
-      return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    const step = event.shiftKey ? 0.08 : 0.03;
-    const delta = event.key === forward ? step : -step;
-    const currentSplit = paneSplitsRef.current.find((candidate) => candidate.id === split.id);
-    if (!currentSplit) return;
-    const resized = resizeSplitNodeFractions(currentSplit, divider.path, divider.index, delta);
-    savePaneSplits(
-      paneSplitsRef.current.map((candidate) => (candidate.id === resized.id ? resized : candidate)),
-    );
-  }
 
   const contextMenuPane = paneContextMenu
     ? panes.find((pane) => pane.id === paneContextMenu.paneId)
@@ -5749,12 +5508,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, [attachPaneWithRetry, hydrateShellAgentJobs]);
 
   useEffect(() => {
-    const current = paneSplitsRef.current;
-    const normalized = normalizePaneSplitsForPanes(current, panes);
-    if (paneSplitsEqual(current, normalized)) return;
-    // Persistence is a side effect, so keep it outside a React state updater.
-    // Use the same ordering as user-initiated saves; normalization stays silent.
-    savePaneSplits(normalized, panes, { reportErrors: false });
+    normalizeSplits(panes);
   }, [panes]);
 
   // Stable per-pane ref callbacks. An inline `ref={(h) => ...}` is a new function
@@ -10632,119 +10386,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       .then((library) => setPaletteSavedPrompts(library.prompts))
       .catch(() => setPaletteSavedPrompts([]));
   }, [commandPaletteOpen, activePane, groupById]);
-
-  useEffect(() => {
-    if (!hasVisibleRightBar && !dockedTranscriptReserved) {
-      return;
-    }
-
-    const handleResize = () => {
-      setTurnPaneWidth((current) => clampTurnPaneWidth(current));
-    };
-
-    handleResize();
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, [hasVisibleRightBar, dockedTranscriptReserved]);
-
-  // Keep the sidebar within bounds as the window resizes or the turn pane claims
-  // space (deps refresh the clamp's view of available width).
-  useEffect(() => {
-    const handleResize = () => {
-      setSidebarWidth((current) => clampSidebarWidth(current));
-    };
-
-    handleResize();
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, [hasVisibleRightBar, dockedTranscriptReserved, turnPaneWidth, reservedTerminalStageMinWidth]);
-
-
-  function startTurnPaneResize(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    const releasePointer = claimResizePointer(event);
-    const startX = event.clientX;
-    const startWidth = turnPaneWidth;
-    const previousCursor = document.body.style.cursor;
-    const previousUserSelect = document.body.style.userSelect;
-
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    setTerminalGeometryResizing(true);
-
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      const nextWidth = startWidth + startX - moveEvent.clientX;
-      setTurnPaneWidth(clampTurnPaneWidth(nextWidth));
-    };
-    const stopResize = () => {
-      document.body.style.cursor = previousCursor;
-      document.body.style.userSelect = previousUserSelect;
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", stopResize);
-      window.removeEventListener("pointercancel", stopResize);
-      releasePointer();
-      setTerminalGeometryResizing(false);
-    };
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", stopResize);
-    window.addEventListener("pointercancel", stopResize);
-  }
-
-  function resizeTurnPaneWithKeyboard(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
-      return;
-    }
-
-    event.preventDefault();
-    const step = event.shiftKey ? 40 : 16;
-    setTurnPaneWidth((current) =>
-      clampTurnPaneWidth(current + (event.key === "ArrowLeft" ? step : -step)),
-    );
-  }
-
-  function startSidebarResize(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    const releasePointer = claimResizePointer(event);
-    const startX = event.clientX;
-    const startWidth = sidebarWidth;
-    const previousCursor = document.body.style.cursor;
-    const previousUserSelect = document.body.style.userSelect;
-
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    setTerminalGeometryResizing(true);
-
-    const handlePointerMove = (moveEvent: PointerEvent) => {
-      const nextWidth = startWidth + moveEvent.clientX - startX;
-      setSidebarWidth(clampSidebarWidth(nextWidth));
-    };
-    const stopResize = () => {
-      document.body.style.cursor = previousCursor;
-      document.body.style.userSelect = previousUserSelect;
-      window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerup", stopResize);
-      window.removeEventListener("pointercancel", stopResize);
-      releasePointer();
-      setTerminalGeometryResizing(false);
-    };
-
-    window.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerup", stopResize);
-    window.addEventListener("pointercancel", stopResize);
-  }
-
-  function resizeSidebarWithKeyboard(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
-      return;
-    }
-
-    event.preventDefault();
-    const step = event.shiftKey ? 40 : 16;
-    setSidebarWidth((current) =>
-      clampSidebarWidth(current + (event.key === "ArrowRight" ? step : -step)),
-    );
-  }
 
   function openGroupMenu(event: ReactMouseEvent, group: GroupInfo) {
     event.preventDefault();
