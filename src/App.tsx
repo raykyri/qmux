@@ -1,3 +1,5 @@
+import { useResearchNavigation } from "./domains/research/useResearchNavigation";
+import { ACTIVE_RESEARCH_TREE_KEY, ACTIVE_RESEARCH_PANE_KEY, useResearchSelection } from "./domains/research/useResearchSelection";
 import { useWorkspaceFolders } from "./domains/research/useWorkspaceFolders";
 import { RESEARCH_FOLDER_SCOPE_KEY, useResearchFolders } from "./domains/research/useResearchFolders";
 import { useTerminalPaneStyles } from "./domains/panes/useTerminalPaneStyles";
@@ -214,7 +216,6 @@ import {
 } from "./lib/sideBranches";
 import type { LinkActions } from "./components/TranscriptMarkdown";
 import RecoveredQueuePanel from "./components/RecoveredQueuePanel";
-import type { ResearchVisibilityFilter } from "./components/research/ResearchSidebarSection";
 import ResearchFeed from "./components/research/ResearchFeed";
 import ResearchFolderSwitcher from "./components/research/ResearchFolderSwitcher";
 import { ResearchTitlebarSlotsProvider } from "./components/research/ResearchTitlebarSlots";
@@ -413,22 +414,11 @@ import {
   transcriptFileTarget,
   terminalLinkTarget,
 } from "./lib/links";
-import {
-  canGoWorkspaceBack,
-  canGoWorkspaceForward,
-  initResearchWorkspaceHistory,
-  pruneResearchWorkspaceHistory,
-  pushResearchWorkspaceHistory,
-  researchWorkspaceHistoryBack,
-  researchWorkspaceHistoryForward,
-  type ResearchWorkspaceVisit,
-} from "./lib/researchHistory";
+import { canGoWorkspaceBack, canGoWorkspaceForward } from "./lib/researchHistory";
 import {
   isResearchTreeSelectionChange,
   pruneResearchNavigation,
   pruneResearchNavigationNodes,
-  researchNavigationStore,
-  saveResearchNavigation,
 } from "./lib/researchNavigation";
 import {
   mergeRecentActivityItems,
@@ -601,7 +591,6 @@ import type {
   QmuxEvent,
   QueuedTurn,
   RecentActivityCursor,
-  RecentResearchQuery,
   ResearchHighlightAnchor,
   ResearchNode,
   ResearchTreeDetail,
@@ -633,10 +622,6 @@ type ResearchViewedAckOptions = {
 // Legacy sentinel once used as the selected tab for the Home page. Kept so a
 // persisted last-tab id from an older build is ignored instead of restored.
 const HOME_TAB_ID = "__home__";
-const ACTIVE_RESEARCH_TREE_KEY = "qmux.active-research-tree.v1";
-const RESEARCH_VISIBILITY_FILTER_KEY = "qmux.research-visibility-filter.v1";
-const LEGACY_SHOW_ARCHIVED_RESEARCH_KEY = "qmux.show-archived-research.v1";
-const ACTIVE_RESEARCH_PANE_KEY = "qmux.active-research-pane.v1";
 // How long after the user's last keystroke we keep holding the queue before letting a
 // finished turn auto-send the next queued message.
 const INPUT_DEQUEUE_HOLD_MS = 1500;
@@ -1248,9 +1233,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [activePaneId, setActivePaneIdState] = useState<string | null>(null);
   const activePaneIdRef = useRef(activePaneId);
   activePaneIdRef.current = activePaneId;
-  const [activeResearchTreeId, setActiveResearchTreeId] = useState<string | null>(null);
-  const activeResearchTreeIdRef = useRef(activeResearchTreeId);
-  const researchDetailRequestSeqRef = useRef(0);
+  const researchSelection = useResearchSelection();
+  const {
+    activeResearchTreeId, setActiveResearchTreeId, activeResearchTreeIdRef,
+    researchDetailRequestSeqRef, activeResearchPaneId, setActiveResearchPaneId,
+    activeResearchPaneIdRef, researchMultiSelectIds, setResearchMultiSelectIds,
+    researchVisibilityFilter, activeResearchDetail,
+    setActiveResearchDetail, activeResearchDetailRef, activeResearchDetailError,
+    setActiveResearchDetailError,
+  } = researchSelection;
   const researchNavRefreshSeqRef = useRef(0);
   const researchNavRefreshInFlightRef = useRef(0);
   const recentActivityPageRequestSeqRef = useRef(0);
@@ -1260,12 +1251,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const markVisibleResearchTreeViewedRef = useRef<
     (treeId: string, options?: ResearchViewedAckOptions) => Promise<void>
   >(async () => undefined);
-  activeResearchTreeIdRef.current = activeResearchTreeId;
-  const [activeResearchPaneId, setActiveResearchPaneId] = useState<string | null>(() =>
-    localStorage.getItem(ACTIVE_RESEARCH_PANE_KEY),
-  );
-  const activeResearchPaneIdRef = useRef(activeResearchPaneId);
-  activeResearchPaneIdRef.current = activeResearchPaneId;
   const [researchTrees, setResearchTrees] = useState<ResearchTreeSummary[]>([]);
   const [archivedResearchTrees, setArchivedResearchTrees] = useState<ResearchTreeSummary[]>([]);
   const [recentActivityItems, setRecentActivityItems] = useState<RecentActivityItem[]>([]);
@@ -1276,9 +1261,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [loadingOlderActivity, setLoadingOlderActivity] = useState(false);
   const loadingOlderActivityRef = useRef(false);
   const [olderActivityError, setOlderActivityError] = useState<string | null>(null);
-  // Sidebar multi-selection (shift/meta click). Pruned against the scoped
-  // active list where it is consumed, so stale ids drop out on their own.
-  const [researchMultiSelectIds, setResearchMultiSelectIds] = useState<string[]>([]);
   const {
     researchFolderState, newResearchFolderRequest, setNewResearchFolderRequest,
     researchFolderScope, changeResearchFolderScope, confirmResearchFolderCreation,
@@ -1293,13 +1275,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     recentActivityHeadRequestSeqRef, recentActivityItems, setRecentActivityItems,
     recentActivityItemsRef,
   });
-  const [researchWorkspaceHistory, setResearchWorkspaceHistory] = useState(() =>
-    initResearchWorkspaceHistory(
-      journalOpen
-        ? { kind: "journal" }
-        : { kind: "feed" },
-    ),
-  );
   const [researchFeedSearch, setResearchFeedSearch] = useState("");
   // Titlebar hosts for the research page header (see ResearchTitlebarSlots).
   const [researchTitlebarLeftSlot, setResearchTitlebarLeftSlot] =
@@ -1345,22 +1320,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     window.addEventListener("keydown", handleSlashSearch);
     return () => window.removeEventListener("keydown", handleSlashSearch);
   }, []);
-  const researchWorkspaceHistoryRef = useRef(researchWorkspaceHistory);
-  researchWorkspaceHistoryRef.current = researchWorkspaceHistory;
-  const [researchVisibilityFilter, setResearchVisibilityFilter] =
-    useState<ResearchVisibilityFilter>(() => {
-      const stored = localStorage.getItem(RESEARCH_VISIBILITY_FILTER_KEY);
-      if (stored === "active" || stored === "archived" || stored === "all") {
-        return stored;
-      }
-      return localStorage.getItem(LEGACY_SHOW_ARCHIVED_RESEARCH_KEY) === "true"
-        ? "all"
-        : "active";
-    });
-  const changeResearchVisibilityFilter = useCallback((filter: ResearchVisibilityFilter) => {
-    setResearchVisibilityFilter(filter);
-    localStorage.setItem(RESEARCH_VISIBILITY_FILTER_KEY, filter);
-  }, []);
   // Read by mark-viewed acknowledgment (a stable callback) to decide whether
   // any attention badge was actually lit without threading the lists through
   // its dependencies.
@@ -1369,9 +1328,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   researchTreesRef.current = researchTrees;
   archivedResearchTreesRef.current = archivedResearchTrees;
   const [researchActivity, setResearchActivity] = useState<ResearchNode[]>([]);
-  const [activeResearchDetail, setActiveResearchDetail] = useState<ResearchTreeDetail | null>(null);
-  const activeResearchDetailRef = useRef(activeResearchDetail);
-  activeResearchDetailRef.current = activeResearchDetail;
   // Full-node events are authoritative and arrive more often than React
   // commits. Keep a synchronous cache so several events in one 16 ms batch
   // can compute lifecycle deltas in arrival order rather than all reading the
@@ -1383,10 +1339,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   for (const node of activeResearchDetail?.nodes ?? []) {
     researchNodeEventCacheRef.current.set(node.id, node);
   }
-  // Why activeResearchDetail is null after a failed tree fetch. Without it the
-  // document shows an unexplained spinner forever: the content effect can't
-  // run (no detail-derived node id), so no in-document retry can recover.
-  const [activeResearchDetailError, setActiveResearchDetailError] = useState<string | null>(null);
   const [sidebarMode, setSidebarModeState] = useState<SidebarMode>(() =>
     parseSidebarMode(localStorage.getItem(SIDEBAR_MODE_STORAGE_KEY)),
   );
@@ -5075,16 +5027,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               activeResearchTreeIdRef.current = restoredTreeId;
               setActiveResearchTreeId(restoredTreeId);
               localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, restoredTreeId);
-              setResearchWorkspaceHistory((current) => {
-                const seeded =
-                  current.index < 0 ? initResearchWorkspaceHistory({ kind: "feed" }) : current;
-                const next = pushResearchWorkspaceHistory(seeded, {
-                  kind: "document",
-                  treeId: restoredTreeId,
-                });
-                researchWorkspaceHistoryRef.current = next;
-                return next;
-              });
+              recordResearchDocument(restoredTreeId);
               setActiveResearchDetail((current) =>
                 reconcileResearchTreeDetail(current, detail),
               );
@@ -5790,101 +5733,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       void markVisibleResearchTreeViewed(treeId, { force: true }).catch(() => undefined);
     }
   }, [markVisibleResearchTreeViewed, newDocumentOpen]);
-  const selectResearchTree = useCallback(async (treeId: string) => {
-    const requestSeq = researchDetailRequestSeqRef.current + 1;
-    researchDetailRequestSeqRef.current = requestSeq;
-    dismissPristineNewDocumentComposer();
-    setSidebarMode("research");
-    setActiveSurface("research");
-    setJournalOpen(false);
-    // A single selection always dissolves a sidebar multi-selection; leaving
-    // it standing would keep the placeholder covering the opened document.
-    setResearchMultiSelectIds([]);
-    activeResearchPaneIdRef.current = null;
-    setActiveResearchPaneId(null);
-    localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
-    activeResearchTreeIdRef.current = treeId;
-    setActiveResearchTreeId(treeId);
-    localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, treeId);
-    // Keep the current document visible while refreshing a repeated selection.
-    setActiveResearchDetail((current) => current?.tree.id === treeId ? current : null);
-    setActiveResearchDetailError(null);
-    try {
-      const detail = await getResearchTree(treeId);
-      if (
-        researchDetailRequestSeqRef.current === requestSeq &&
-        activeResearchTreeIdRef.current === treeId
-      ) {
-        setActiveResearchDetail((current) =>
-          reconcileResearchTreeDetail(current, detail),
-        );
-        // Selection can arrive from outside the scoped sidebar (archive
-        // restore, a remembered tree on mode switch). Follow it with the
-        // folder scope, or the document would show a tree the sidebar
-        // doesn't list — with nothing highlighted anywhere.
-        if (researchScopeRef.current !== detail.tree.workspaceId) {
-          changeResearchFolderScope(detail.tree.workspaceId);
-        }
-        void markVisibleResearchTreeViewed(treeId, { force: true }).catch(() => undefined);
-      }
-    } catch (err) {
-      // Surfaced inside the document (with a working Retry) rather than as a
-      // global banner: without detail the document has no node to load, so
-      // the error and its recovery belong where the user is looking.
-      if (
-        researchDetailRequestSeqRef.current === requestSeq &&
-        activeResearchTreeIdRef.current === treeId
-      ) {
-        setActiveResearchDetail(null);
-        setActiveResearchDetailError(err instanceof Error ? err.message : String(err));
-      }
-    }
-  }, [
-    changeResearchFolderScope,
-    dismissPristineNewDocumentComposer,
+  const {
+    researchWorkspaceHistory, recordResearchDocument, pruneResearchVisits, selectResearchTree,
+    recordResearchWorkspaceVisit, navigateToResearchDocument, openRecentResearchQuery,
+    retryActiveResearchDetail, focusResearchHome, openJournal, goResearchWorkspaceBack,
+    goResearchWorkspaceForward,
+  } = useResearchNavigation({
+    researchSelection, journalOpen, journalOpenRef, setJournalOpen, archivedResearchTreesRef,
+    changeResearchFolderScope, sidebarModeRef, activeSurfaceRef, setActiveSurface,
+    setSidebarMode, newDocumentOpenRef, dismissPristineNewDocumentComposer, researchScopeRef,
     markVisibleResearchTreeViewed,
-    setJournalOpen,
-    setSidebarMode,
-  ]);
-  const recordResearchWorkspaceVisit = useCallback((visit: ResearchWorkspaceVisit) => {
-    setResearchWorkspaceHistory((current) => {
-      const next = pushResearchWorkspaceHistory(current, visit);
-      researchWorkspaceHistoryRef.current = next;
-      return next;
-    });
-  }, []);
-  const navigateToResearchDocument = useCallback(
-    (treeId: string) => {
-      setResearchWorkspaceHistory((current) => {
-        const seeded =
-          current.index < 0
-            ? initResearchWorkspaceHistory({ kind: "feed" })
-            : current;
-        const next = pushResearchWorkspaceHistory(seeded, {
-          kind: "document",
-          treeId,
-        });
-        researchWorkspaceHistoryRef.current = next;
-        return next;
-      });
-      void selectResearchTree(treeId);
-    },
-    [selectResearchTree],
-  );
-  const openRecentResearchQuery = useCallback(
-    (query: RecentResearchQuery) => {
-      const navigationStore = researchNavigationStore();
-      const navigation = navigationStore[query.treeId] ?? { scrollByNode: {} };
-      navigation.selectedNodeId = query.nodeId;
-      navigationStore[query.treeId] = navigation;
-      saveResearchNavigation();
-      if (archivedResearchTreesRef.current.some((tree) => tree.id === query.treeId)) {
-        changeResearchVisibilityFilter("all");
-      }
-      navigateToResearchDocument(query.treeId);
-    },
-    [changeResearchVisibilityFilter, navigateToResearchDocument],
-  );
+  });
   const loadOlderActivity = useCallback(() => {
     if (!recentActivityCursor || loadingOlderActivityRef.current) return;
     const requestSeq = recentActivityPageRequestSeqRef.current + 1;
@@ -5915,152 +5774,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         }
       });
   }, [recentActivityCursor]);
-  const retryActiveResearchDetail = useCallback(() => {
-    const treeId = activeResearchTreeIdRef.current;
-    if (treeId) {
-      void selectResearchTree(treeId);
-    }
-  }, [selectResearchTree]);
-  const focusResearchHome = useCallback(() => {
-    // Invalidate a tree request that may still be landing while Home is
-    // selected; otherwise its detail can repaint behind the launcher.
-    researchDetailRequestSeqRef.current += 1;
-    dismissPristineNewDocumentComposer();
-    setSidebarMode("research");
-    setActiveSurface("research");
-    setJournalOpen(false);
-    setResearchMultiSelectIds([]);
-    activeResearchPaneIdRef.current = null;
-    setActiveResearchPaneId(null);
-    localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
-    activeResearchTreeIdRef.current = null;
-    setActiveResearchTreeId(null);
-    setActiveResearchDetail(null);
-    setActiveResearchDetailError(null);
-    localStorage.removeItem(ACTIVE_RESEARCH_TREE_KEY);
-  }, [dismissPristineNewDocumentComposer, setActiveSurface, setJournalOpen, setSidebarMode]);
-  // Brings the Journal page forward on the research surface. Tree selection is
-  // left standing (the journal outranks the document in the stage selector),
-  // so closing the journal by picking a tree is a plain selection.
-  const showJournal = useCallback(() => {
-    // The Journal is a peer page of a research document, not an overlay on one:
-    // opening it drops the tree selection the way Home does, so the sidebar
-    // never shows a selected row behind the tab that is actually forward.
-    researchDetailRequestSeqRef.current += 1;
-    dismissPristineNewDocumentComposer();
-    setSidebarMode("research");
-    setActiveSurface("research");
-    setResearchMultiSelectIds([]);
-    activeResearchPaneIdRef.current = null;
-    setActiveResearchPaneId(null);
-    localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
-    activeResearchTreeIdRef.current = null;
-    setActiveResearchTreeId(null);
-    setActiveResearchDetail(null);
-    setActiveResearchDetailError(null);
-    localStorage.removeItem(ACTIVE_RESEARCH_TREE_KEY);
-    setJournalOpen(true);
-  }, [dismissPristineNewDocumentComposer, setActiveSurface, setJournalOpen, setSidebarMode]);
-  const openJournal = useCallback(() => {
-    const treeId = activeResearchTreeIdRef.current;
-    setResearchWorkspaceHistory((current) => {
-      const seeded =
-        current.index < 0 && !treeId
-          ? initResearchWorkspaceHistory({ kind: "feed" })
-          : current;
-      const withDocument = treeId
-        ? pushResearchWorkspaceHistory(seeded, { kind: "document", treeId })
-        : seeded;
-      const next = pushResearchWorkspaceHistory(withDocument, { kind: "journal" });
-      researchWorkspaceHistoryRef.current = next;
-      return next;
-    });
-    showJournal();
-  }, [showJournal]);
-  const applyResearchWorkspaceVisit = useCallback(
-    (visit: ResearchWorkspaceVisit) => {
-      if (visit.kind === "feed") {
-        focusResearchHome();
-        return;
-      }
-      if (visit.kind === "journal") {
-        showJournal();
-        return;
-      }
-      void selectResearchTree(visit.treeId);
-    },
-    [focusResearchHome, selectResearchTree, showJournal],
-  );
-  const goResearchWorkspaceBack = useCallback(() => {
-    const step = researchWorkspaceHistoryBack(researchWorkspaceHistoryRef.current);
-    if (!step) {
-      return;
-    }
-    researchWorkspaceHistoryRef.current = step.history;
-    setResearchWorkspaceHistory(step.history);
-    applyResearchWorkspaceVisit(step.visit);
-  }, [applyResearchWorkspaceVisit]);
-  const goResearchWorkspaceForward = useCallback(() => {
-    const step = researchWorkspaceHistoryForward(researchWorkspaceHistoryRef.current);
-    if (!step) {
-      return;
-    }
-    researchWorkspaceHistoryRef.current = step.history;
-    setResearchWorkspaceHistory(step.history);
-    applyResearchWorkspaceVisit(step.visit);
-  }, [applyResearchWorkspaceVisit]);
-  useEffect(() => {
-    const isOnResearchFeed = () =>
-      sidebarModeRef.current === "research" &&
-      activeSurfaceRef.current === "research" &&
-      activeResearchTreeIdRef.current === null &&
-      !journalOpenRef.current &&
-      !newDocumentOpenRef.current;
-    const hasOpenOverlay = () =>
-      Boolean(
-        document.querySelector(
-          '[role="dialog"], [role="menu"], [role="listbox"], .modal-backdrop, .popover-surface',
-        ),
-      );
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || !isOnResearchFeed() || hasOpenOverlay()) {
-        return;
-      }
-      const editable = isEditableTarget(event.target);
-      const mod = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      const isBack =
-        (mod && !event.altKey && !event.shiftKey && event.code === "BracketLeft") ||
-        (!editable && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.altKey && event.key === "ArrowLeft");
-      const isForward =
-        (mod && !event.altKey && !event.shiftKey && event.code === "BracketRight") ||
-        (!editable && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.altKey && event.key === "ArrowRight");
-      if (isBack) {
-        event.preventDefault();
-        goResearchWorkspaceBack();
-      } else if (isForward) {
-        event.preventDefault();
-        goResearchWorkspaceForward();
-      }
-    };
-    const handleMouseUp = (event: MouseEvent) => {
-      if (!isOnResearchFeed() || hasOpenOverlay()) {
-        return;
-      }
-      if (event.button === 3) {
-        event.preventDefault();
-        goResearchWorkspaceBack();
-      } else if (event.button === 4) {
-        event.preventDefault();
-        goResearchWorkspaceForward();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("mouseup", handleMouseUp);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [goResearchWorkspaceBack, goResearchWorkspaceForward]);
   const changeSidebarMode = useCallback(
     (mode: SidebarMode) => {
       setPaneContextMenu(null);
@@ -6893,14 +6606,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               .map((tree) => tree.id),
           );
           const deletingActive = activeResearchTreeIdRef.current === event.treeId;
-          setResearchWorkspaceHistory((current) => {
-            const pruned = pruneResearchWorkspaceHistory(current, event.treeId);
-            const next = deletingActive
-              ? pushResearchWorkspaceHistory(pruned, { kind: "feed" })
-              : pruned;
-            researchWorkspaceHistoryRef.current = next;
-            return next;
-          });
+          pruneResearchVisits([event.treeId], deletingActive);
           if (deletingActive) {
             if (sidebarModeRef.current === "research") {
               focusResearchHome();
@@ -6918,6 +6624,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [
       removeTreeFromFolders,
+      pruneResearchVisits,
       focusResearchHome,
       scheduleResearchRefresh,
       scheduleResearchNavigationRecovery,
@@ -7013,16 +6720,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       activeResearchTreeIdRef.current = detail.tree.id;
       setActiveResearchTreeId(detail.tree.id);
       localStorage.setItem(ACTIVE_RESEARCH_TREE_KEY, detail.tree.id);
-      setResearchWorkspaceHistory((current) => {
-        const seeded =
-          current.index < 0 ? initResearchWorkspaceHistory({ kind: "feed" }) : current;
-        const next = pushResearchWorkspaceHistory(seeded, {
-          kind: "document",
-          treeId: detail.tree.id,
-        });
-        researchWorkspaceHistoryRef.current = next;
-        return next;
-      });
+      recordResearchDocument(detail.tree.id);
       setActiveResearchDetail((current) =>
         reconcileResearchTreeDetail(current, detail),
       );
@@ -7032,6 +6730,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     },
     [
+      recordResearchDocument,
       changeResearchFolderScope,
       dismissPristineNewDocumentComposer,
       setJournalOpen,
@@ -7220,19 +6919,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       // available when its last member is deleted.
       removeTreeFromFolders(treeId);
       const deletingActive = activeResearchTreeIdRef.current === treeId;
-      setResearchWorkspaceHistory((current) => {
-        const pruned = pruneResearchWorkspaceHistory(current, treeId);
-        const next = deletingActive
-          ? pushResearchWorkspaceHistory(pruned, { kind: "feed" })
-          : pruned;
-        researchWorkspaceHistoryRef.current = next;
-        return next;
-      });
+      pruneResearchVisits([treeId], deletingActive);
       if (deletingActive) {
         focusResearchHome();
       }
     },
-    [removeTreeFromFolders, focusResearchHome],
+    [removeTreeFromFolders, pruneResearchVisits, focusResearchHome],
   );
   const removeResearchTreeFromSidebar = useCallback(
     async (treeId: string) => {
@@ -8382,19 +8074,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       setActiveResearchPaneId(null);
       localStorage.removeItem(ACTIVE_RESEARCH_PANE_KEY);
     }
-    if (detachedTreeIds.size > 0) {
-      setResearchWorkspaceHistory((current) => {
-        let next = current;
-        for (const removedId of detachedTreeIds) {
-          next = pruneResearchWorkspaceHistory(next, removedId);
-        }
-        if (activeTreeWasRemoved) {
-          next = pushResearchWorkspaceHistory(next, { kind: "feed" });
-        }
-        researchWorkspaceHistoryRef.current = next;
-        return next;
-      });
-    }
+    pruneResearchVisits([...detachedTreeIds], activeTreeWasRemoved);
     // Removing a folder while on the Feed keeps the user on the Feed; removing
     // the folder of an open document returns cleanly to the Feed.
     if (activeTreeWasRemoved || (scopeWasRemoved && activeTreeId !== null)) {
