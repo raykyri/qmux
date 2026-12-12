@@ -22,7 +22,7 @@ Object.assign(globalThis, {
 });
 dom.window.HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
 const { createRoot } = await import("react-dom/client");
-const { default: BrowserOverlay } = await import("../src/components/BrowserOverlay");
+const { default: BrowserSurface } = await import("../src/components/BrowserSurface");
 const { hideAllHumanBrowsers } = await import("../src/lib/api");
 const container = document.getElementById("root")!;
 let root = createRoot(container);
@@ -120,13 +120,13 @@ function stalledCreation() {
 }
 
 async function reopenDuringCreation(backend: ReturnType<typeof stalledCreation>) {
-  await act(() => root.render(h(BrowserOverlay, props)));
+  await act(() => root.render(h(BrowserSurface, props)));
   await eventually(backend.isCreating);
   await act(async () => {
     await hideAllHumanBrowsers();
     root.render(null);
   });
-  await act(() => root.render(h(BrowserOverlay, props)));
+  await act(() => root.render(h(BrowserSurface, props)));
   await eventually(() => backend.busyAttempts() >= 5);
 }
 
@@ -156,7 +156,7 @@ test("a newer navigation can recover immediately and cancels the deferred retry"
   await reopenDuringCreation(backend);
   await act(async () => { backend.release(); });
   const url = "https://example.com/new";
-  await act(() => root.render(h(BrowserOverlay, { ...props, url, reloadNonce: 1 })));
+  await act(() => root.render(h(BrowserSurface, { ...props, url, reloadNonce: 1 })));
   await eventually(backend.isVisible);
   assert.equal(backend.shownUrl(), url);
   const shows = backend.shows();
@@ -180,7 +180,7 @@ test("protected previews use an isolated native child and preserve preview font 
   const token = "a".repeat(64);
   const url = `http://${token.slice(0, 32)}.localhost:8123/${token}/tmp/report.html`;
   const scroll = { url, x: 0, y: 120 };
-  await act(() => root.render(h(BrowserOverlay, { ...props, url, sandbox: true, bodyFontId: "inter", initialPreviewScroll: scroll })));
+  await act(() => root.render(h(BrowserSurface, { ...props, url, sandbox: true, bodyFontId: "inter", initialPreviewScroll: scroll })));
   await eventually(() => requests.some(request => request.visible));
   assert.equal(container.querySelector("iframe"), null);
   assert.ok(container.querySelector(".browser-overlay-native-slot"));
@@ -192,7 +192,7 @@ test("protected previews use an isolated native child and preserve preview font 
 test("opening and reopening the browser focuses and selects the address", async () => {
   mockIPC(() => undefined);
   for (const url of [null, "https://example.com/"]) {
-    await act(() => root.render(h(BrowserOverlay, { ...props, url })));
+    await act(() => root.render(h(BrowserSurface, { ...props, url })));
     const address = container.querySelector<HTMLInputElement>('[aria-label="Address"]')!;
     assert.equal(document.activeElement, address);
     assert.equal(address.selectionStart, 0);
@@ -213,12 +213,12 @@ test("link menus beside the browser preserve its page; overlapping menus hide an
     if (command === "human_browser_hide_all") return true;
     return null;
   });
-  await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: new DOMRect(810, 50, 230, 200) })));
+  await act(() => root.render(h(BrowserSurface, { ...props, occludingRect: new DOMRect(810, 50, 230, 200) })));
   await eventually(() => requests.some(request => request.visible));
   assert.ok(requests.every(request => request.visible), "a menu in the right pane must not hide the page");
-  await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: new DOMRect(750, 50, 230, 200) })));
+  await act(() => root.render(h(BrowserSurface, { ...props, occludingRect: new DOMRect(750, 50, 230, 200) })));
   await eventually(() => requests.at(-1)?.visible === false);
-  await act(() => root.render(h(BrowserOverlay, { ...props, occludingRect: null })));
+  await act(() => root.render(h(BrowserSurface, { ...props, occludingRect: null })));
   await eventually(() => requests.at(-1)?.visible === true);
 });
 
@@ -239,7 +239,7 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
     if (command === "human_browser_hide_all") return true;
     return null;
   });
-  await act(() => root.render(h(BrowserOverlay, { ...props, url, sandbox: true, onNavigate: (next: string) => navigations.push(next) })));
+  await act(() => root.render(h(BrowserSurface, { ...props, url, sandbox: true, onNavigate: (next: string) => navigations.push(next) })));
   await eventually(() => Boolean(container.querySelector(".browser-preview-blocked")));
   assert.equal(container.querySelector<HTMLInputElement>('[aria-label="Address"]')!.value, "/project/site/index.html");
   await act(() => container.querySelector<HTMLButtonElement>(".browser-preview-blocked button")!.click());
@@ -271,7 +271,7 @@ test("artifact address bar stays editable and survives same-origin navigation", 
     if (command === "human_browser_hide_all") return true;
     return null;
   });
-  const render = (next: string) => root.render(h(BrowserOverlay, { ...props, url: next, sandbox: true,
+  const render = (next: string) => root.render(h(BrowserSurface, { ...props, url: next, sandbox: true,
     onNavigate: (target: string) => navigations.push(target) }));
   await act(() => render(url));
   const address = () => container.querySelector<HTMLInputElement>('[aria-label="Address"]')!;
@@ -297,4 +297,33 @@ test("artifact address bar stays editable and survives same-origin navigation", 
   assert.equal(address().value, "localhost:5173");
   await act(() => { address().form!.requestSubmit(); });
   assert.deepEqual(navigations, ["localhost:5173"]);
+});
+
+test("changing browser geometry keeps the toolbar and native page mounted", async () => {
+  const requests: { visible: boolean; x: number; navigationRevision: number }[] = [];
+  mockIPC((command, args: any) => {
+    if (command === "human_browser_generation") return 1;
+    if (command === "human_browser_sync") {
+      requests.push(args.request);
+      return { applied: true, snapshot: null };
+    }
+    if (command === "plugin:event|listen") return 1;
+    if (command === "human_browser_hide_all") return true;
+    return null;
+  });
+  await act(() => root.render(h(BrowserSurface, props)));
+  await eventually(() => requests.length > 0);
+  const address = container.querySelector('[aria-label="Address"]');
+  const body = container.querySelector<HTMLElement>(".browser-overlay-body")!;
+  body.getBoundingClientRect = () => new DOMRect(100, 0, 800, 600);
+  await act(() => root.render(h(BrowserSurface, {
+    ...props, fullWidth: true, geometryRevision: 1,
+  })));
+  await eventually(() => requests.at(-1)?.x === 100);
+  assert.equal(container.querySelector('[aria-label="Address"]'), address);
+  assert.equal(container.querySelector(".browser-overlay-body"), body);
+  assert.equal(container.querySelector(".browser-overlay-resize-border"), null);
+  assert.ok(requests.every(request =>
+    request.visible && request.navigationRevision === requests[0].navigationRevision,
+  ));
 });

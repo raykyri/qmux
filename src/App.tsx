@@ -111,7 +111,7 @@ import AssistantReader from "./components/AssistantReader";
 import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
 import ConversationHistoryDialog from "./components/ConversationHistoryDialog";
 import NativeInput from "./components/NativeInput";
-import BrowserOverlay from "./components/BrowserOverlay";
+import BrowserSurface from "./components/BrowserSurface";
 import ArtifactTray, { type ArtifactTrayPosition } from "./components/ArtifactTray";
 import AgentDebugPanel, {
   type AgentDebugPanelPosition,
@@ -18077,7 +18077,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         </aside>
       ) : null}
       {activeBrowserOwnerId && activeBrowserProps ? (
-        <BrowserOverlay
+        <BrowserSurface
           key={activeBrowserOwnerId}
           paneId={activeBrowserOwnerId}
           url={activePreviewUrl}

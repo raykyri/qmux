@@ -38,7 +38,7 @@ Object.assign(globalThis, {
 });
 dom.window.HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
 const { createRoot } = await import("react-dom/client");
-const { default: BrowserOverlay } = await import("../src/components/BrowserOverlay");
+const { default: BrowserSurface } = await import("../src/components/BrowserSurface");
 const { destroyHumanBrowser, hideAllHumanBrowsers } = await import("../src/lib/api");
 const container = document.getElementById("root")!;
 let root = createRoot(container);
@@ -63,7 +63,7 @@ function Overlay() {
   const [state, setState] = useState({ url: initialUrl, reloadNonce: 0 });
   renderedState = state;
   navigate = url => setState(previous => ({ url, reloadNonce: previous.reloadNonce + 1 }));
-  return open ? h(BrowserOverlay, {
+  return open ? h(BrowserSurface, {
     ...state,
     key: paneId,
     paneId,
