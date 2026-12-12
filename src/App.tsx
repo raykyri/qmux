@@ -1,9 +1,9 @@
 import { ExpandTranscriptsButton, EXPAND_TOGGLE_SHORTCUT_LABEL, RIGHT_BAR_TOGGLE_SHORTCUT_LABEL } from "./domains/terminal/TerminalToolbar";
 import { TerminalAttachments } from "./domains/terminal/terminalAttachment";
 import { useTranscriptHistory } from "./domains/transcript/useTranscriptHistory";
-import type { AgentTurnInfo } from "./domains/transcript/useAgentTurnInfo";
 import { useCommittedCallback } from "./hooks/useCommittedCallback";
 import { measurePaneFrame } from "./domains/panes/panePerformance";
+import { AgentTranscript, type AgentTurnInfo } from "./domains/transcript/AgentTranscript";
 import { useResearchNavigation } from "./domains/research/useResearchNavigation";
 import { ACTIVE_RESEARCH_TREE_KEY, ACTIVE_RESEARCH_PANE_KEY, useResearchSelection } from "./domains/research/useResearchSelection";
 import { useWorkspaceFolders } from "./domains/research/useWorkspaceFolders";
@@ -796,14 +796,8 @@ interface ConversationHistoryState {
 interface TurnPaneSurface {
   pane: PaneInfo;
   agent: AgentInfo | undefined;
-  turns: Turn[];
-  assistantLabel: string;
-  getTranscript: () => string;
-  getPlainTextTranscript: () => string;
-  hasTranscript: boolean;
   conversationHistory: ConversationHistorySegment[];
-  hasPreviousConversation: boolean;
-  previousConversationSnapshotId: string | null;
+  previousConversationSnapshotId: string | null | undefined;
   previousConversationLoading: boolean;
   previousConversationError: string | null;
   transcriptNotice: string | null;
@@ -2180,9 +2174,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     [agentByPaneId, visibleTerminalPanes],
   );
   const {
-    transcripts, turnsByAgent, agentTurnInfoById, retainedGraphHistoryThreadIds,
+    transcripts, visibleHistory, retainedGraphHistoryThreadIds,
     retainsAgent, scheduleAgentThreadGraphRefresh, onTranscriptReplaced,
-  } = useTranscriptHistory(historyTargetAgents, agentsRef, setError);
+  } = useTranscriptHistory(historyTargetAgents, setError);
   useEffect(() => {
     setConversationHistoryByThread((history) => {
       const retained = Object.entries(history).filter(([threadId]) =>
@@ -2524,7 +2518,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     });
   }, [thinkingAgentIds]);
 
-  useEffect(() => {
+  // Only title generation and the send indicator need live turn events in
+  // App. Neither needs a workspace render for an ordinary assistant append.
+  const updateTurnIndicators = useCommittedCallback(() => {
+    const turnsByAgent = visibleHistory.getSnapshot();
+    applyPendingTitlesFromTurns(turnsByAgent);
+    if (!Object.keys(processingNewMessageByAgent).length) return;
     setProcessingNewMessageByAgent((current) => {
       const entries = Object.entries(current);
       if (entries.length === 0) {
@@ -2556,12 +2555,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
       return next ?? current;
     });
-  }, [agents, processingNewMessageByAgent, turnsByAgent]);
-
-
+  });
   useEffect(() => {
-    applyPendingTitlesFromTurns(turnsByAgent);
-  }, [turnsByAgent]);
+    updateTurnIndicators();
+    return visibleHistory.subscribe(updateTurnIndicators);
+  }, [visibleHistory, updateTurnIndicators, processingNewMessageByAgent]);
 
   const shellLaunchGroup = groupById.get(launchGroupId() ?? "") ?? null;
   const {
@@ -2907,29 +2905,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return actions;
   }
 
-  function turnInfoForAgent(agent: AgentInfo | undefined): AgentTurnInfo {
-    if (!agent) {
-      return {
-        turns: [],
-        assistantLabel: "Claude",
-        getTranscript: () => "",
-        getPlainTextTranscript: () => "",
-        hasTranscript: false,
-        conversationHistory: null,
-      };
-    }
-    return (
-      agentTurnInfoById.get(agent.id) ?? {
-        turns: [],
-        assistantLabel: getAgentUiAdapter(agent.adapter).label,
-        getTranscript: () => "",
-        getPlainTextTranscript: () => "",
-        hasTranscript: false,
-        conversationHistory: null,
-      }
-    );
-  }
-
   function waitTargetsForAgent(activeWaitAgent: AgentInfo | undefined): WaitTarget[] {
     if (!activeWaitAgent) {
       return [];
@@ -2992,7 +2967,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
   function turnPaneSurfaceForPane(pane: PaneInfo, splitIndex = -1): TurnPaneSurface {
     const agent = agentByPaneId.get(pane.id);
-    const turnInfo = turnInfoForAgent(agent);
     const threadId = agent ? threadIdForAgent(agent) : null;
     const conversationHistoryState = threadId
       ? conversationHistoryByThread[threadId]
@@ -3002,7 +2976,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const oldestLoadedSnapshot = loadedSnapshots[loadedSnapshots.length - 1];
     const previousConversationSnapshotId = oldestLoadedSnapshot
       ? (oldestLoadedSnapshot.previousSnapshotId ?? null)
-      : (turnInfo.conversationHistory?.snapshotId ?? null);
+      : undefined;
     const orphanedQueues = orphanedQueuesForPane(pane);
     const topFraction =
       splitRightPaneMode && splitIndex > 0
@@ -3014,13 +2988,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return {
       pane,
       agent,
-      turns: turnInfo.turns,
-      assistantLabel: turnInfo.assistantLabel,
-      getTranscript: turnInfo.getTranscript,
-      getPlainTextTranscript: turnInfo.getPlainTextTranscript,
-      hasTranscript: turnInfo.hasTranscript,
       conversationHistory,
-      hasPreviousConversation: Boolean(previousConversationSnapshotId),
       previousConversationSnapshotId,
       previousConversationLoading: conversationHistoryState?.loading ?? false,
       previousConversationError: conversationHistoryState?.error ?? null,
@@ -9768,7 +9736,19 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   function renderTurnPaneSurface(surface: TurnPaneSurface, showHeader: boolean) {
+    return (
+      <AgentTranscript store={transcripts} agent={surface.agent}>
+        {(info) => renderTurnOverlay(surface, showHeader, info)}
+      </AgentTranscript>
+    );
+  }
+
+  function renderTurnOverlay(surface: TurnPaneSurface, showHeader: boolean, info: AgentTurnInfo) {
     const agent = surface.agent;
+    // Null ends a loaded history chain. Undefined means no snapshot yet.
+    const previousId = surface.previousConversationSnapshotId === undefined
+      ? info.conversationHistory?.snapshotId
+      : surface.previousConversationSnapshotId;
     // Scope-based, not node-based: the node index refreshes on a 250ms
     // debounce, so a freshly spawned research pane would briefly present
     // fork/queue affordances (and a composer below) that its run rejects.
@@ -9784,23 +9764,24 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const handoffContext: HandoffContext = {
       cwd: surface.pane.cwd || agent?.worktreeDir || null,
       branch: agent?.branch ?? null,
-      agentLabel: surface.assistantLabel,
+      agentLabel: info.assistantLabel,
       model: agent?.model ?? null,
     };
 
     return (
       <TurnOverlay
-        turns={agent ? surface.turns : []}
+        turns={agent ? info.turns : []}
+        historyPending={info.historyPending}
         conversationHistory={agent ? surface.conversationHistory : []}
-        hasPreviousConversation={agent && surface.hasPreviousConversation}
+        hasPreviousConversation={Boolean(agent && previousId)}
         previousConversationLoading={surface.previousConversationLoading}
         previousConversationError={surface.previousConversationError}
         onLoadPreviousConversation={
-          agent && surface.previousConversationSnapshotId
+          agent && previousId
             ? () =>
                 void loadPreviousConversationForThread(
                   threadIdForAgent(agent),
-                  surface.previousConversationSnapshotId,
+                  previousId,
                 )
             : undefined
         }
@@ -9831,7 +9812,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             agentId: agent.id,
             paneId: surface.pane.id,
             itemKey,
-            assistantLabel: surface.assistantLabel,
+            assistantLabel: info.assistantLabel,
           }).catch((err) => {
             setError(err instanceof Error ? err.message : String(err));
           });
@@ -9856,7 +9837,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           ? (text) => requestComposerInsert(agent.id, text)
           : undefined}
         searchHotkeyActive={activeSurface === "pane" && surface.pane.id === activePane?.id}
-        assistantLabel={surface.assistantLabel}
+        assistantLabel={info.assistantLabel}
         notice={agent ? surface.transcriptNotice : null}
         transcriptOptions={agent ? surface.transcriptOptions : []}
         transcriptPath={agent?.transcriptPath ?? null}
@@ -10027,7 +10008,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                     parentTurns =
                       target.parentTurns ??
                       buildParentTurnsFromMain(
-                        agent ? surface.turns : [],
+                        agent ? info.turns : [],
                         target.anchorTurnIndex,
                       );
                   }
@@ -10043,7 +10024,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               <RecoveredQueuePanel
                 queues={surface.orphanedQueues}
                 hasTargetAgent={Boolean(agent)}
-                agentLabel={surface.assistantLabel}
+                agentLabel={info.assistantLabel}
                 onMoveTurn={(agentId, index, turn, expectedId) =>
                   void moveQueuedTurnToAgent(agentId, agent?.id, index, turn, expectedId)
                 }
@@ -10078,14 +10059,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                   ...current,
                   [surface.pane.id]: !(current[surface.pane.id] ?? settings.stickyUserMessages),
                 }))}
-                hasTranscript={surface.hasTranscript}
-                transcriptCopyPlainText={() => surface.getPlainTextTranscript()}
+                hasTranscript={info.hasTranscript}
+                transcriptCopyPlainText={() => info.getPlainTextTranscript()}
                 transcriptCopyJsonText={() =>
                   formatTranscriptCopyJson({
                     agent,
                     pane: surface.pane,
-                    transcriptText: surface.getTranscript(),
-                    turns: surface.turns,
+                    transcriptText: info.getTranscript(),
+                    turns: info.turns,
                     hooks: hookEventsByAgentRef.current[agent.id] ?? [],
                   })
                 }
@@ -10095,13 +10076,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 // file paths a handoff reports live in the tool calls, which
                 // the pane itself may be configured to hide.
                 transcriptCopyHandoffText={() => {
-                  const items = buildTimelineItems(surface.turns, true);
+                  const items = buildTimelineItems(info.turns, true);
                   const anchorKey = latestHandoffAnchorKey(items);
                   return anchorKey
                     ? buildHandoffDocument({
                         items,
                         anchorKey,
-                        assistantLabel: surface.assistantLabel,
+                        assistantLabel: info.assistantLabel,
                         context: handoffContext,
                       })
                     : null;
@@ -10111,25 +10092,25 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                     ...surface.conversationHistory.map((segment) =>
                       buildTimelineItems(segment.turns, settings.showToolCalls),
                     ),
-                    buildTimelineItems(surface.turns, settings.showToolCalls),
+                    buildTimelineItems(info.turns, settings.showToolCalls),
                   ])
                 }
                 onPublishTranscript={() => {
-                  const turnsSnapshot = surface.turns;
+                  const turnsSnapshot = info.turns;
                   const title =
                     surface.pane.title.trim() ||
-                    `${surface.assistantLabel} transcript`;
+                    `${info.assistantLabel} transcript`;
                   setPublicationTarget({
                     kindLabel: "transcript",
                     initialTitle: title,
-                    previewText: surface.getPlainTextTranscript(),
+                    previewText: info.getPlainTextTranscript(),
                     buildDraft: (publicationTitle) =>
                       createTranscriptPublicationDraft({
                         title: publicationTitle,
                         pane: surface.pane,
                         agent,
                         turns: turnsSnapshot,
-                        assistantLabel: surface.assistantLabel,
+                        assistantLabel: info.assistantLabel,
                       }),
                   });
                 }}
@@ -10166,7 +10147,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                     );
                   }
                   if (agent.id === agentId && mode === "steer") {
-                    const baselineUserTurnId = latestUserTurnId(surface.turns);
+                    const baselineUserTurnId = latestUserTurnId(info.turns);
                     setProcessingNewMessageByAgent((current) =>
                       current[agentId] === baselineUserTurnId
                         ? current

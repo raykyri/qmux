@@ -1,7 +1,7 @@
 use crate::transcript::{Turn, TurnBlock, TurnContextStatus, TurnStatus, TurnStatusReason};
 use crate::workspace::AgentInfo;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -44,6 +44,9 @@ struct CachedGraph {
     // Validated outside the global lock. An append with an existing parent
     // cannot change the roots unless a root has a dangling parent reference.
     can_extend: bool,
+    // Only in-place appends are replayable. Replacing the cache entry starts
+    // a new chain, so collisions, rebinding and topology changes force a snapshot.
+    appends: VecDeque<(u64, String)>,
     graph: ThreadGraph,
     dirty: bool,
     flushing: bool,
@@ -51,6 +54,51 @@ struct CachedGraph {
     serialized_bytes: usize,
     last_accessed_at: Instant,
     last_access_sequence: u64,
+}
+
+const MAX_GRAPH_APPENDS: usize = 256;
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum GraphUpdate {
+    Unchanged,
+    Snapshot {
+        revision: Option<u64>,
+        graph: Box<ThreadGraph>,
+    },
+    Append {
+        revision: u64,
+        nodes: Vec<ThreadNode>,
+    },
+}
+
+impl CachedGraph {
+    fn update_since(&self, since: Option<u64>) -> GraphUpdate {
+        if since == Some(self.revision) {
+            return GraphUpdate::Unchanged;
+        }
+        if let Some(start) = self
+            .appends
+            .iter()
+            .position(|(revision, _)| Some(*revision) == since)
+        {
+            // These nodes were allocated consecutively and each became the
+            // sole head of its branch. No other field changes on this path.
+            return GraphUpdate::Append {
+                revision: self.revision,
+                nodes: self
+                    .appends
+                    .iter()
+                    .skip(start)
+                    .map(|(_, id)| self.graph.nodes[id].clone())
+                    .collect(),
+            };
+        }
+        GraphUpdate::Snapshot {
+            revision: Some(self.revision),
+            graph: Box::new(self.graph.clone()),
+        }
+    }
 }
 
 struct PendingGraphFlush {
@@ -88,6 +136,14 @@ fn graph_cache_enabled() -> bool {
 }
 
 fn cached_graph(storage_root: &str, thread_id: &str) -> Option<ThreadGraph> {
+    read_cached(storage_root, thread_id, |entry| entry.graph.clone())
+}
+
+fn read_cached<T>(
+    storage_root: &str,
+    thread_id: &str,
+    read: impl FnOnce(&CachedGraph) -> T,
+) -> Option<T> {
     let now = Instant::now();
     let (graph, evicted) = {
         let mut cache = GRAPH_CACHE.lock().unwrap_or_else(|err| err.into_inner());
@@ -103,7 +159,7 @@ fn cached_graph(storage_root: &str, thread_id: &str) -> Option<ThreadGraph> {
                 entry.last_accessed_at = now;
                 entry.last_access_sequence =
                     GRAPH_CACHE_ACCESS_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-                entry.graph.clone()
+                read(entry)
             });
         (graph, evicted)
     };
@@ -126,6 +182,7 @@ fn cache_dirty_graph(storage_root: &str, thread_id: &str, graph: ThreadGraph) {
         (storage_root.to_string(), thread_id.to_string()),
         CachedGraph {
             can_extend,
+            appends: VecDeque::new(),
             graph,
             dirty: true,
             flushing: false,
@@ -161,6 +218,7 @@ fn cache_clean_graph(
                 key,
                 CachedGraph {
                     can_extend: false,
+                    appends: VecDeque::new(),
                     graph: graph.clone(),
                     dirty: false,
                     flushing: false,
@@ -1110,6 +1168,31 @@ impl ThreadStore {
         read_snapshot(&self.storage_root_string(), thread_id)
     }
 
+    pub fn read_update(
+        &self,
+        thread_id: &str,
+        since: Option<u64>,
+    ) -> Result<Option<GraphUpdate>, String> {
+        let root = self.storage_root_string();
+        if graph_cache_enabled()
+            && let Some(update) = read_cached(&root, thread_id, |entry| entry.update_since(since))
+        {
+            return Ok(Some(update));
+        }
+        // Capture the snapshot and its revision together. A concurrent mutation
+        // can replace a cold disk read, or a large clean graph can be evicted.
+        let loaded = read_snapshot(&root, thread_id)?;
+        if graph_cache_enabled()
+            && let Some(update) = read_cached(&root, thread_id, |entry| entry.update_since(since))
+        {
+            return Ok(Some(update));
+        }
+        Ok(loaded.map(|graph| GraphUpdate::Snapshot {
+            revision: None,
+            graph: Box::new(graph),
+        }))
+    }
+
     pub fn set_conversation_history(
         &self,
         agent: &AgentInfo,
@@ -1361,6 +1444,10 @@ fn extend_cached_branch(root: &str, thread_id: &str, agent: &AgentInfo, turn: &T
     graph.nodes.insert(turn.id.clone(), ThreadNode::Turn(node));
     entry.dirty = true;
     entry.flushing = false;
+    if entry.appends.len() == MAX_GRAPH_APPENDS {
+        entry.appends.pop_front();
+    }
+    entry.appends.push_back((entry.revision, turn.id.clone()));
     entry.revision = GRAPH_CACHE_REVISION.fetch_add(1, Ordering::Relaxed);
     entry.serialized_bytes = 0;
     entry.last_accessed_at = Instant::now();
@@ -1387,6 +1474,28 @@ fn append_to_graph(graph: &mut ThreadGraph, agent: &AgentInfo, turn: &Turn) {
         let lands_mid_branch = branch_max_turn_order(graph, &branch_id)
             .is_some_and(|max_order| node.base.created_order < max_order);
         if lands_mid_branch {
+            // Splice the old slot out of the parent chain before reusing
+            // its ID. Otherwise B → C followed by a new B creates B ↔ C.
+            let old_parents = &node.base.parent_turn_ids;
+            for child in graph.nodes.values_mut() {
+                let base = match child {
+                    ThreadNode::Turn(n) => &mut n.base,
+                    ThreadNode::Handoff(n) => &mut n.base,
+                    ThreadNode::BranchStart(n) => &mut n.base,
+                };
+                if !base.parent_turn_ids.contains(&turn.id) {
+                    continue;
+                }
+                base.parent_turn_ids.retain(|id| *id != turn.id);
+                for parent in old_parents {
+                    if parent != &turn.id
+                        && parent != &base.id
+                        && !base.parent_turn_ids.contains(parent)
+                    {
+                        base.parent_turn_ids.push(parent.clone());
+                    }
+                }
+            }
             node.base.parent_turn_ids = graph
                 .branches
                 .get(&branch_id)
@@ -1905,6 +2014,7 @@ mod tests {
     ) -> CachedGraph {
         CachedGraph {
             can_extend: false,
+            appends: VecDeque::new(),
             graph: ThreadGraph::empty_for_agent(agent),
             dirty,
             flushing: false,
@@ -2339,6 +2449,51 @@ mod tests {
     }
 
     #[test]
+    fn graph_updates_are_revision_scoped_and_bounded() {
+        let test = ProductionCacheTest::new("qmux-graph-updates");
+        test.append("one");
+        let read = |since| {
+            test.store()
+                .read_update(&test.key().1, since)
+                .unwrap()
+                .unwrap()
+        };
+        let GraphUpdate::Snapshot {
+            revision: Some(first),
+            ..
+        } = read(None)
+        else {
+            panic!()
+        };
+        assert!(matches!(read(Some(first)), GraphUpdate::Unchanged));
+        test.append("two");
+        test.append("three");
+        let GraphUpdate::Append { revision, nodes } = read(Some(first)) else {
+            panic!()
+        };
+        assert_eq!(
+            nodes
+                .iter()
+                .map(|n| node_base(n).id.as_str())
+                .collect::<Vec<_>>(),
+            ["two", "three"]
+        );
+        test.append("two");
+        assert!(matches!(read(Some(revision)), GraphUpdate::Snapshot { .. }));
+        let GraphUpdate::Snapshot {
+            revision: Some(base),
+            ..
+        } = read(None)
+        else {
+            panic!()
+        };
+        for i in 0..=MAX_GRAPH_APPENDS {
+            test.append(&format!("tail-{i}"));
+        }
+        assert!(matches!(read(Some(base)), GraphUpdate::Snapshot { .. }));
+    }
+
+    #[test]
     fn cached_append_matches_full_mutation_across_reused_ids_and_flushes() {
         let test = ProductionCacheTest::new("qmux-cached-append");
         let mut reference = ThreadGraph::empty_for_agent(&test.agent);
@@ -2713,6 +2868,12 @@ mod tests {
         let Some(ThreadNode::Turn(node)) = graph.nodes.get("agent-1-9") else {
             panic!("missing re-tailed turn");
         };
+        assert_eq!(node.base.parent_turn_ids, ["agent-1-12"]);
+        assert_eq!(
+            node_base(&graph.nodes["agent-1-12"]).parent_turn_ids,
+            ["agent-1-5"]
+        );
+        assert_eq!(graph.root_turn_ids, ["agent-1-5"]);
         match node.turn.blocks.as_slice() {
             [TurnBlock::Text { text }] => assert_eq!(text, "continued"),
             blocks => panic!("unexpected blocks: {blocks:?}"),

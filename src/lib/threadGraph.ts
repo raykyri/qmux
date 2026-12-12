@@ -51,6 +51,7 @@ export function buildSingleAgentThreadGraph(agent: AgentInfo, turns: Turn[]): Th
         role: turn.role,
         blocks: turn.blocks,
         sourceIndex: turn.sourceIndex,
+        timestamp: turn.timestamp,
       },
       native: {
         adapter: agent.adapter,
@@ -91,6 +92,19 @@ export function buildSingleAgentThreadGraph(agent: AgentInfo, turns: Turn[]): Th
   };
 }
 
+// Materialized branch arrays are immutable. Reuse the same index across
+// the live window overlay and status updates until a new revision arrives.
+const positions = new WeakMap<Turn[], Map<string, number>>();
+export function branchPositions(turns: Turn[]): ReadonlyMap<string, number> {
+  let index = positions.get(turns);
+  if (!index) {
+    index = new Map();
+    for (let i = 0; i < turns.length; i++) index.set(turns[i].id, i);
+    positions.set(turns, index);
+  }
+  return index;
+}
+
 // Decides whether a stored thread graph can render the agent's timeline, and
 // which of the agent's current turns the graph hasn't absorbed yet. The graph
 // refresh is debounced behind the live turn stream, so during streaming the
@@ -114,13 +128,8 @@ export function buildSingleAgentThreadGraph(agent: AgentInfo, turns: Turn[]): Th
 //   to another branch — the live history diverges from the rendered one), or
 // - the missing turns are interleaved with known ones rather than a trailing
 //   suffix (the history was rewritten, not appended to).
-// Turn ids are deterministic over transcript position (`{agentId}-{sourceIndex}`),
-// so a turn already in the graph keeps its id across re-parses and a genuinely
-// new turn can only appear after the known ones. That also means the check is
-// content-blind: a rewrite that reuses line indexes (rewind-then-continue) can
-// briefly render the graph's superseded copy of a turn — bounded by the reset
-// event's graph refresh, which rewrites the branch and lands within the same
-// debounce window.
+// This checks membership only. TranscriptStore compares full resets with
+// the scoped branch before publishing the bounded live window.
 export function pendingGraphOverlayTurns(
   graph: ThreadGraph,
   agent: AgentInfo,
@@ -131,7 +140,7 @@ export function pendingGraphOverlayTurns(
   if (!branchId || !graph.branches[branchId]) {
     return null;
   }
-  const branchTurnIds = new Set(branchTurns.map((turn) => turn.id));
+  const branchTurnIds = branchPositions(branchTurns);
   let firstMissing = turns.length;
   for (let index = 0; index < turns.length; index += 1) {
     if (!branchTurnIds.has(turns[index].id)) {
@@ -164,27 +173,27 @@ export function pendingGraphOverlayTurns(
  * graph's stale status/context flags.
  */
 export function overlayLiveTurnState(branchTurns: Turn[], liveTurns: Turn[]): Turn[] {
-  const liveById = new Map(liveTurns.map((turn) => [turn.id, turn]));
-  let changed = false;
-  const overlaid = branchTurns.map((turn) => {
-    const live = liveById.get(turn.id);
+  const index = branchPositions(branchTurns);
+  let next = branchTurns;
+  for (const live of liveTurns) {
+    const i = index.get(live.id);
+    if (i === undefined) continue;
+    const turn = branchTurns[i];
     if (
-      !live ||
       (turn.status ?? null) === (live.status ?? null) &&
-        (turn.statusReason ?? null) === (live.statusReason ?? null) &&
-        (turn.contextStatus ?? null) === (live.contextStatus ?? null)
-    ) {
-      return turn;
-    }
-    changed = true;
-    return {
+      (turn.statusReason ?? null) === (live.statusReason ?? null) &&
+      (turn.contextStatus ?? null) === (live.contextStatus ?? null)
+    )
+      continue;
+    if (next === branchTurns) next = branchTurns.slice();
+    next[i] = {
       ...turn,
       status: live.status ?? null,
       statusReason: live.statusReason ?? null,
       contextStatus: live.contextStatus ?? null,
     };
-  });
-  return changed ? overlaid : branchTurns;
+  }
+  return next;
 }
 
 export function focusedBranchTurns(graph: ThreadGraph, agent: AgentInfo): Turn[] {
@@ -202,26 +211,50 @@ function turnsForBranch(
   return Object.values(graph.nodes)
     .filter(
       (node): node is TurnNode =>
-        node.kind === "turn" &&
-        nodeMatchesBranchSelection(node, branchSelection),
+        node.kind === "turn" && nodeMatchesBranchSelection(node, branchSelection),
     )
     .sort(compareThreadNodes)
-    .map((node) => ({
-      id: node.id,
-      agentId: node.native?.agentId ?? node.participant.agentId ?? fallbackAgentId,
-      sessionId: node.native?.sessionId ?? fallbackSessionId,
-      role: node.turn.role,
-      blocks: node.turn.blocks,
-      sourceIndex: node.turn.sourceIndex ?? node.native?.sourceIndex ?? 0,
-      timestamp: node.turn.timestamp ?? null,
-      participant: node.participant,
-      status: node.status === "active" ? null : node.status,
-      statusReason: node.statusReason ?? null,
-      contextStatus: node.contextStatus ?? null,
-      nativeId: node.native?.nativeId ?? null,
-      parentNativeId: node.native?.parentNativeId ?? null,
-      nativeMessageId: node.native?.nativeMessageId ?? null,
-    }));
+    .map((node) => materializeTurn(node, fallbackAgentId, fallbackSessionId));
+}
+
+// New allocations on the selected leaf can extend the cached materialization.
+export function appendBranchTurns(
+  graph: ThreadGraph,
+  agent: AgentInfo,
+  prior: Turn[],
+  nodes: TurnNode[],
+) {
+  const branch = resolveFocusedBranchId(graph, agent);
+  // Legacy branches without a usable fork point include all ancestor
+  // turns. A new ancestor turn can therefore be visible on such a branch.
+  const selection = focusedBranchSelection(graph, branch);
+  const added = nodes.filter((node) => nodeMatchesBranchSelection(node, selection));
+  return added.length
+    ? prior.concat(added.map((node) => materializeTurn(node, agent.id, agent.sessionId ?? null)))
+    : prior;
+}
+
+function materializeTurn(
+  node: TurnNode,
+  fallbackAgentId: string,
+  fallbackSessionId: string | null,
+): Turn {
+  return {
+    id: node.id,
+    agentId: node.native?.agentId ?? node.participant.agentId ?? fallbackAgentId,
+    sessionId: node.native?.sessionId ?? fallbackSessionId,
+    role: node.turn.role,
+    blocks: node.turn.blocks,
+    sourceIndex: node.turn.sourceIndex ?? node.native?.sourceIndex ?? 0,
+    timestamp: node.turn.timestamp ?? null,
+    participant: node.participant,
+    status: node.status === "active" ? null : node.status,
+    statusReason: node.statusReason ?? null,
+    contextStatus: node.contextStatus ?? null,
+    nativeId: node.native?.nativeId ?? null,
+    parentNativeId: node.native?.parentNativeId ?? null,
+    nativeMessageId: node.native?.nativeMessageId ?? null,
+  };
 }
 
 function focusedBranchSelection(graph: ThreadGraph, branchId: string) {

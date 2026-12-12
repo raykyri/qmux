@@ -1,3 +1,4 @@
+import type { GraphUpdate } from "./threadGraphRefresh";
 import type { ProgramResumeSnapshot } from "./programResume";
 import { createAgentTypingReporter } from "./agentTyping";
 import { trackRemoteStartup, recordRemoteStartup, reconcileRemoteReservation, forgetRemoteStartup } from "./remoteStartup";
@@ -71,7 +72,6 @@ import type {
   SubmitAgentTurnMode,
   SubmitAgentTurnResult,
   TranscriptOption,
-  ThreadGraph,
   Turn,
   WorktreeStatus,
 } from "../types";
@@ -537,8 +537,8 @@ export function listTurns(agentId?: string | null) {
   return invoke<Turn[]>("list_turns", { agentId: agentId ?? null });
 }
 
-export function getThreadGraph(threadId: string) {
-  return invoke<ThreadGraph | null>("get_thread_graph", { threadId });
+export function getThreadGraph(threadId: string, since: number | null) {
+  return invoke<GraphUpdate | null>("get_thread_graph", { threadId, since });
 }
 
 export function getConversationHistorySnapshot(snapshotId: string) {

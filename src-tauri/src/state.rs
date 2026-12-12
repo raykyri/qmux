@@ -4004,7 +4004,8 @@ impl AppState {
     pub fn thread_graph(
         &self,
         thread_id: &str,
-    ) -> Result<Option<thread_graph::ThreadGraph>, String> {
+        since: Option<u64>,
+    ) -> Result<Option<thread_graph::GraphUpdate>, String> {
         let record = {
             let model = self
                 .inner
@@ -4017,7 +4018,7 @@ impl AppState {
             return Ok(None);
         };
         let store = thread_graph::ThreadStore::new(record.storage_root);
-        store.read_thread(&record.id)
+        store.read_update(&record.id, since)
     }
 
     /// Snapshots the source side of a fork before the child process starts.

@@ -22,18 +22,18 @@ export class TurnHistory {
   private pending?: Hydration;
   private key?: string;
   private retry = false;
-  // A reset includes the full parsed window. Preserve just its extent when
-  // retaining the tail, so a trimmed prefix cannot masquerade as a duplicate.
-  private extent?: { firstId: string; count: number };
   turns: Turn[] = [];
 
   constructor(readonly agentId: string) {}
+
+  get hydrating() {
+    return this.pending !== undefined;
+  }
 
   begin(key: string) {
     if (this.key === key && !this.retry) return;
     if (this.key !== undefined && this.key !== key) {
       this.turns = [];
-      this.extent = undefined;
     }
     this.retry = false;
     this.key = key;
@@ -59,14 +59,7 @@ export class TurnHistory {
   reset(turns: Turn[]) {
     this.generation++;
     this.pending = undefined;
-    const firstId = turns[0]?.id;
-    const prior = this.extent;
-    this.extent = firstId ? { firstId, count: turns.length } : undefined;
     this.replace(turns.slice(-TURN_WINDOW_LIMIT));
-    return (
-      turns.length >= TURN_WINDOW_LIMIT &&
-      (!prior || firstId !== prior.firstId || turns.length < prior.count)
-    );
   }
 
   private replace(turns: Turn[]) {
@@ -75,10 +68,6 @@ export class TurnHistory {
 
   append(turn: Turn) {
     if (this.pending) this.pending.arrivals = append(this.pending.arrivals, turn);
-    const next = append(this.turns, turn);
-    if (this.extent && this.turns !== next && !this.turns.some((row) => row.id === turn.id)) {
-      this.extent.count++;
-    }
-    this.turns = next;
+    this.turns = append(this.turns, turn);
   }
 }

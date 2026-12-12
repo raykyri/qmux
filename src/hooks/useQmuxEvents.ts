@@ -1,3 +1,4 @@
+import { measurePaneFrame } from "../domains/panes/panePerformance";
 import type { TranscriptStore } from "../domains/transcript/model/transcriptStore";
 import { recordRemoteStartup, forgetRemoteStartup, forgetRemotePane, rememberRemoteStartupConnection } from "../lib/remoteStartup";
 import { parseRemoteConnection } from "../lib/remoteConnection";
@@ -73,7 +74,7 @@ export interface UseQmuxEventsHandlers {
   // agent restored into a working status never falsely shows it (see below).
   setThinkingAgentIds: Dispatch<SetStateAction<Set<string>>>;
   transcripts: TranscriptStore;
-  onTranscriptReplaced: (id: string) => void;
+  onTranscriptReplaced: (id: string, discardGraph: boolean) => void;
   setTranscriptNoticeByAgent: Dispatch<SetStateAction<Record<string, string | null>>>;
   setShellJobByAgent: Dispatch<SetStateAction<Record<string, ShellAgentJobInfo>>>;
   setAgentQueuedTurns: (agentId: string, queuedTurns: QueuedTurn[]) => void;
@@ -579,7 +580,8 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
         const turn = event.payload.turn;
         if (isTurn(turn)) {
           if (shouldRetainAgentTurns?.(turn.agentId) !== false) {
-            if (transcripts.append(turn)) onTranscriptReplaced(turn.agentId);
+            measurePaneFrame("append", turn.agentId);
+            if (transcripts.append(turn)) onTranscriptReplaced(turn.agentId, true);
           }
           refreshThreadGraphs(turn.agentId);
         }
@@ -588,11 +590,14 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
         const agentId = event.agentId;
         if (agentId && shouldRetainAgentTurns?.(agentId) !== false) {
           const turns = event.payload.turns;
-          if (transcripts.reset(agentId, Array.isArray(turns) ? turns.filter(isTurn) : [])) {
-            onTranscriptReplaced(agentId);
-          }
+          const graphExpected = !isResearchAgent?.(agentId);
+          const discardGraph = transcripts.reset(
+            agentId,
+            Array.isArray(turns) ? turns.filter(isTurn) : [],
+            graphExpected,
+          );
+          if (graphExpected) onTranscriptReplaced(agentId, discardGraph);
         }
-        refreshThreadGraphs(agentId);
       }
       if (
         event.agentId &&

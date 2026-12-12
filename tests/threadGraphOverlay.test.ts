@@ -6,7 +6,6 @@ import {
   overlayLiveTurnState,
   pendingGraphOverlayTurns,
 } from "../src/lib/threadGraph";
-import { upsertThreadGraphs } from "../src/lib/appHelpers";
 import type { AgentInfo, ThreadGraph, Turn } from "../src/types";
 
 const AGENT: AgentInfo = {
@@ -149,34 +148,4 @@ test("append to a >200-turn history extends the visible window instead of collap
   assert.equal(visible.length, 251);
   assert.equal(visible[0].id, fullHistory[0].id);
   assert.equal(visible[visible.length - 1].id, newTurn.id);
-});
-
-test("upsertThreadGraphs keeps array identity when nothing changed", () => {
-  const graphs = [storedGraphFor(makeTurns(2))];
-  const refetched = JSON.parse(JSON.stringify(graphs[0])) as ThreadGraph;
-  assert.equal(upsertThreadGraphs(graphs, [refetched]), graphs);
-});
-
-test("upsertThreadGraphs replaces only the changed graph and keeps the rest by identity", () => {
-  const stale = storedGraphFor(makeTurns(2));
-  const otherAgent = { ...AGENT, id: "agent-2", threadId: "thread-2" };
-  const other = buildSingleAgentThreadGraph(otherAgent, [
-    { ...makeTurn(0), id: "agent-2-0", agentId: "agent-2" },
-  ]);
-  const updated = storedGraphFor(makeTurns(3));
-  const next = upsertThreadGraphs([stale, other], [updated]);
-  assert.notEqual(next, undefined);
-  assert.equal(next.length, 2);
-  assert.equal(next[0], updated);
-  assert.equal(next[1], other);
-});
-
-test("upsertThreadGraphs appends graphs for threads it has not seen", () => {
-  const existing = storedGraphFor(makeTurns(1));
-  const newAgent = { ...AGENT, id: "agent-3", threadId: "thread-3" };
-  const fresh = buildSingleAgentThreadGraph(newAgent, []);
-  const next = upsertThreadGraphs([existing], [fresh]);
-  assert.equal(next.length, 2);
-  assert.equal(next[0], existing);
-  assert.equal(next[1], fresh);
 });

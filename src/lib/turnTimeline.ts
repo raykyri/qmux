@@ -643,7 +643,7 @@ function snapshotMessage(item: MessageItem): MessageItem {
 
 // IPC graph refreshes recreate all block objects. Compare JSON values without
 // serializing multi-megabyte tool results. Fall back to a rebuild for deep data.
-function samePayload(a: unknown, b: unknown, depth = 0): boolean {
+export function samePayload(a: unknown, b: unknown, depth = 0): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== "object" || typeof b !== "object" || depth > 32) return false;
   if (Array.isArray(a)) {

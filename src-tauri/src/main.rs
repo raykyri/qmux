@@ -1798,12 +1798,13 @@ async fn list_thread_graphs(
 async fn get_thread_graph(
     state: tauri::State<'_, AppState>,
     thread_id: String,
-) -> Result<Option<thread_graph::ThreadGraph>, String> {
+    since: Option<u64>,
+) -> Result<Option<thread_graph::GraphUpdate>, String> {
     // Blocking for the same reason as list_thread_graphs, scoped to one
     // thread: a long-running session's graph is still a large disk read and
     // serialization, and this refetch fires on every streaming turn burst.
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || state.thread_graph(&thread_id))
+    tauri::async_runtime::spawn_blocking(move || state.thread_graph(&thread_id, since))
         .await
         .map_err(|err| format!("get_thread_graph task failed: {err}"))?
 }

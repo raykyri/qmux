@@ -337,3 +337,29 @@ test("appending a prompt does not revisit the prior answer with fresh branch han
   await render([turns[0], answer, { ...turns[0], id: "followup", sourceIndex: 2 }]);
   assert.equal(reads, 0);
 });
+
+test("an agent stream updates its own surface without rendering the workspace or sibling", async () => {
+  const { AgentTranscript } = await import("../src/domains/transcript/AgentTranscript");
+  const { TranscriptStore } = await import("../src/domains/transcript/model/transcriptStore");
+  const store = new TranscriptStore();
+  const commits = [0, 0];
+  let workspace = 0;
+  function Workspace() {
+    workspace++;
+    return ["a", "b"].map((id, index) => h(AgentTranscript, {
+      key: id, store, agent: {id, adapter: "claude", createdAt: 1} as import("../src/types").AgentInfo,
+      children: info => {
+        commits[index]++;
+        return h("div", {"data-surface":id}, info.getPlainTextTranscript());
+      },
+    }));
+  }
+  await act(() => root.render(h(Workspace)));
+  await act(() => store.batch(() => {
+    for (const turn of turns) store.append({...turn, agentId:"a"});
+  }));
+  assert.deepEqual(commits, [2,1]);
+  assert.equal(workspace, 1);
+  assert.match(container.querySelector('[data-surface="a"]')!.textContent!, /The answer/);
+  await act(() => root.render(null));
+});

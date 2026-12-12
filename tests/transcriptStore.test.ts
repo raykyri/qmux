@@ -1,6 +1,9 @@
+import { buildSingleAgentThreadGraph } from "../src/lib/threadGraph";
+import type { AgentInfo } from "../src/types";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TranscriptStore } from "../src/domains/transcript/model/transcriptStore";
+import { projectAgent } from "../src/domains/transcript/AgentTranscript";
 
 const turn = (agentId: string, n: number) => ({
   agentId,
@@ -74,4 +77,100 @@ test("a shorter reset can hide deletions entirely before the retained window", (
   assert.equal(store.reset("a", history), false);
   assert.equal(store.reset("a", history.slice(-250)), true);
   assert.equal(store.reset("a", history.slice(-250)), false);
+});
+
+test("full graph establishes the first reset baseline and detects edits before the fallback window", async () => {
+  const agent = { id: "a", adapter: "claude", createdAt: 1 } as AgentInfo;
+  const history = Array.from({ length: 300 }, (_, i) => ({
+    ...turn("a", i),
+    blocks: [{ type: "text" as const, text: String(i) }],
+    timestamp: i,
+  }));
+  const store = new TranscriptStore();
+  await store.hydrate("a", "one", async () => history.slice(-200));
+  store.installGraph(agent, buildSingleAgentThreadGraph(agent, history));
+  const view = store.observe("a");
+  const before = view.getSnapshot();
+  assert.equal(before.branch?.turns[10].timestamp, 10);
+  assert.equal(store.reset("a", structuredClone(history)), false);
+  assert.equal(view.getSnapshot(), before);
+  const edited = structuredClone(history);
+  edited[10].blocks[0].text = "changed";
+  assert.equal(store.reset("a", edited), true);
+  assert.equal(view.getSnapshot().branch, undefined);
+  assert.deepEqual(view.getSnapshot().replacement?.[10], edited[10]);
+  assert.equal(view.getSnapshot().live?.length, 200);
+  assert.equal(before.branch?.turns[10].blocks[0].type, "text");
+});
+
+test("matching graph response before event delivery preserves the long branch", async () => {
+  const agent = { id: "a", adapter: "claude", createdAt: 1 } as AgentInfo;
+  const store = new TranscriptStore();
+  const history = Array.from({ length: 300 }, (_, i) => turn("a", i));
+  await store.hydrate("a", "one", async () => history.slice(-200, -1));
+  store.installGraph(agent, buildSingleAgentThreadGraph(agent, history));
+  assert.equal(store.append(history[299]), false);
+  assert.equal(store.observe("a").getSnapshot().branch?.turns.length, 300);
+  assert.equal(store.append({ ...history[10], role: "assistant" }), true);
+});
+
+test("graphless research streams retain only their bounded window", () => {
+  const store = new TranscriptStore();
+  store.reset(
+    "a",
+    Array.from({ length: 300 }, (_, i) => turn("a", i)),
+    false,
+  );
+  const snapshot = store.observe("a").getSnapshot();
+  assert.equal(snapshot.live?.length, 200);
+  assert.equal(snapshot.replacement, undefined);
+});
+
+test("a reset extending beyond the live window bridges the graph until refresh", async () => {
+  const agent = { id: "a", adapter: "claude", createdAt: 1 } as AgentInfo;
+  const store = new TranscriptStore();
+  const view = store.observe(agent.id);
+  const visible = () => projectAgent(agent, view.getSnapshot()).turns.map((row) => row.id);
+  const history = Array.from({ length: 600 }, (_, i) => turn("a", i));
+  const prefix = history.slice(0, 301);
+  await store.hydrate(agent.id, "first", async () => prefix.slice(-200));
+  store.installGraph(agent, buildSingleAgentThreadGraph(agent, prefix));
+  const branch = view.getSnapshot().branch;
+  assert.equal(store.reset(agent.id, history), false);
+  assert.equal(view.getSnapshot().branch, branch);
+  assert.equal(view.getSnapshot().live?.length, 200);
+  assert.deepEqual(visible(), history.map((row) => row.id));
+  store.append(turn("a", 600));
+  const expected = [...history, turn("a", 600)].map((row) => row.id);
+  assert.deepEqual(visible(), expected);
+  const burst = Array.from({ length: 205 }, (_, i) => turn("a", 601 + i));
+  store.batch(() => burst.forEach((row) => store.append(row)));
+  expected.push(...burst.map((row) => row.id));
+  assert.deepEqual(visible(), expected);
+  assert.equal(view.getSnapshot().live?.length, 200);
+  store.installGraph(agent, buildSingleAgentThreadGraph(agent, [...history, turn("a", 600), ...burst]));
+  assert.equal(view.getSnapshot().replacement, undefined);
+  assert.deepEqual(visible(), expected);
+});
+
+test("cold history waits for a graph or a completed graphless window in either order", async () => {
+  const agent = { id: "a", adapter: "claude", createdAt: 1 } as AgentInfo;
+  const store = new TranscriptStore();
+  const view = store.observe(agent.id);
+  const pending = () => view.getSnapshot().historyPending;
+  assert.equal(pending(), true);
+  await store.hydrate(agent.id, "first", async () => [turn("a", 1)]);
+  assert.equal(pending(), true);
+  store.installGraph(agent, buildSingleAgentThreadGraph(agent, [turn("a", 1)]));
+  assert.equal(pending(), false);
+  const empty = store.hydrate(agent.id, "second", async () => []);
+  store.installGraph(agent, undefined);
+  assert.equal(pending(), true);
+  await empty;
+  assert.equal(pending(), false);
+  const loading = store.hydrate(agent.id, "third", async () => []);
+  store.reset(agent.id, [turn("a", 2)]);
+  assert.equal(pending(), false);
+  await loading;
+  assert.equal(pending(), false);
 });
