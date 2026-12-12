@@ -1,3 +1,5 @@
+import { RemoteSettings } from "./domains/settings/components/RemoteSettings";
+import { AgentSettings } from "./domains/settings/components/AgentSettings";
 import { WorkspaceSettings } from "./domains/settings/components/WorkspaceSettings";
 import { AdvancedSettings } from "./domains/settings/components/AdvancedSettings";
 import { ResearchSettings } from "./domains/settings/components/ResearchSettings";
@@ -57,7 +59,6 @@ import { useRemoteGroupCreation } from "./hooks/useRemoteGroupCreation";
 import { usePaneSplitPersistence } from "./hooks/usePaneSplitPersistence";
 import { waitForPaintedFrame } from "./lib/paint";
 import { useRemoteSettings } from "./hooks/useRemoteSettings";
-import RemoteSettingsForm, { RemoteProbeStatus } from "./components/RemoteSettingsForm";
 import { unknownErrorMessage } from "./lib/errors";
 import { recordRemoteStartup, reconcileRemoteReservation } from "./lib/remoteStartup";
 import RemoteConnectionDetailsText from "./components/RemoteConnectionDetailsText";
@@ -91,7 +92,6 @@ import type {
 import {
   BookOpen,
   Check,
-  ChevronDown,
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
@@ -126,11 +126,10 @@ import {
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getAgentUiAdapter } from "./adapters";
-import { ADAPTER_ICON_BY_ID, adapterIconClassName, adapterIconFor } from "./lib/adapterIcons";
+import { adapterIconFor } from "./lib/adapterIcons";
 import { writeClipboardText } from "./lib/clipboard";
 import {
   adapterCanLaunchResearch,
-  adapterReadinessLabel,
   adapterReadinessMessage,
   readyAdaptersFirst,
 } from "./lib/adapterReadiness";
@@ -326,10 +325,7 @@ import {
   upsertThreadGraphs,
 } from "./lib/appHelpers";
 import { sanitizeTerminalTitle, usesShellFirstMessageTitle } from "./lib/terminalTitle";
-import {
-  remoteSettingsDraft,
-  unconfiguredSshAliases,
-} from "./lib/remoteSettings";
+import { unconfiguredSshAliases } from "./lib/remoteSettings";
 import {
   agentTabStatusDotClass,
   agentTabStatusPill,
@@ -681,7 +677,6 @@ import {
   worktreeStatus,
 } from "./lib/api";
 import type {
-  AgentAdapterMetadata,
   AgentInfo,
   ArtifactInfo,
   ConversationHistoryRef,
@@ -1035,24 +1030,6 @@ interface TurnPaneSurface {
   topFraction: number;
   heightFraction: number;
   hasTurnSidebar: boolean;
-}
-
-function settingsAgentResearchSummary(adapter: AgentAdapterMetadata): string | null {
-  if (!adapter.supportsResearch) {
-    return null;
-  }
-  switch (adapter.researchReadiness) {
-    case "ready":
-      return "Research ready";
-    case "missing":
-      return "Research unavailable";
-    case "needsAuth":
-      return "Research sign-in needed";
-    case "unsupportedVersion":
-      return "Research needs update";
-    case "error":
-      return "Research needs attention";
-  }
 }
 
 /** Catalog colors are bare RRGGBB hex; CSS needs the leading '#'. */
@@ -2089,24 +2066,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     showAppToast,
   });
   const {
-    expandedSettingsRemoteId,
     remoteAddMenuOpen,
     setRemoteAddMenuOpen,
     remoteAddMenuRef,
     remoteAddMenuButtonRef,
-    remoteSettingsDraftState,
-    remoteSettingsDraftIsNew,
     remoteSettingsSaving,
     remoteSettingsError,
     remoteDeleteConfirm,
     setRemoteDeleteConfirm,
     remoteDeleteConfirmButtonRef,
-    remoteProbeLoadingId,
-    beginAddingRemote,
-    beginAddingRemoteFromSshAlias,
-    beginCopyingRemote,
-    toggleRemoteSettings,
-    testRemoteSettings,
     removeRemoteSettings,
   } = remoteSettings;
   const [sshConfigAliases, setSshConfigAliases] = useState<string[]>([]);
@@ -14037,411 +14005,29 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
       case "agents":
         return (
-          <SettingsGroup bare>
-            <SettingsSearchable
-              searchText={`agent providers cli binary version install sign in login update ${(
-                config?.adapters ?? []
-              )
-                .map((adapter) => adapter.label)
-                .join(" ")}`}
-            >
-              <div className="settings-list-bar">
-                <p>qmux uses your coding agent subscriptions.</p>
-                <button
-                  type="button"
-                  className="control-button"
-                  disabled={adapterProbeLoading}
-                  onClick={() =>
-                    void refreshAdapterReadiness({ force: true }).catch(() => undefined)
-                  }
-                >
-                  <RefreshCw
-                    size={13}
-                    className={adapterProbeLoading ? "is-spinning" : undefined}
-                    aria-hidden="true"
-                  />
-                  {adapterProbeLoading ? "Checking…" : "Check again"}
-                </button>
-              </div>
-              {adapterProbeError ? (
-                <p className="settings-agent-error" role="alert">
-                  {adapterProbeError}
-                </p>
-              ) : null}
-              <div className="settings-agent-list">
-                {readyAdaptersFirst(config?.adapters ?? []).map((adapter) => {
-                  const isExpanded = expandedSettingsAgentIds.has(adapter.instanceId);
-                  const researchSummary = settingsAgentResearchSummary(adapter);
-                  const safeInstanceId = encodeURIComponent(adapter.instanceId);
-                  const summaryId = `settings-agent-summary-${safeInstanceId}`;
-                  const detailsId = `settings-agent-details-${safeInstanceId}`;
-                  return (
-                    <section
-                      className="settings-agent-card"
-                      key={adapter.instanceId}
-                      title={`${adapter.target.label} · ${adapter.instanceId}`}
-                    >
-                      <button
-                        id={summaryId}
-                        type="button"
-                        className="settings-agent-summary"
-                        aria-expanded={isExpanded}
-                        aria-controls={detailsId}
-                        onClick={() => {
-                          setExpandedSettingsAgentIds((current) => {
-                            const next = new Set(current);
-                            if (next.has(adapter.instanceId)) {
-                              next.delete(adapter.instanceId);
-                            } else {
-                              next.add(adapter.instanceId);
-                            }
-                            return next;
-                          });
-                        }}
-                      >
-                        <ChevronDown
-                          size={13}
-                          className={`settings-agent-chevron${isExpanded ? " is-open" : ""}`}
-                          aria-hidden="true"
-                        />
-                        <img
-                          src={ADAPTER_ICON_BY_ID[adapter.id]}
-                          className={`settings-agent-icon ${adapterIconClassName(adapter.id)}`}
-                          alt=""
-                          aria-hidden="true"
-                        />
-                        <span className="settings-agent-identity">
-                          <strong>{adapter.label}</strong>
-                          <span className="settings-agent-summary-meta">
-                            {adapter.version ?? (adapter.resolvedBinary ? "Checking…" : "Not found")}
-                            {researchSummary ? ` · ${researchSummary}` : null}
-                          </span>
-                        </span>
-                        <SettingsStatus
-                          tone={
-                            adapter.readiness === "ready"
-                              ? "ok"
-                              : adapter.readiness === "missing"
-                                ? "neutral"
-                                : "warning"
-                          }
-                        >
-                          {adapterReadinessLabel(adapter)}
-                        </SettingsStatus>
-                      </button>
-                      {isExpanded ? (
-                        <div
-                          id={detailsId}
-                          className="settings-agent-detail"
-                          role="region"
-                          aria-labelledby={summaryId}
-                        >
-                          <dl className="settings-agent-details">
-                            <div>
-                              <dt>Binary</dt>
-                              <dd title={adapter.resolvedBinary ?? adapter.configuredBinary}>
-                                {adapter.resolvedBinary ?? adapter.configuredBinary}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt>Checked</dt>
-                              <dd>
-                                {adapter.checkedAt
-                                  ? new Date(adapter.checkedAt).toLocaleTimeString([], {
-                                      hour: "numeric",
-                                      minute: "2-digit",
-                                    })
-                                  : "Not yet"}
-                              </dd>
-                            </div>
-                          </dl>
-                          {adapter.message ? (
-                            <p className="settings-agent-message">{adapter.message}</p>
-                          ) : null}
-                          <div className="settings-agent-actions">
-                            {adapter.updateCommand &&
-                            (adapter.readiness === "unsupportedVersion" ||
-                              adapter.researchReadiness === "unsupportedVersion") ? (
-                              <button
-                                type="button"
-                                className="control-button"
-                                onClick={() => {
-                                  void writeClipboardText(adapter.updateCommand ?? "");
-                                  showAppToast("Update command copied");
-                                }}
-                              >
-                                Copy update command
-                              </button>
-                            ) : null}
-                            {adapter.loginCommand && adapter.readiness === "needsAuth" ? (
-                              <button
-                                type="button"
-                                className="control-button"
-                                onClick={() => {
-                                  void writeClipboardText(adapter.loginCommand ?? "");
-                                  showAppToast("Sign-in command copied");
-                                }}
-                              >
-                                Copy sign-in command
-                              </button>
-                            ) : null}
-                            {adapter.installUrl ? (
-                              <button
-                                type="button"
-                                className="control-button"
-                                onClick={() => {
-                                  void openExternalUrl(adapter.installUrl ?? "").catch((err) => {
-                                    setAdapterProbeError(unknownErrorMessage(err));
-                                  });
-                                }}
-                              >
-                                {adapter.readiness === "missing" ? "Install guide" : "Docs"}
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-                      ) : null}
-                    </section>
-                  );
-                })}
-              </div>
-              <p className="settings-list-foot">
-                Set custom executable paths under{" "}
-                <SettingsLiteral>adapters.*.binary</SettingsLiteral> in{" "}
-                <SettingsLiteral>qmux.config.json</SettingsLiteral>.
-              </p>
-            </SettingsSearchable>
-          </SettingsGroup>
+          <AgentSettings
+            config={config}
+            expandedSettingsAgentIds={expandedSettingsAgentIds}
+            setExpandedSettingsAgentIds={setExpandedSettingsAgentIds}
+            showAppToast={showAppToast}
+            adapterProbeLoading={adapterProbeLoading}
+            adapterProbeError={adapterProbeError}
+            setAdapterProbeError={setAdapterProbeError}
+            refreshAdapterReadiness={refreshAdapterReadiness}
+          />
         );
 
       case "remotes":
         return (
-          <SettingsGroup bare>
-            <SettingsSearchable
-              searchText={`remote machines ssh host server tmux connection add ${(
-                config?.remotes ?? []
-              )
-                .map((remote) => `${remote.label} ${remote.host}`)
-                .join(" ")}`}
-            >
-              <div className="settings-list-bar">
-                <p>Add a machine from your SSH config or by host name.</p>
-                <div className="settings-remote-add-group" ref={remoteAddMenuRef}>
-                  <button
-                    type="button"
-                    className="control-button settings-remote-add settings-remote-add-main"
-                    disabled={remoteSettingsSaving || remoteSettingsDraftIsNew}
-                    onClick={() => {
-                      setRemoteAddMenuOpen(false);
-                      beginAddingRemote();
-                    }}
-                  >
-                    <Plus size={13} aria-hidden="true" />
-                    Add remote
-                  </button>
-                  <button
-                    ref={remoteAddMenuButtonRef}
-                    type="button"
-                    className="control-button settings-remote-add settings-remote-add-menu-button"
-                    disabled={remoteSettingsSaving || remoteSettingsDraftIsNew}
-                    aria-label="Add remote options"
-                    aria-haspopup="menu"
-                    aria-expanded={remoteAddMenuOpen}
-                    aria-controls="settings-remote-add-menu"
-                    onClick={() => {
-                      const opening = !remoteAddMenuOpen;
-                      setRemoteAddMenuOpen(opening);
-                      if (opening && !sshConfigAliasesLoading) {
-                        void refreshSshConfigAliases();
-                      }
-                    }}
-                  >
-                    <ChevronDown size={13} aria-hidden="true" />
-                  </button>
-                  {remoteAddMenuOpen ? (
-                    <div
-                      id="settings-remote-add-menu"
-                      className="popover-surface popover-surface--context settings-remote-add-menu"
-                      role="menu"
-                      aria-label="Add remote options"
-                    >
-                      <div className="group-context-actions">
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="control-button"
-                          autoFocus
-                          onClick={() => {
-                            setRemoteAddMenuOpen(false);
-                            beginAddingRemote();
-                          }}
-                        >
-                          <Plus size={13} aria-hidden="true" />
-                          <span>Add manually</span>
-                        </button>
-                        <div className="context-menu-divider" role="separator" />
-                        <div className="settings-remote-add-menu-label" role="presentation">
-                          From SSH config
-                        </div>
-                        <div
-                          className="settings-remote-add-menu-aliases"
-                          role="group"
-                          aria-label="From SSH config"
-                        >
-                          {availableSshConfigAliases.map((alias) => (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="control-button"
-                              key={alias}
-                              onClick={() => {
-                                setRemoteAddMenuOpen(false);
-                                beginAddingRemoteFromSshAlias(alias);
-                              }}
-                            >
-                              <Globe size={13} aria-hidden="true" />
-                              <span title={alias}>{alias}</span>
-                            </button>
-                          ))}
-                          {availableSshConfigAliases.length === 0 ? (
-                            <div
-                              className="settings-remote-add-menu-empty"
-                              role="menuitem"
-                              aria-disabled="true"
-                              aria-live="polite"
-                              title={sshConfigAliasesError ?? undefined}
-                            >
-                              {sshConfigAliasesLoading
-                                ? "Loading SSH hosts…"
-                                : sshConfigAliasesError
-                                  ? "Couldn’t load SSH config"
-                                  : sshConfigAliases.length > 0
-                                    ? "All SSH hosts are already added"
-                                    : "No SSH hosts found"}
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-              <div className="settings-agent-list settings-remote-list">
-                {remoteSettingsDraftIsNew && remoteSettingsDraftState ? (
-                  <section className="settings-agent-card settings-remote-card">
-                    <div className="settings-remote-new-heading">
-                      <Globe size={16} aria-hidden="true" />
-                      <strong>New remote</strong>
-                    </div>
-                    <RemoteSettingsForm
-                      controller={remoteSettings}
-                      remotes={config?.remotes ?? []}
-                      sshConfigAliases={sshConfigAliases}
-                    />
-                  </section>
-                ) : null}
-                {(config?.remotes ?? []).map((remote) => {
-                  const isExpanded = expandedSettingsRemoteId === remote.id;
-                  const safeRemoteId = encodeURIComponent(remote.id);
-                  const summaryId = `settings-remote-summary-${safeRemoteId}`;
-                  const detailsId = `settings-remote-details-${safeRemoteId}`;
-                  return (
-                    <section className="settings-agent-card settings-remote-card" key={remote.id}>
-                      <button
-                        id={summaryId}
-                        type="button"
-                        className="settings-agent-summary settings-remote-summary"
-                        aria-expanded={isExpanded}
-                        aria-controls={detailsId}
-                        onClick={() => toggleRemoteSettings(remote)}
-                      >
-                        <ChevronDown
-                          size={13}
-                          className={`settings-agent-chevron${isExpanded ? " is-open" : ""}`}
-                          aria-hidden="true"
-                        />
-                        <Globe size={16} className="settings-remote-icon" aria-hidden="true" />
-                        <span className="settings-agent-identity">
-                          <strong>{remote.label}</strong>
-                          <span className="settings-agent-summary-meta">{remote.host}</span>
-                        </span>
-                        <span className="settings-remote-source">
-                          {remote.source === "config" ? "Config file" : "Saved"}
-                        </span>
-                      </button>
-                      {isExpanded ? (
-                        <div id={detailsId} role="region" aria-labelledby={summaryId}>
-                          {remote.source === "preferences" ? (
-                            <RemoteSettingsForm
-                              controller={remoteSettings}
-                              remotes={config?.remotes ?? []}
-                              sshConfigAliases={sshConfigAliases}
-                            />
-                          ) : (
-                            <div className="settings-remote-detail settings-remote-readonly">
-                              <dl className="settings-agent-details">
-                                <div>
-                                  <dt>ID</dt>
-                                  <dd>{remote.id}</dd>
-                                </div>
-                                <div>
-                                  <dt>Multiplexer</dt>
-                                  <dd>{remote.multiplexer}</dd>
-                                </div>
-                                <div>
-                                  <dt>Workspace root</dt>
-                                  <dd>{remote.workspaceRoot ?? "Default"}</dd>
-                                </div>
-                                <div>
-                                  <dt>qmux CLI</dt>
-                                  <dd>{remote.qmuxCli ?? "qmux-cli"}</dd>
-                                </div>
-                              </dl>
-                              {remoteSettingsError ? (
-                                <p className="settings-agent-error" role="alert">
-                                  {remoteSettingsError}
-                                </p>
-                              ) : null}
-                              <RemoteProbeStatus controller={remoteSettings} probeKey={remote.id} />
-                              <div className="settings-remote-actions">
-                                <button
-                                  type="button"
-                                  className="control-button settings-remote-test"
-                                  disabled={remoteProbeLoadingId === remote.id}
-                                  onClick={() => void testRemoteSettings(remoteSettingsDraft(remote))}
-                                >
-                                  {remoteProbeLoadingId === remote.id ? "Testing…" : "Test connection"}
-                                </button>
-                                <button
-                                  type="button"
-                                  className="control-button"
-                                  disabled={remoteProbeLoadingId === remote.id}
-                                  onClick={() => beginCopyingRemote(remote)}
-                                >
-                                  Copy to my remotes
-                                </button>
-                              </div>
-                              <p className="settings-hint">
-                                This remote is configured in{" "}
-                                <SettingsLiteral>qmux.config.json</SettingsLiteral>. Edit the file
-                                to change it, or save a copy to edit here.
-                              </p>
-                            </div>
-                          )}
-                        </div>
-                      ) : null}
-                    </section>
-                  );
-                })}
-                {(config?.remotes?.length ?? 0) === 0 && !remoteSettingsDraftIsNew ? (
-                  <div className="settings-remote-empty">
-                    <Globe size={22} aria-hidden="true" />
-                    <span>Add a remote machine to open tabs on it.</span>
-                  </div>
-                ) : null}
-              </div>
-            </SettingsSearchable>
-          </SettingsGroup>
+          <RemoteSettings
+            config={config}
+            remoteSettings={remoteSettings}
+            sshConfigAliases={sshConfigAliases}
+            sshConfigAliasesLoading={sshConfigAliasesLoading}
+            sshConfigAliasesError={sshConfigAliasesError}
+            availableSshConfigAliases={availableSshConfigAliases}
+            refreshSshConfigAliases={refreshSshConfigAliases}
+          />
         );
 
       case "appearance":
