@@ -1,3 +1,4 @@
+import { useComposerDrafts } from "./domains/composer/useComposerDrafts";
 import { useJournal } from "./domains/journal/useJournal";
 import { usePaneTitles } from "./domains/titles/usePaneTitles";
 import { PaneTabRow } from "./domains/sidebar/components/PaneTabRow";
@@ -41,12 +42,10 @@ import {
   parseOpaqueHexColor,
 } from "./lib/nativeTerminalLayout";
 import { createPortal, flushSync } from "react-dom";
-import { ComposerDrafts } from "./lib/composerDrafts";
 import { composerFileDrops } from "./lib/composerFileDrop";
 import {
   afterStartupPaint,
   loadInitialWorkspace,
-  reconcileStartupDrafts,
   startupResearchPane,
 } from "./lib/startupHydration";
 import RemoteLinkContextMenu from "./components/RemoteLinkContextMenu";
@@ -533,7 +532,6 @@ import {
   getPaneSplits,
   getOpenRouterKey,
   setOpenRouterKey,
-  getAgentDraft,
   getComposerSnapshot,
   getThreadGraph,
   openAssistantReader,
@@ -592,7 +590,6 @@ import {
   setNativeTerminalKeyboardOwner,
   setNativeTerminalStageBackstop,
   setPaneLayout,
-  setAgentDraft as persistAgentDraft,
   setAgentTranscript,
   setAgentTyping,
   setMenuBarVisible,
@@ -864,10 +861,6 @@ const PANE_CONTEXT_MENU_ESTIMATED_HEIGHT = 190;
 const GROUP_CONTEXT_MENU_WIDTH = 220;
 const GROUP_CONTEXT_MENU_ESTIMATED_HEIGHT = 270;
 const APP_TOAST_TIMEOUT_MS = 5000;
-// How long the composer can sit idle before its draft is flushed to disk. The
-// in-memory copy updates on every keystroke (so tab switches never lose it); the
-// disk write is debounced so a paused composer — and a restart — can recover it.
-const DRAFT_FLUSH_DEBOUNCE_MS = 1000;
 // Upper bound on the per-agent hook-event history. This feed accumulates for an
 // agent's whole lifetime (it backs the "copy transcript as JSON" export), so
 // without a cap a long-running, tool-heavy agent grows the array without limit.
@@ -1030,11 +1023,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const panesRef = useRef<PaneInfo[]>([]);
   const agentsRef = useRef<AgentInfo[]>([]);
   const queuedTurnsByAgentRef = useRef<Record<string, QueuedTurn[]>>({});
-  // Composer drafts live here keyed by agent so they survive tab switches; the
-  // ref mirrors the state for synchronous reads from the debounced disk flush.
-  const draftsByAgentRef = useRef<Record<string, string>>({});
-  const composerDraftsRef = useRef(new ComposerDrafts());
-  const draftFlushTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const {
+    draftsByAgent, composerDrafts, setAgentDraft, registerComposerDraftFlusher,
+    flushPendingDrafts, hydrateDrafts, restoreAgentDraft, retainDrafts,
+  } = useComposerDrafts();
   // Per-agent queue scroll positions, so switching tabs (even through a shell pane,
   // which unmounts the composer) restores where each queue was left. Ephemeral: a ref
   // so scroll updates never re-render, and the whole thing is dropped on app restart.
@@ -1328,8 +1320,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // The agent whose split cell a queued-card drag is currently hovering, so that
   // cell can render as the drop target while dragging a card between splits.
   const [queueDropTargetAgentId, setQueueDropTargetAgentId] = useState<string | null>(null);
-  const [draftsByAgent, setDraftsByAgentState] = useState<Record<string, string>>({});
-  const startupDraftOverridesRef = useRef<Map<string, string> | null>(new Map());
   const [activePaneId, setActivePaneIdState] = useState<string | null>(null);
   const activePaneIdRef = useRef(activePaneId);
   activePaneIdRef.current = activePaneId;
@@ -3089,7 +3079,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   useEffect(() => {
     const ids = new Set(agents.map((agent) => agent.id));
     transcriptOptionsRequestTrackerRef.current.retain(ids);
-    composerDraftsRef.current.retain(ids);
+    retainDrafts(ids);
     const pruneRecord = <T,>(current: Record<string, T>): Record<string, T> => {
       const next = Object.fromEntries(Object.entries(current).filter(([id]) => ids.has(id)));
       return Object.keys(next).length === Object.keys(current).length ? current : next;
@@ -3103,9 +3093,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     });
     for (const id of Object.keys(queuedTurnsByAgentRef.current)) {
       if (!ids.has(id)) delete queuedTurnsByAgentRef.current[id];
-    }
-    for (const id of Object.keys(draftsByAgentRef.current)) {
-      if (!ids.has(id)) delete draftsByAgentRef.current[id];
     }
     for (const id of Object.keys(hookEventsByAgentRef.current)) {
       if (!ids.has(id)) delete hookEventsByAgentRef.current[id];
@@ -4100,68 +4087,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setQueuedTurnsByAgentState(nextQueues);
   }
 
-  // Records a composer draft: the in-memory copy updates immediately so the text
-  // is there when the user returns to the tab, while the disk write is debounced
-  // (clearing flushes at once so a sent/emptied draft never lingers in state.json).
-  function setAgentDraft(agentId: string, draft: string) {
-    composerDraftsRef.current.set(agentId, draft);
-    startupDraftOverridesRef.current?.set(agentId, draft);
-    const nextDrafts = { ...draftsByAgentRef.current };
-    if (draft) {
-      nextDrafts[agentId] = draft;
-    } else {
-      delete nextDrafts[agentId];
-    }
-    draftsByAgentRef.current = nextDrafts;
-    setDraftsByAgentState(nextDrafts);
-
-    const timers = draftFlushTimersRef.current;
-    const pending = timers[agentId];
-    if (pending !== undefined) {
-      clearTimeout(pending);
-      delete timers[agentId];
-    }
-    if (!draft) {
-      void persistAgentDraft(agentId, "").catch(() => undefined);
-      return;
-    }
-    timers[agentId] = setTimeout(() => {
-      delete timers[agentId];
-      void persistAgentDraft(agentId, draftsByAgentRef.current[agentId] ?? "").catch(
-        () => undefined,
-      );
-    }, DRAFT_FLUSH_DEBOUNCE_MS);
-  }
-
-  // Composer-local edit flushers, registered by each mounted NativeInput. The
-  // composer holds keystrokes locally behind a short debounce, so a quit/close
-  // flush must first pull those edits into draftsByAgentRef before writing to
-  // disk — otherwise the last moments of typing are invisible to it.
-  const composerDraftFlushersRef = useRef(new Set<() => void>());
-  const registerComposerDraftFlusher = useCallback((flush: () => void) => {
-    composerDraftFlushersRef.current.add(flush);
-    return () => {
-      composerDraftFlushersRef.current.delete(flush);
-    };
-  }, []);
-
-  // Flushes every still-pending debounced draft right now (used when the window is
-  // going away, so the last second of typing is not lost on a quick close).
-  function flushPendingDrafts() {
-    // Drain composer-local edits first; each flusher synchronously pushes into
-    // draftsByAgentRef (and re-arms a disk timer that the loop below collects).
-    for (const flush of composerDraftFlushersRef.current) {
-      flush();
-    }
-    const timers = draftFlushTimersRef.current;
-    for (const [agentId, timer] of Object.entries(timers)) {
-      clearTimeout(timer);
-      delete timers[agentId];
-      void persistAgentDraft(agentId, draftsByAgentRef.current[agentId] ?? "").catch(
-        () => undefined,
-      );
-    }
-  }
 
   // Compact directory label for a pane tab. Worktrees under the workspace root
   // are shown relative to it (e.g. "group-1/agent-1"); home paths use ~/ and
@@ -5437,14 +5362,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           ...composers.queues,
           ...queuedTurnsByAgentRef.current,
         });
-        for (const flush of composerDraftFlushersRef.current) flush();
-        const restoredDrafts = reconcileStartupDrafts(
-          composers.drafts, draftsByAgentRef.current, startupDraftOverridesRef.current ?? new Map(),
-        );
-        startupDraftOverridesRef.current = null;
-        for (const [id, text] of Object.entries(restoredDrafts)) composerDraftsRef.current.set(id, text);
-        draftsByAgentRef.current = restoredDrafts;
-        setDraftsByAgentState(restoredDrafts);
+        hydrateDrafts(composers.drafts);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
@@ -8016,22 +7934,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       );
       if (restoredAgent) {
         void refreshAgentTurnQueue(restoredAgent.id).catch(() => undefined);
-        const draftBeforeRestore = composerDraftsRef.current.read(restoredAgent.id).draft;
-        void getAgentDraft(restoredAgent.id)
-          .then((draft) => {
-            if (composerDraftsRef.current.read(restoredAgent.id).draft !== draftBeforeRestore) return;
-            startupDraftOverridesRef.current?.set(restoredAgent.id, draft ?? "");
-            const nextDrafts = { ...draftsByAgentRef.current };
-            if (draft) {
-              nextDrafts[restoredAgent.id] = draft;
-            } else {
-              delete nextDrafts[restoredAgent.id];
-            }
-            composerDraftsRef.current.set(restoredAgent.id, draft ?? "");
-            draftsByAgentRef.current = nextDrafts;
-            setDraftsByAgentState(nextDrafts);
-          })
-          .catch(() => undefined);
+        restoreAgentDraft(restoredAgent.id);
       }
 
       requestAnimationFrame(() => {
@@ -11955,7 +11858,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 onMoveQueuedTurn={(targetAgentId, index, turn, expectedId) =>
                   void moveQueuedTurnToAgent(agent.id, targetAgentId, index, turn, expectedId)
                 }
-                composerDrafts={composerDraftsRef.current}
+                composerDrafts={composerDrafts}
                 onDraftChange={setAgentDraft}
                 registerDraftFlusher={registerComposerDraftFlusher}
                 onWaitTargetHover={setWaitTargetHoverAgentId}
