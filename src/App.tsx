@@ -1,3 +1,4 @@
+import { useSidebarDrag } from "./domains/sidebar/useSidebarDrag";
 import { useTurnQueues } from "./domains/composer/useTurnQueues";
 import { useComposerDrafts } from "./domains/composer/useComposerDrafts";
 import { useJournal } from "./domains/journal/useJournal";
@@ -20,7 +21,6 @@ import { useWorktrees } from "./domains/worktrees/useWorktrees";
 import { useArtifacts } from "./domains/artifacts/useArtifacts";
 import { useNotifications } from "./domains/notifications/useNotifications";
 import { middleTruncatePath } from "./domains/sidebar/paths";
-import { paneDropTargetsEqual, groupDropTargetsEqual, pointInRect } from "./domains/sidebar/dropTargets";
 import { toggledPaneRecord, paneRecordWithFlag, sameLayout, sameStringList } from "./domains/panes/layout";
 import {
   partitionResearchTrees,
@@ -354,12 +354,9 @@ import type {
   ExitDialogState,
   ExitPreflightRequest,
   GroupDropTarget,
-  GroupPointerDrag,
   PaneContextMenuState,
   PaneDropTarget,
-  PaneTabPointerDrag,
 } from "./appTypes";
-import { computeSidebarPaneDropTarget } from "./lib/sidebarPaneDropTarget";
 import {
   movePaneAdjacentToPane,
   movePaneAfter,
@@ -377,7 +374,6 @@ import {
   fullStageSplitRect,
   joinPaneSplit,
   normalizePaneSplitsForPanes,
-  paneAtStagePoint,
   paneSplitAxis,
   paneSplitFlagIsEnabled,
   paneSplitForPane,
@@ -396,7 +392,6 @@ import {
   splitCalc,
   splitFractions,
   splitRectOffsets,
-  splitRectPixels,
   fullWidthSplitPaneIds,
   splitRectStartsAtStageTop,
   splitSpawnColumns,
@@ -633,8 +628,6 @@ const LEFT_SIDEBAR_DEFAULT_WIDTH = 268;
 
 const LEFT_SIDEBAR_MIN_WIDTH = 160;
 const LEFT_SIDEBAR_MAX_WIDTH = 420;
-const PANE_TAB_DRAG_START_THRESHOLD = 4;
-const PANE_TAB_DRAG_CLICK_SUPPRESS_MS = 100;
 type ResearchViewedAckOptions = {
   /** A real exposure edge (selection, focus, composer close) should check the
    * backend even when the current sidebar snapshot carries no attention bit. */
@@ -1044,8 +1037,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const splitPaneRightRef = useRef<(pane: PaneInfo) => void | Promise<void>>(() => {});
   const canToggleActiveTranscriptExpandedRef = useRef(false);
   const toggleActiveTranscriptExpandedRef = useRef<() => void>(() => {});
-  const paneTabPointerDragRef = useRef<PaneTabPointerDrag | null>(null);
-  const groupPointerDragRef = useRef<GroupPointerDrag | null>(null);
   const suppressGroupMenuButtonClickRef = useRef(false);
   const toggleActiveBrowserOverlayRef = useRef<() => void>(() => {});
   const closeActiveBrowserOverlayRef = useRef<() => void>(() => {});
@@ -1076,8 +1067,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       void setAgentTyping(current.agentId, false).catch(() => undefined);
     }
   }, []);
-  const paneDropTargetRef = useRef<PaneDropTarget | null>(null);
-  const groupDropTargetRef = useRef<GroupDropTarget | null>(null);
   const paneReorderPersistChainRef = useRef<Promise<void>>(Promise.resolve());
   const paneReorderRequestSeqRef = useRef(0);
   const groupReorderPersistChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -1100,7 +1089,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const lastActivePaneBySplitRef = useRef(new Map<string, string>());
   const activeTabPersistenceReadyRef = useRef(false);
   const appToastTimerRef = useRef<number | null>(null);
-  const suppressPaneTabClickRef = useRef(false);
   const dismissedRecoveredPaneIdsRef = useRef<Set<string>>(new Set());
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const configRef = useRef<RuntimeConfig | null>(null);
@@ -2026,8 +2014,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // Also cover restored/backend selections and newly created or changed splits.
     rememberActiveSplitPane(lastActivePaneBySplitRef.current, paneSplits, activePaneId);
   }, [activePaneId, paneSplits]);
-  const [draggingPaneId, setDraggingPaneId] = useState<string | null>(null);
-  const [paneDropTarget, setPaneDropTarget] = useState<PaneDropTarget | null>(null);
   // Shared by every pointer drag that changes a terminal host rectangle. DOM
   // layout keeps following the pointer while the native frames stay committed
   // at their pre-drag size until pointerup/pointercancel.
@@ -2042,8 +2028,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     index: number;
     startOffset: number;
   } | null>(null);
-  const [draggingGroupId, setDraggingGroupId] = useState<string | null>(null);
-  const [groupDropTarget, setGroupDropTarget] = useState<GroupDropTarget | null>(null);
   const {
     artifactUndo, artifactTrayUiByWorkspace, hideOpenArtifactTray, handleArtifactEvent,
     removeArtifact, undoArtifactRemove, clearGroupArtifacts, openArtifactExternally,
@@ -3855,6 +3839,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     getDiagramLightbox,
     getDiagramLightbox,
   );
+  const {
+    draggingPaneId, paneDropTarget, draggingGroupId, groupDropTarget,
+    handleGroupHeaderPointerDown, handleGroupHeaderPointerMove, handleGroupHeaderPointerUp,
+    handleGroupHeaderPointerCancel, handlePaneTabPointerDown, handlePaneTabPointerMove,
+    handlePaneTabPointerUp, handlePaneTabPointerCancel, paneClickSuppressed,
+  } = useSidebarDrag({
+    paneListRef, mainStageRef, groups, panes, sidebarMode, paneById, activeSplitLayout,
+    visibleTerminalPaneIds, visibleTerminalPanes, terminalGroups, splitRectForVisiblePane,
+    terminalSplitDropAxis, applyDropTarget, applyGroupDropTarget,
+  });
+
   // This is the shared hard-input policy for every visible native surface and
   // for the logical owner calculation below. Keeping it single-sourced avoids
   // a modal disabling pointer claims while the owner coordinator still grants
@@ -8136,166 +8131,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handleGroupHeaderPointerDown(event: ReactPointerEvent<HTMLDivElement>, groupId: string) {
-    if (event.button !== 0) {
-      return;
-    }
-    if (
-      event.target instanceof HTMLElement &&
-      event.target.closest(".pane-group-collapse-button, .pane-group-menu-button")
-    ) {
-      return;
-    }
-    groupPointerDragRef.current = {
-      pointerId: event.pointerId,
-      groupId,
-      startX: event.clientX,
-      startY: event.clientY,
-      active: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function handleGroupHeaderPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = groupPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-
-    if (!drag.active) {
-      const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-      if (distance < PANE_TAB_DRAG_START_THRESHOLD) {
-        return;
-      }
-      drag.active = true;
-      setDraggingGroupId(drag.groupId);
-      updateGroupDropTarget(null);
-      updatePaneDropTarget(null);
-    }
-
-    event.preventDefault();
-    updateGroupDropTarget(computeGroupDragDropTarget(event.clientX, event.clientY, drag.groupId));
-  }
-
-  function handleGroupHeaderPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = groupPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // The pointer may already have been released by the platform.
-    }
-
-    groupPointerDragRef.current = null;
-    if (!drag.active) {
-      return;
-    }
-
-    event.preventDefault();
-    const target =
-      groupDropTargetRef.current ??
-      computeGroupDragDropTarget(event.clientX, event.clientY, drag.groupId);
-    clearGroupDrag();
-    if (target === null) {
-      return;
-    }
-    applyGroupDropTarget(drag.groupId, target);
-  }
-
-  function handleGroupHeaderPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = groupPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    groupPointerDragRef.current = null;
-    clearGroupDrag();
-  }
-
-  function handlePaneTabPointerDown(event: ReactPointerEvent<HTMLDivElement>, paneId: string) {
-    if (event.button !== 0) {
-      return;
-    }
-    if (
-      event.target instanceof HTMLElement &&
-      event.target.closest(".pane-tab-close, .pane-tab-status-clickable, .pane-tab-dot-button")
-    ) {
-      return;
-    }
-    paneTabPointerDragRef.current = {
-      pointerId: event.pointerId,
-      paneId,
-      startX: event.clientX,
-      startY: event.clientY,
-      active: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  function handlePaneTabPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = paneTabPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-
-    if (!drag.active) {
-      const distance = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-      if (distance < PANE_TAB_DRAG_START_THRESHOLD) {
-        return;
-      }
-      drag.active = true;
-      setDraggingPaneId(drag.paneId);
-      updatePaneDropTarget(null);
-    }
-
-    event.preventDefault();
-    updatePaneDropTarget(computePaneDragDropTarget(event.clientX, event.clientY, drag.paneId));
-  }
-
-  function handlePaneTabPointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = paneTabPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // The pointer may already have been released by the platform.
-    }
-
-    paneTabPointerDragRef.current = null;
-    if (!drag.active) {
-      return;
-    }
-
-    event.preventDefault();
-    suppressPaneTabClickRef.current = true;
-    window.setTimeout(() => {
-      suppressPaneTabClickRef.current = false;
-    }, PANE_TAB_DRAG_CLICK_SUPPRESS_MS);
-
-    const target = computePaneDragDropTarget(event.clientX, event.clientY, drag.paneId);
-    clearPaneTabDrag();
-    if (target === null) {
-      return;
-    }
-    applyDropTarget(drag.paneId, target);
-  }
-
-  function handlePaneTabPointerCancel(event: ReactPointerEvent<HTMLDivElement>) {
-    const drag = paneTabPointerDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    paneTabPointerDragRef.current = null;
-    clearPaneTabDrag();
-  }
-
   function handlePaneTabClick(paneId: string) {
-    if (suppressPaneTabClickRef.current) {
+    if (paneClickSuppressed()) {
       return;
     }
     const researchNode = researchNodeByPaneId.get(paneId);
@@ -8308,154 +8145,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   function handlePaneTabDoubleClick(pane: PaneInfo) {
-    if (suppressPaneTabClickRef.current) {
+    if (paneClickSuppressed()) {
       return;
     }
     openRenameDialog(pane);
-  }
-
-  function updatePaneDropTarget(target: PaneDropTarget | null) {
-    if (paneDropTargetsEqual(paneDropTargetRef.current, target)) {
-      return;
-    }
-    paneDropTargetRef.current = target;
-    setPaneDropTarget(target);
-  }
-
-  function updateGroupDropTarget(target: GroupDropTarget | null) {
-    if (groupDropTargetsEqual(groupDropTargetRef.current, target)) {
-      return;
-    }
-    groupDropTargetRef.current = target;
-    setGroupDropTarget(target);
-  }
-
-  function clearPaneTabDrag() {
-    paneDropTargetRef.current = null;
-    setDraggingPaneId(null);
-    setPaneDropTarget(null);
-  }
-
-  function clearGroupDrag() {
-    groupDropTargetRef.current = null;
-    setDraggingGroupId(null);
-    setGroupDropTarget(null);
-  }
-
-  // Classifies a pointer position during a drag into a gap before or after a row.
-  // Gaps adjacent to the dragged tab are suppressed because they are no-op moves.
-  function computePaneDragDropTarget(
-    clientX: number,
-    clientY: number,
-    dragId: string,
-  ): PaneDropTarget | null {
-    const stage = mainStageRef.current;
-    if (stage && pointInRect(stage.getBoundingClientRect(), clientX, clientY)) {
-      return computeTerminalSplitDropTarget(clientX, clientY, dragId);
-    }
-
-    const list = paneListRef.current;
-    if (list && pointInRect(list.getBoundingClientRect(), clientX, clientY)) {
-      const sourceGroupId = panes.find((pane) => pane.id === dragId)?.groupId;
-      return computeSidebarPaneDropTarget(
-        list,
-        clientY,
-        dragId,
-        panes,
-        sidebarMode === "terminal" &&
-          groups.some((group) => group.id === sourceGroupId && group.scope === "terminal"),
-      );
-    }
-
-    return null;
-  }
-
-  function computeGroupDragDropTarget(
-    clientX: number,
-    clientY: number,
-    dragGroupId: string,
-  ): GroupDropTarget | null {
-    const list = paneListRef.current;
-    if (!list || !pointInRect(list.getBoundingClientRect(), clientX, clientY)) {
-      return null;
-    }
-
-    const rows = Array.from(list.querySelectorAll(".pane-group[data-group-id]")).filter(
-      (child): child is HTMLElement =>
-        child instanceof HTMLElement && child.classList.contains("pane-group"),
-    );
-    const dragIndex = terminalGroups.findIndex((group) => group.id === dragGroupId);
-    if (rows.length === 0 || dragIndex < 0) {
-      return null;
-    }
-
-    const gapTarget = (index: number): GroupDropTarget | null =>
-      index === dragIndex || index === dragIndex + 1 ? null : { index };
-
-    for (const row of rows) {
-      const rowIndex = terminalGroups.findIndex((group) => group.id === row.dataset.groupId);
-      if (rowIndex < 0) {
-        continue;
-      }
-      const rect = row.getBoundingClientRect();
-      if (clientY < rect.top) {
-        return gapTarget(rowIndex);
-      }
-      if (clientY <= rect.bottom) {
-        return gapTarget(clientY < rect.top + rect.height / 2 ? rowIndex : rowIndex + 1);
-      }
-    }
-    const lastVisibleIndex = terminalGroups.findIndex(
-      (group) => group.id === rows[rows.length - 1]?.dataset.groupId,
-    );
-    return gapTarget(lastVisibleIndex >= 0 ? lastVisibleIndex + 1 : terminalGroups.length);
-  }
-
-  function computeTerminalSplitDropTarget(
-    clientX: number,
-    clientY: number,
-    dragId: string,
-  ): PaneDropTarget | null {
-    const stageRect = mainStageRef.current?.getBoundingClientRect();
-    const dragPane = panes.find((pane) => pane.id === dragId);
-    if (!stageRect || !dragPane || visibleTerminalPanes.length === 0) {
-      return null;
-    }
-    // A 2-D hit test: the old single-axis cursor walk had no way to tell nested
-    // panes apart, since several of them share a band along either axis.
-    const stage = { width: stageRect.width, height: stageRect.height };
-    const x = clientX - stageRect.left;
-    const y = clientY - stageRect.top;
-    const inStage = x >= 0 && x <= stage.width && y >= 0 && y <= stage.height;
-    const targetPaneId = activeSplitLayout
-      ? paneAtStagePoint(activeSplitLayout, stage, x, y)
-      : inStage
-        ? (visibleTerminalPaneIds[0] ?? null)
-        : null;
-    const targetPane = targetPaneId ? paneById.get(targetPaneId) : undefined;
-    if (!targetPane || targetPane.id === dragId || targetPane.groupId !== dragPane.groupId) {
-      return null;
-    }
-    const rect = splitRectForVisiblePane(targetPane.id);
-    if (!rect) {
-      return null;
-    }
-    // The drop splits along the axis the target's own branch already uses, so
-    // dragging never invents a nesting the split gestures did not.
-    const box = splitRectPixels(rect, stage);
-    const horizontal = terminalSplitDropAxis(targetPane.id) === "horizontal";
-    return {
-      kind: "terminal-split",
-      groupId: targetPane.groupId,
-      targetPaneId: targetPane.id,
-      position: horizontal
-        ? x < box.left + box.width / 2
-          ? "above"
-          : "below"
-        : y < box.top + box.height / 2
-          ? "above"
-          : "below",
-    };
   }
 
   function moveTabToNewGroup(paneId: string) {
