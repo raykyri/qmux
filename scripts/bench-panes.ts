@@ -13,7 +13,8 @@ import {
   assistantCopyActions,
 } from "../src/lib/turnTimeline";
 import { reconcileReplacedTurns } from "../src/lib/appHelpers";
-import type { Turn } from "../src/types";
+import { extendGraph } from "../src/lib/threadGraphRefresh";
+import type { TurnNode, Turn } from "../src/types";
 
 export function conversation(count: number, agentId = "bench"): Turn[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -77,6 +78,12 @@ for (const size of [200, 2000, 10000]) {
     overlayLiveTurnState(branch, window);
   });
   const serialized = JSON.stringify(graph);
+  const extended = buildSingleAgentThreadGraph(agent, [...turns, extensions[0]]);
+  const delta = JSON.stringify([extended.nodes[extensions[0].id]]);
+  measure("parse + apply one graph append " + size, () =>
+    extendGraph(graph, JSON.parse(delta) as TurnNode[]),
+  );
+  console.log("graph versus append payload", serialized.length, delta.length, "characters");
   measure("refresh + project " + size, () =>
     project(focusedBranchTurns(JSON.parse(serialized), agent)),
   );
