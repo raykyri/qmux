@@ -1,3 +1,5 @@
+import { useWorkspaceFolders } from "./domains/research/useWorkspaceFolders";
+import { RESEARCH_FOLDER_SCOPE_KEY, useResearchFolders } from "./domains/research/useResearchFolders";
 import { useTerminalPaneStyles } from "./domains/panes/useTerminalPaneStyles";
 import { useColumnResize } from "./domains/panes/useColumnResize";
 import { useSplitResize } from "./domains/panes/useSplitResize";
@@ -222,7 +224,6 @@ import {
   resolveResearchScope,
   treeForResearchScope,
   treesForResearchScope,
-  type ResearchFolderScope,
   workspaceIsInResearchScope,
 } from "./lib/researchScope";
 import ResearchDocument from "./components/research/ResearchDocument";
@@ -266,17 +267,7 @@ import {
   upsertResearchActivity,
   type ParsedResearchEvent,
 } from "./lib/researchEvents";
-import {
-  createResearchFolder,
-  emptyResearchFolderState,
-  isEmptyResearchFolderState,
-  loadResearchFolderState,
-  removeTreesFromResearchFolders,
-  RESEARCH_FOLDERS_STORAGE_KEY,
-  toggleResearchStar,
-  visibleResearchTreeIds,
-  type ResearchFolderState,
-} from "./lib/researchFolders";
+import { visibleResearchTreeIds } from "./lib/researchFolders";
 import type { OrphanedQueueGroup } from "./components/RecoveredQueuePanel";
 import {
   agentStatusLabel,
@@ -505,11 +496,8 @@ import {
   confirmAppExit,
   createGroupWithShell,
   pickGroupFolder,
-  createResearchWorkspaceWithFolder,
   renameResearchWorkspace,
-  moveResearchWorkspaceWithFolder,
   removeResearchWorkspace,
-  revealResearchWorkspace,
   ensureDefaultResearchWorkspace,
   archiveResearchTree,
   cancelResearchNode,
@@ -557,7 +545,6 @@ import {
   listResearchActivity,
   listRecentActivity,
   listResearchTrees,
-  setResearchFolders,
   getNotificationLog,
   getResearchTree,
   markAppInterfaceReady,
@@ -650,7 +637,6 @@ const ACTIVE_RESEARCH_TREE_KEY = "qmux.active-research-tree.v1";
 const RESEARCH_VISIBILITY_FILTER_KEY = "qmux.research-visibility-filter.v1";
 const LEGACY_SHOW_ARCHIVED_RESEARCH_KEY = "qmux.show-archived-research.v1";
 const ACTIVE_RESEARCH_PANE_KEY = "qmux.active-research-pane.v1";
-const RESEARCH_FOLDER_SCOPE_KEY = "qmux.research-folder-scope.v1";
 // How long after the user's last keystroke we keep holding the queue before letting a
 // finished turn auto-send the next queued message.
 const INPUT_DEQUEUE_HOLD_MS = 1500;
@@ -1293,39 +1279,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // Sidebar multi-selection (shift/meta click). Pruned against the scoped
   // active list where it is consumed, so stale ids drop out on their own.
   const [researchMultiSelectIds, setResearchMultiSelectIds] = useState<string[]>([]);
-  // Client-side folder grouping over the backend's flat research order.
-  // The grouping is owned by the backend (state.json), hydrated in boot(). It
-  // starts empty rather than reading localStorage: a stale localStorage copy is
-  // only consulted once, for the one-time migration in boot().
-  // Display building ignores memberships whose trees are absent, so this can
-  // safely lag behind deletions performed elsewhere.
-  const [researchFolderState, setResearchFolderState] =
-    useState<ResearchFolderState>(emptyResearchFolderState);
-  const [newResearchFolderRequest, setNewResearchFolderRequest] = useState<{
-    workspaceId: string;
-    treeIds: string[];
-  } | null>(null);
-  const researchFolderStateRef = useRef(researchFolderState);
-  researchFolderStateRef.current = researchFolderState;
-  // Serializes backend persists so a burst of edits lands in order and the last
-  // write wins, mirroring how tree reordering chains its persistence.
-  const researchFolderPersistChainRef = useRef<Promise<unknown>>(Promise.resolve());
-  const commitResearchFolderState = useCallback((next: ResearchFolderState) => {
-    if (next === researchFolderStateRef.current) {
-      return;
-    }
-    researchFolderStateRef.current = next;
-    setResearchFolderState(next);
-    // Optimistic locally; the durable copy lives in state.json now. A failed
-    // persist keeps the in-memory grouping (the next successful edit rewrites
-    // it) rather than reverting the user's action under them.
-    researchFolderPersistChainRef.current = researchFolderPersistChainRef.current
-      .catch(() => undefined)
-      .then(() => setResearchFolders(next))
-      .catch((err) => {
-        console.error("failed to persist research folders", err);
-      });
-  }, []);
+  const {
+    researchFolderState, newResearchFolderRequest, setNewResearchFolderRequest,
+    researchFolderScope, changeResearchFolderScope, confirmResearchFolderCreation,
+    toggleResearchStarFromSidebar, hydrateResearchFolders, removeTreeFromFolders,
+  } = useResearchFolders({
+    setResearchMultiSelectIds,
+  });
   const {
     pendingJournalIntent, journalOpen, journalOpenRef, setJournalOpen, addJournalEntry,
     journalUndo, dismissJournalUndo, removeJournalEntry, undoJournalRemove, retryJournalTweet,
@@ -1408,19 +1368,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const archivedResearchTreesRef = useRef(archivedResearchTrees);
   researchTreesRef.current = researchTrees;
   archivedResearchTreesRef.current = archivedResearchTrees;
-  // Which single folder the Research sidebar is scoped to. The raw stored
-  // value is resolved against live research workspaces wherever it is read.
-  const [researchFolderScope, setResearchFolderScope] = useState<ResearchFolderScope>(
-    () => localStorage.getItem(RESEARCH_FOLDER_SCOPE_KEY),
-  );
-  const changeResearchFolderScope = useCallback((scope: ResearchFolderScope) => {
-    setResearchFolderScope(scope);
-    if (scope) {
-      localStorage.setItem(RESEARCH_FOLDER_SCOPE_KEY, scope);
-    } else {
-      localStorage.removeItem(RESEARCH_FOLDER_SCOPE_KEY);
-    }
-  }, []);
   const [researchActivity, setResearchActivity] = useState<ResearchNode[]>([]);
   const [activeResearchDetail, setActiveResearchDetail] = useState<ResearchTreeDetail | null>(null);
   const activeResearchDetailRef = useRef(activeResearchDetail);
@@ -5035,32 +4982,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         if (researchNavRefreshSeqRef.current === initialResearchNavRevision) {
           setResearchTrees((current) => reconcileResearchTreeSummaries(current, existingResearchTrees));
         }
-        // Adopt the backend-owned grouping. One-time migration: earlier builds
-        // kept folders in localStorage. If the backend has none yet but a
-        // localStorage copy survives, push it up once and clear the local key so
-        // the backend becomes the sole owner; otherwise adopt the backend copy
-        // and drop any now-obsolete local key.
-        const legacyResearchFolders = loadResearchFolderState();
-        if (
-          isEmptyResearchFolderState(existingResearchFolders) &&
-          !isEmptyResearchFolderState(legacyResearchFolders)
-        ) {
-          researchFolderStateRef.current = legacyResearchFolders;
-          setResearchFolderState(legacyResearchFolders);
-          researchFolderPersistChainRef.current = researchFolderPersistChainRef.current
-            .catch(() => undefined)
-            .then(() => setResearchFolders(legacyResearchFolders))
-            .then(() => localStorage.removeItem(RESEARCH_FOLDERS_STORAGE_KEY))
-            .catch((err) => {
-              console.error("failed to migrate research folders", err);
-            });
-        } else {
-          researchFolderStateRef.current = existingResearchFolders;
-          setResearchFolderState(existingResearchFolders);
-          if (!isEmptyResearchFolderState(legacyResearchFolders)) {
-            localStorage.removeItem(RESEARCH_FOLDERS_STORAGE_KEY);
-          }
-        }
+        hydrateResearchFolders(existingResearchFolders);
         const savedResearchTreeId = localStorage.getItem(ACTIVE_RESEARCH_TREE_KEY);
         const restoredResearchScope = resolveResearchScope(
           localStorage.getItem(RESEARCH_FOLDER_SCOPE_KEY),
@@ -6476,51 +6398,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       composerFileDrops.clear();
     };
   }, []);
-  const chooseResearchWorkspaceFolder = useCallback(async (): Promise<GroupInfo | null> => {
-    setError(null);
-    setFolderPickerStatus("Opening folder picker…");
-    try {
-      await waitForPaintedFrame();
-      const workspace = await createResearchWorkspaceWithFolder();
-      if (workspace) {
-        setGroups((current) =>
-          current.some((group) => group.id === workspace.id) ? current : [...current, workspace],
-        );
-        void refreshResearchNavigation().catch(() => undefined);
-      }
-      return workspace;
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      return null;
-    } finally {
-      setFolderPickerStatus(null);
-    }
-  }, [refreshResearchNavigation]);
-  const openResearchWorkspaceFolder = useCallback(async (workspace: GroupInfo) => {
-    setError(null);
-    try {
-      await revealResearchWorkspace(workspace.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
-  const moveResearchWorkspaceFolder = useCallback(async (workspace: GroupInfo) => {
-    setError(null);
-    setFolderPickerStatus("Opening folder picker…");
-    try {
-      await waitForPaintedFrame();
-      const updated = await moveResearchWorkspaceWithFolder(workspace.id);
-      if (updated) {
-        setGroups((current) =>
-          current.map((group) => (group.id === updated.id ? updated : group)),
-        );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setFolderPickerStatus(null);
-    }
-  }, []);
+  const {
+    chooseResearchWorkspaceFolder, openResearchWorkspaceFolder, moveResearchWorkspaceFolder,
+  } = useWorkspaceFolders({
+    setGroups, setError, setFolderPickerStatus, refreshResearchNavigation,
+  });
   // Full navigation + active-detail recovery is deliberately reserved for an
   // unknown/malformed event or a rare collection-order transition. Ordinary
   // research events carry enough state to patch locally below.
@@ -7004,9 +6886,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               researchNodeEventCacheRef.current.delete(nodeId);
             }
           }
-          commitResearchFolderState(
-            removeTreesFromResearchFolders(researchFolderStateRef.current, [event.treeId]),
-          );
+          removeTreeFromFolders(event.treeId);
           pruneResearchNavigation(
             [...researchTreesRef.current, ...archivedResearchTreesRef.current]
               .filter((tree) => tree.id !== event.treeId)
@@ -7037,7 +6917,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     },
     [
-      commitResearchFolderState,
+      removeTreeFromFolders,
       focusResearchHome,
       scheduleResearchRefresh,
       scheduleResearchNavigationRecovery,
@@ -7338,9 +7218,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       await removeResearchTree(treeId);
       // Folder membership must not outlive the tree. The folder itself remains
       // available when its last member is deleted.
-      commitResearchFolderState(
-        removeTreesFromResearchFolders(researchFolderStateRef.current, [treeId]),
-      );
+      removeTreeFromFolders(treeId);
       const deletingActive = activeResearchTreeIdRef.current === treeId;
       setResearchWorkspaceHistory((current) => {
         const pruned = pruneResearchWorkspaceHistory(current, treeId);
@@ -7354,7 +7232,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         focusResearchHome();
       }
     },
-    [commitResearchFolderState, focusResearchHome],
+    [removeTreeFromFolders, focusResearchHome],
   );
   const removeResearchTreeFromSidebar = useCallback(
     async (treeId: string) => {
@@ -7367,30 +7245,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     },
     [removeResearchTreeAndSelectFallback],
-  );
-  const confirmResearchFolderCreation = useCallback(
-    (name: string) => {
-      const request = newResearchFolderRequest;
-      if (!request) {
-        return;
-      }
-      const { state } = createResearchFolder(
-        researchFolderStateRef.current,
-        request.workspaceId,
-        request.treeIds,
-        name,
-      );
-      commitResearchFolderState(state);
-      setResearchMultiSelectIds([]);
-      setNewResearchFolderRequest(null);
-    },
-    [commitResearchFolderState, newResearchFolderRequest],
-  );
-  const toggleResearchStarFromSidebar = useCallback(
-    (id: string) => {
-      commitResearchFolderState(toggleResearchStar(researchFolderStateRef.current, id));
-    },
-    [commitResearchFolderState],
   );
   const createResearchFollowup = useCallback(
     async (
