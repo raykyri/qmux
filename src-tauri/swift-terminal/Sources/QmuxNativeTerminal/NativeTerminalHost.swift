@@ -642,7 +642,13 @@ final class NativeTerminalHost {
            responder === humanBrowserWebView
                || responder.isDescendant(of: humanBrowserWebView)
         {
-            window.makeFirstResponder(appWebView)
+            // Hiding a clicked artifact and restoring the terminal arrive as
+            // separate bridge calls. Synchronously focusing the app webview
+            // here revives its remembered DOM focus during that handoff.
+            // Park on the window before detaching the child, then use the
+            // normal cancellable web handoff if no terminal is ready yet.
+            window.makeFirstResponder(nil)
+            reconcileDesiredKeyboardOwner()
         }
         humanBrowserWebView = nil
         return true

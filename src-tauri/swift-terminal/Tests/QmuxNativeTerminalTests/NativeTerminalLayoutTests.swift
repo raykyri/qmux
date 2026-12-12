@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import GhosttyTerminal
+import WebKit
 import XCTest
 @testable import QmuxNativeTerminal
 
@@ -603,6 +604,41 @@ final class NativeTerminalLayoutTests: XCTestCase {
         }
     }
 
+    func testClosingFocusedArtifactLetsTerminalClaimCancelWebFocus() async throws {
+        let app = WKWebView(frame: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        try await Self.withPane(appWebView: app) { paneID, frame in
+            let host = NativeTerminalHost.shared
+            let window = try XCTUnwrap(app.window)
+            let root = try XCTUnwrap(app.superview)
+            let terminal = try XCTUnwrap(Self.terminalView(in: root))
+            let artifact = WKWebView(frame: frame)
+            root.addSubview(artifact)
+            XCTAssertTrue(host.prepareForWebViewReload())
+            defer { _ = host.prepareForWebViewReload() }
+
+            // Clicking inside the preview gives its child WebKit view the responder.
+            XCTAssertTrue(host.applyBrowserSurface(artifact, rect: frame, visible: true, retire: false))
+            XCTAssertTrue(window.makeFirstResponder(artifact))
+            XCTAssertTrue(host.applyBrowserSurface(artifact, rect: .zero, visible: false, retire: false))
+            XCTAssertTrue(window.firstResponder === window)
+            XCTAssertTrue(host.setDesiredKeyboardOwner(id: paneID, revision: 1))
+            XCTAssertTrue(host.applyBrowserSurface(artifact, rect: .zero, visible: false, retire: true))
+            await Task.yield()
+            XCTAssertTrue(window.firstResponder === terminal)
+
+            // A web-only destination still needs a responder if no claim arrives.
+            XCTAssertTrue(host.setDesiredKeyboardOwner(id: nil, revision: 2))
+            root.addSubview(artifact)
+            XCTAssertTrue(host.applyBrowserSurface(artifact, rect: frame, visible: true, retire: false))
+            XCTAssertTrue(window.makeFirstResponder(artifact))
+            XCTAssertTrue(host.applyBrowserSurface(artifact, rect: .zero, visible: false, retire: true))
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            XCTAssertTrue(window.firstResponder === app)
+        }
+    }
+
     func testKeyboardFocusReturnsAfterGeometryDragBlockerClears() async throws {
         do {
             let paneID = "native-resize-focus-test-pane"
@@ -834,6 +870,7 @@ final class NativeTerminalLayoutTests: XCTestCase {
     }
 
     private static func withPane(
+        appWebView: WKWebView? = nil,
         _ body: (_ paneID: String, _ frame: CGRect) async throws -> Void
     ) async rethrows {
         let paneID = "native-layout-test-pane"
@@ -845,6 +882,7 @@ final class NativeTerminalLayoutTests: XCTestCase {
         let window = NSWindow(contentRect: root.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = root
+        if let appWebView { root.addSubview(appWebView) }
         XCTAssertTrue(NativeTerminalHost.shared.attach(to: root))
         NativeTerminalHost.shared.seedSettings(Self.settings)
         XCTAssertTrue(

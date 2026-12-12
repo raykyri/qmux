@@ -16,8 +16,10 @@ test("browser controller retains archived research owners and restores terminal 
   const { researchBrowserOwnerId } = await import("../src/domains/browser/browserState");
   const retired: string[] = [];
   const focused: (string | null)[] = [];
+  const openAtHide: boolean[] = [];
   mockIPC((command, args: any) => {
     if (command === "human_browser_generation") return 1;
+    if (command === "human_browser_hide_all") openAtHide.push(browser.hasOpenBrowser());
     if (command === "human_browser_destroy") retired.push(args.request.ownerId);
     return true;
   });
@@ -55,6 +57,13 @@ test("browser controller retains archived research owners and restores terminal 
     await render("pane", true);
     assert.deepEqual(retired, ["pane", tree]);
     assert.equal(browser.getBrowser(tree), undefined);
+    await act(async () => browser.openBrowserOverlay("pane", "https://example.com/", true));
+    await act(async () => {
+      browser.closeActiveBrowserOverlay();
+      assert.equal(browser.activeBrowserProps, null);
+    });
+    assert.deepEqual(openAtHide, [false]);
+    assert.deepEqual(focused, ["pane", "pane"]);
   } finally {
     await act(async () => root.unmount());
     clearMocks();

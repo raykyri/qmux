@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import type { AgentInfo, PaneInfo, ResearchTreeSummary, RuntimeConfig } from "../../../types";
 import type { BrowserOverlaySize, BrowserPreviewScrollPosition } from "../../../appTypes";
 import { useRemoteFilePreviews } from "../../../hooks/useRemoteFilePreviews";
@@ -202,10 +203,15 @@ export function useBrowserController({
   }
 
   function closeAllBrowserOverlays(ownerId = activeBrowserOwnerIdRef.current) {
-    remotePreviewRequests.dispose();
-    setBrowserByOwner((current) => closeAllBrowserOverlaysState(current));
-    void hideEveryHumanBrowser();
+    // Blur the address field while it is still mounted. Commit the close so
+    // the terminal layout and keyboard owner are published before the global
+    // hide can return a focused child WKWebView to the app's webview.
     focusTerminalAfterBrowserClose(ownerId);
+    flushSync(() => {
+      remotePreviewRequests.dispose();
+      setBrowserByOwner(closeAllBrowserOverlaysState);
+    });
+    void hideEveryHumanBrowser();
   }
 
   function toggleActiveBrowserOverlay() {
