@@ -60,8 +60,9 @@ import {
 import {
   assistantGroupTimestamp,
   assistantRunForItemKey,
-  assistantRunCopyTextByItemKey,
+  assistantCopyActions,
   buildTimelineItems,
+  createTimelineProjection,
   formatAbsoluteMessageTimestamp,
   formatMessageTimestamp,
   hasToolCall,
@@ -1023,10 +1024,11 @@ export default function TurnOverlay({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queueSplit, composerBaseHeight, agentId, Boolean(input)]);
 
-  const currentTimelineItems = useMemo(
-    () => buildTimelineItems(turns, showActivityDetail),
-    [turns, showActivityDetail],
+  const projectTimeline = useMemo(
+    () => createTimelineProjection(showActivityDetail),
+    [agentId, transcriptPath, showActivityDetail],
   );
+  const currentTimelineItems = useMemo(() => projectTimeline(turns), [projectTimeline, turns]);
   const historyTimelineSections = useMemo(
     () =>
       conversationHistory.map((segment) => ({
@@ -1218,12 +1220,12 @@ export default function TurnOverlay({
       : 12;
   const splitBoundsNow = queueSplit ? splitBounds() : null;
   const assistantRunCopyText = useMemo(() => {
-    const copyText = new Map<string, string>();
+    const copyText = new Map<string, () => string>();
     for (const items of [
       ...historyTimelineSections.map((section) => section.items),
       currentTimelineItems,
     ]) {
-      for (const [key, text] of assistantRunCopyTextByItemKey(items)) {
+      for (const [key, text] of assistantCopyActions(items)) {
         copyText.set(key, text);
       }
     }
@@ -1863,7 +1865,7 @@ const MessageTimelineItemView = memo(function MessageTimelineItemView({
   copyOnly?: boolean;
   assistantLabel: string;
   showName: boolean;
-  assistantCopyText?: string | null;
+  assistantCopyText?: (() => string) | null;
   stickyClassName?: string;
   titleGenerationEnabled: boolean;
   onRegenerateTitleFromUserMessage: (message: string) => void;
@@ -1971,7 +1973,7 @@ function MessageItemView({
   copyOnly?: boolean;
   assistantLabel: string;
   showName: boolean;
-  assistantCopyText?: string | null;
+  assistantCopyText?: (() => string) | null;
   stickyClassName?: string;
   titleGenerationEnabled: boolean;
   onRegenerateTitleFromUserMessage: (message: string) => void;
@@ -2144,7 +2146,7 @@ function MessageActionsMenu({
   savePromptAgentId?: string | null;
   messageText: string;
   timestamp?: number | null;
-  copyText: string;
+  copyText: string | (() => string);
   copyLabel: string;
   titleGenerationEnabled: boolean;
   titleGenerationBusy: boolean;
@@ -2299,7 +2301,7 @@ function MessageActionsMenu({
                 onClick={(event) => {
                   event.stopPropagation();
                   setOpen(false);
-                  void writeClipboardText(copyText);
+                  void writeClipboardText(typeof copyText === "string" ? copyText : copyText());
                 }}
               >
                 {copyLabel}
@@ -2354,7 +2356,7 @@ function MessageActionsMenu({
                   onClick={(event) => {
                     event.stopPropagation();
                     setOpen(false);
-                    requestSaveDraftAsPrompt(savePromptAgentId, copyText);
+                    requestSaveDraftAsPrompt(savePromptAgentId, typeof copyText === "string" ? copyText : copyText());
                   }}
                 >
                   Save to prompt library

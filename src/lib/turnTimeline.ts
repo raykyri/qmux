@@ -262,6 +262,15 @@ class PendingToolQueue {
 }
 
 export function buildTimelineItems(turns: Turn[], showActivityDetail = true): MessageItem[] {
+  const fold = createTimelineFold(showActivityDetail);
+  turns.forEach(fold.append);
+  return fold.items.map(item => ({ ...item, activities: groupActivityItems(item.activities) }));
+}
+
+// A projection owns the mutable fold. Only snapshots cross into React. Track
+// the owner of a pending call because its result may change a much older row.
+function createTimelineFold(showActivityDetail: boolean, dirty?: Set<number>) {
+  const owners = new WeakMap<ToolEntry, number>();
   const items: MessageItem[] = [];
   // Tool calls awaiting a result, indexed for O(1) matching. A result carrying
   // a tool-use id collapses into its own call (even across a status boundary);
@@ -359,6 +368,7 @@ export function buildTimelineItems(turns: Turn[], showActivityDetail = true): Me
     ) {
       // Deliberately keeps the existing anchor: the card now spans several
       // turns, and a fork from it must branch before the earliest.
+      dirty?.add(items.length - 1);
       previous.blocks.push(block);
       previous.blockSourceTurnIds.push(sourceTurnId);
       addSourceTurn(previous, sourceTurnId);
@@ -401,6 +411,7 @@ export function buildTimelineItems(turns: Turn[], showActivityDetail = true): Me
         items[index].contextStatus === contextStatus &&
         participantKey(items[index].participant) === participantKey(participant)
       ) {
+        dirty?.add(index);
         addSourceTurn(items[index], sourceTurnId);
         applyTimestamp(items[index], timestamp);
         return items[index];
@@ -456,13 +467,15 @@ export function buildTimelineItems(turns: Turn[], showActivityDetail = true): Me
     participant?: ThreadParticipant | null,
     timestamp?: number | null,
   ) => {
-    assistantActivityOwner(
+    const owner = assistantActivityOwner(
       sourceTurnId,
       status,
       contextStatus,
       participant,
       timestamp,
-    ).activities.push(entry);
+    );
+    owner.activities.push(entry);
+    if (dirty) owners.set(entry, items.lastIndexOf(owner));
   };
 
   const registerToolUse = (
@@ -524,6 +537,7 @@ export function buildTimelineItems(turns: Turn[], showActivityDetail = true): Me
     }
 
     if (matched) {
+      dirty?.add(owners.get(matched)!);
       matched.result = block.content;
       matched.isError = block.isError;
       return;
@@ -548,7 +562,7 @@ export function buildTimelineItems(turns: Turn[], showActivityDetail = true): Me
     );
   };
 
-  for (const turn of turns) {
+  function append(turn: Turn) {
     const status = timelineStatus(turn.status);
     const contextStatus = timelineContextStatus(turn.contextStatus);
     const participant = turn.participant ?? null;
@@ -612,10 +626,79 @@ export function buildTimelineItems(turns: Turn[], showActivityDetail = true): Me
     }
   }
 
-  return items.map((item) => ({
+  return { items, append };
+}
+
+function snapshotMessage(item: MessageItem): MessageItem {
+  return {
     ...item,
-    activities: groupActivityItems(item.activities),
-  }));
+    blocks: item.blocks.slice(),
+    sourceTurnIds: item.sourceTurnIds.slice(),
+    blockSourceTurnIds: item.blockSourceTurnIds.slice(),
+    activities: groupActivityItems(item.activities.map(activity =>
+      activity.type === "thinking" ? { ...activity, values: activity.values.slice() } : { ...activity },
+    )),
+  };
+}
+
+// IPC graph refreshes recreate all block objects. Compare JSON values without
+// serializing multi-megabyte tool results. Fall back to a rebuild for deep data.
+function samePayload(a: unknown, b: unknown, depth = 0): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || depth > 32) return false;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length &&
+      a.every((value, i) => samePayload(value, b[i], depth + 1));
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key =>
+    Object.prototype.hasOwnProperty.call(right, key) && samePayload(left[key], right[key], depth + 1));
+}
+
+// Branch materialization can recreate wrappers while retaining the blocks.
+// Compare only inputs consumed by the fold, including invisible fork anchors.
+function sameFoldInput(a: Turn, b: Turn) {
+  return a === b || (
+    a.id === b.id && a.agentId === b.agentId && a.role === b.role &&
+    a.sourceIndex === b.sourceIndex && a.timestamp === b.timestamp &&
+    a.nativeId === b.nativeId && a.parentNativeId === b.parentNativeId &&
+    a.status === b.status && a.contextStatus === b.contextStatus &&
+    samePayload(a.participant, b.participant) && samePayload(a.blocks, b.blocks)
+  );
+}
+
+export function createTimelineProjection(showActivityDetail = true) {
+  const dirty = new Set<number>();
+  let fold = createTimelineFold(showActivityDetail, dirty);
+  let previous: Turn[] = [];
+  let published: MessageItem[] = [];
+
+  return (turns: Turn[]) => {
+    const extendsPrefix = previous.length <= turns.length &&
+      previous.every((turn, i) => sameFoldInput(turn, turns[i]));
+    if (!extendsPrefix) {
+      fold = createTimelineFold(showActivityDetail, dirty);
+      previous = [];
+      published = [];
+    }
+    if (turns.length === previous.length) {
+      previous = turns;
+      return published;
+    }
+    for (let i = previous.length; i < turns.length; i++) fold.append(turns[i]);
+    previous = turns;
+    const next = published.slice();
+    for (const i of dirty) {
+      if (i < published.length) next[i] = snapshotMessage(fold.items[i]);
+    }
+    dirty.clear();
+    for (let i = published.length; i < fold.items.length; i++) next.push(snapshotMessage(fold.items[i]));
+    published = next;
+    return published;
+  };
 }
 
 function groupActivityItems(activities: ActivityItem[]): ActivityItem[] {
@@ -738,6 +821,9 @@ function sameActivityItem(a: ActivityItem, b: ActivityItem): boolean {
 export function sameMessageItem(a: MessageItem, b: MessageItem): boolean {
   return (
     a.key === b.key &&
+    a.anchor?.nativeId === b.anchor?.nativeId &&
+    a.anchor?.parentNativeId === b.anchor?.parentNativeId &&
+    a.anchor?.sourceIndex === b.anchor?.sourceIndex &&
     a.role === b.role &&
     a.status === b.status &&
     a.contextStatus === b.contextStatus &&
@@ -938,39 +1024,40 @@ export function lastVisibleTranscriptMessageCopyText(
  * visible copyable message.
  */
 export function assistantRunCopyTextByItemKey(items: MessageItem[]) {
-  const copyTextByKey = new Map<string, string>();
-  let firstAssistantKey: string | null = null;
-  let parts: string[] = [];
+  return new Map([...assistantCopyActions(items)].map(([key, copy]) => [key, copy()]));
+}
 
-  const flush = () => {
-    if (firstAssistantKey && parts.length > 0) {
-      copyTextByKey.set(firstAssistantKey, parts.join("\n\n").trim());
+// Only the first copyable message needs a menu. Delay scanning and joining
+// the remainder until the user requests it. Published rows are immutable.
+const copyEligibility = new WeakMap<MessageItem, boolean>();
+
+export function assistantCopyActions(items: MessageItem[]) {
+  const actions = new Map<string, () => string>();
+  let inRun = false;
+  for (const [index, item] of items.entries()) {
+    if (item.role === "user" && !messageItemIsTaggedInstruction(item)) inRun = false;
+    if (item.role !== "assistant" || inRun) continue;
+    let eligible = copyEligibility.get(item);
+    if (eligible === undefined) {
+      eligible = Boolean(messageItemCopyText(item));
+      copyEligibility.set(item, eligible);
     }
-    firstAssistantKey = null;
-    parts = [];
-  };
-
-  for (const item of items) {
-    if (item.role === "user") {
-      if (messageItemIsTaggedInstruction(item)) {
-        continue;
+    if (!eligible) continue;
+    inRun = true;
+    actions.set(item.key, () => {
+      const parts = [];
+      for (let i = index; i < items.length; i++) {
+        const row = items[i];
+        if (row.role === "user" && !messageItemIsTaggedInstruction(row)) break;
+        if (row.role === "assistant") {
+          const text = messageItemCopyText(row);
+          if (text) parts.push(text);
+        }
       }
-      flush();
-      continue;
-    }
-    if (item.role !== "assistant") {
-      continue;
-    }
-    const copyText = messageItemCopyText(item);
-    if (!copyText) {
-      continue;
-    }
-    firstAssistantKey ??= item.key;
-    parts.push(copyText);
+      return parts.join("\n\n").trim();
+    });
   }
-  flush();
-
-  return copyTextByKey;
+  return actions;
 }
 
 export function messageItemIsTaggedInstruction(item: MessageItem) {
