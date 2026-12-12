@@ -1,4 +1,4 @@
-import type { BrowserOverlayState, BrowserPreviewScrollPosition } from "../appTypes";
+import type { BrowserState, BrowserPreviewScrollPosition } from "../appTypes";
 import { displayPathsReferToSameDirectory } from "./appHelpers";
 import { pathFromFileServerUrl } from "./links";
 
@@ -67,13 +67,13 @@ export function pruneBrowserPreviewScroll(
 }
 
 export function browserOverlayIsOpen(
-  state: BrowserOverlayState | undefined,
+  state: BrowserState | undefined,
 ): boolean {
   return state?.open === true;
 }
 
 export function browserOverlayTerminalFocusTarget(
-  overlays: Record<string, BrowserOverlayState>,
+  overlays: Record<string, BrowserState>,
   ownerId: string | null | undefined,
   terminalPaneIds: ReadonlySet<string>,
 ): string | null {
@@ -92,7 +92,7 @@ function documentHref(url: string): string | undefined {
 
 /** True when the overlay is already showing this link's document. */
 export function browserOverlayShowsLink(
-  overlay: BrowserOverlayState | undefined,
+  overlay: BrowserState | undefined,
   target: { url?: string; path?: string },
   fileServerPort: number | null,
 ): boolean {
@@ -113,40 +113,6 @@ export function browserOverlayShowsLink(
     }
   }
   return false;
-}
-
-export function closeBrowserOverlayState(
-  overlays: Record<string, BrowserOverlayState>,
-  ownerId: string,
-): Record<string, BrowserOverlayState> {
-  const overlay = overlays[ownerId];
-  if (!overlay?.open) {
-    return overlays;
-  }
-  return { ...overlays, [ownerId]: { ...overlay, open: false } };
-}
-
-export function anyBrowserOverlayOpen(
-  overlays: Record<string, BrowserOverlayState>,
-): boolean {
-  return Object.values(overlays).some((state) => state.open);
-}
-
-/** Marks every overlay closed. Returns the previous record when nothing changed. */
-export function closeAllBrowserOverlaysState(
-  overlays: Record<string, BrowserOverlayState>,
-): Record<string, BrowserOverlayState> {
-  let changed = false;
-  const next: Record<string, BrowserOverlayState> = {};
-  for (const [ownerId, state] of Object.entries(overlays)) {
-    if (state.open) {
-      next[ownerId] = { ...state, open: false };
-      changed = true;
-    } else {
-      next[ownerId] = state;
-    }
-  }
-  return changed ? next : overlays;
 }
 
 export type TranscriptOrBrowserToggle =

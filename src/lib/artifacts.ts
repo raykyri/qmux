@@ -1,5 +1,5 @@
 import type { ArtifactInfo } from "../types";
-import type { BrowserOverlayState } from "../appTypes";
+import type { BrowserState } from "../appTypes";
 
 const IMAGE_EXTENSIONS = new Set([
   "avif",
@@ -27,7 +27,7 @@ export function artifactTrayVisible(
 }
 
 export function isArtifactBrowserOpen(
-  overlay: BrowserOverlayState | undefined,
+  overlay: BrowserState | undefined,
   artifactId: string,
 ): boolean {
   return overlay?.open === true && overlay.artifactId === artifactId;

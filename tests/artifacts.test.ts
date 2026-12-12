@@ -6,7 +6,7 @@ import {
   artifactTrayVisible,
   isArtifactBrowserOpen,
 } from "../src/lib/artifacts";
-import type { BrowserOverlayState } from "../src/appTypes";
+import type { BrowserState } from "../src/appTypes";
 import type { ArtifactInfo } from "../src/types";
 
 function artifact(path?: string, url?: string): ArtifactInfo {
@@ -41,7 +41,7 @@ test("artifact names are compact for files and loopback URLs", () => {
 });
 
 test("an open browser toggles only for the artifact that owns its page", () => {
-  const browser: BrowserOverlayState = {
+  const browser: BrowserState = {
     url: "http://localhost:3000/report",
     open: true,
     artifactId: "artifact-1",

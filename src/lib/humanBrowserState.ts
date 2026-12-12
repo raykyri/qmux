@@ -1,4 +1,4 @@
-import type { BrowserOverlayState } from "../appTypes";
+import type { BrowserState } from "../appTypes";
 
 export type HumanBrowserNavigationState = {
   // Completion releases location observations; acknowledgement controls which
@@ -33,7 +33,7 @@ export function pruneHumanBrowserNavigationState(
 }
 
 export function browserOverlayUsesNativeHumanChild(
-  state: BrowserOverlayState | undefined,
+  state: BrowserState | undefined,
 ): boolean {
   return Boolean(
     state?.open && state.url !== null,
@@ -41,7 +41,7 @@ export function browserOverlayUsesNativeHumanChild(
 }
 
 export function nativeHumanBrowserOwnerIds(
-  overlays: Record<string, BrowserOverlayState>,
+  overlays: Record<string, BrowserState>,
 ): Set<string> {
   return new Set(
     Object.entries(overlays)

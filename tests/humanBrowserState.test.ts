@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { BrowserOverlayState } from "../src/appTypes";
+import type { BrowserState } from "../src/appTypes";
 import {
   browserOverlayUsesNativeHumanChild,
   nativeHumanBrowserOwnerIds,
 } from "../src/lib/humanBrowserState";
 
-function overlay(overrides: Partial<BrowserOverlayState> = {}): BrowserOverlayState {
+function overlay(overrides: Partial<BrowserState> = {}): BrowserState {
   return {
     url: "https://example.com/",
     open: true,
     reloadNonce: 1,
     sandbox: false,
-    size: null,
+    popout: { size: null },
     ...overrides,
   };
 }

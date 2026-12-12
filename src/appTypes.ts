@@ -108,13 +108,12 @@ export type BrowserPreviewScrollPosition = {
 // bumped when navigation must be replayed, whether file content needs an
 // opaque-origin sandbox, and an optional size that
 // survives tab switches. Full-width mode also follows the pane across tab switches.
-export type BrowserOverlayState = {
+export type BrowserState = {
   url: string | null;
   open: boolean;
   /** Artifact-tray entry that opened the current page, if any. */
   artifactId?: string | null;
   reloadNonce: number;
   sandbox: boolean;
-  size?: BrowserOverlaySize | null;
-  fullWidth?: boolean;
+  popout?: { size?: BrowserOverlaySize | null; fullWidth?: boolean };
 };

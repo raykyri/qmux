@@ -2,15 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import type { BrowserOverlayState } from "../src/appTypes";
+import type { BrowserState } from "../src/appTypes";
+import { anyBrowserOverlayOpen, closeAllBrowserOverlaysState, closeBrowserState } from "../src/lib/browserState";
 import {
-  anyBrowserOverlayOpen,
   browserPreviewScrollFor,
   browserOverlayIsOpen,
   browserOverlayShowsLink,
   browserOverlayTerminalFocusTarget,
-  closeAllBrowserOverlaysState,
-  closeBrowserOverlayState,
   previewCanvasColor,
   pruneBrowserPreviewScroll,
   rememberBrowserPreviewScroll,
@@ -18,13 +16,13 @@ import {
   type BrowserPreviewScrollCache,
 } from "../src/lib/browserOverlay";
 
-function overlay(overrides: Partial<BrowserOverlayState> = {}): BrowserOverlayState {
+function overlay(overrides: Partial<BrowserState> = {}): BrowserState {
   return {
     url: "https://example.com/",
     open: true,
     reloadNonce: 1,
     sandbox: false,
-    size: null,
+    popout: { size: null },
     ...overrides,
   };
 }
@@ -76,15 +74,15 @@ test("browserOverlayShowsLink matches the open document, not a reload of a diffe
   assert.equal(browserOverlayShowsLink(web, { url: "https://example.com/other.html" }, null), false);
 });
 
-test("closeBrowserOverlayState closes only the requested owner", () => {
+test("closeBrowserState closes only the requested owner", () => {
   const overlays = {
     a: overlay(),
     b: overlay({ url: "https://kept.example/" }),
   };
-  const closed = closeBrowserOverlayState(overlays, "a");
+  const closed = closeBrowserState(overlays, "a");
   assert.equal(closed.a.open, false);
   assert.equal(closed.b.open, true);
-  assert.equal(closeBrowserOverlayState({ a: overlay({ open: false }) }, "a").a.open, false);
+  assert.equal(closeBrowserState({ a: overlay({ open: false }) }, "a").a.open, false);
 });
 
 test("browser close focuses only an open terminal owner", () => {
