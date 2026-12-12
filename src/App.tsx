@@ -345,6 +345,7 @@ import {
 import { requestComposerInsert } from "./lib/promptLibrary";
 import { browserOverlayShowsLink, resolveTranscriptOrBrowserToggle } from "./lib/browserOverlay";
 import { researchBrowserOwnerId, RESEARCH_BROWSER_OWNER_PREFIX } from "./lib/browserState";
+import { resolveRightPaneLayout, resolveStageInput } from "./lib/rightPaneLayout";
 import { useBrowserController } from "./hooks/useBrowserController";
 import { artifactTrayVisible } from "./lib/artifacts";
 import { createTranscriptScrollCaptureSlot } from "./lib/transcriptScroll";
@@ -5208,12 +5209,20 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const activeTranscriptExpanded = splitLayoutActive
     ? splitTranscriptExpanded && splitOverlayTurnPaneSurfaces.length > 0
     : Boolean(activePane && activePaneHasTurnSidebar && transcriptExpandedByPane[activePane.id]);
-  const activeTranscriptVisibleExpanded =
-    activeTranscriptExpanded && (splitOverlayTranscriptMode || !rightBarCollapsed);
-  // Hold the inset while the overlay covers the stage. Dropping it for the
-  // duration of expand would resize the PTY, and a full-screen TUI clears on
-  // SIGWINCH. Collapsing the bar does release it: that resize is the point.
-  const dockedTranscriptReserved = !rightBarCollapsed && dockedTurnPaneSurfaces.length > 0;
+  const rightPane = resolveRightPaneLayout({
+    collapsed: rightBarCollapsed,
+    width: turnPaneWidth,
+    splitRightPaneMode,
+    splitOverlayTranscriptMode,
+    transcriptExpanded: activeTranscriptExpanded,
+    activePaneHasTurnSidebar,
+    hasTurnSurfaces: visibleTurnPaneSurfaces.length > 0,
+    hasDockedLeaves: dockedTurnPaneSurfaces.length > 0,
+  });
+  const {
+    activeTranscriptVisibleExpanded, hasVisibleRightBar, hasGlobalTurnSidebar,
+    dockedTranscriptReserved,
+  } = rightPane;
   const mountedDockedTurnPaneSurfaces =
     dockedTranscriptReserved && !activeTranscriptVisibleExpanded ? dockedTurnPaneSurfaces : [];
   reservedDockedTurnPaneIdsRef.current = new Set(
@@ -5241,7 +5250,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     splitOverlayTranscriptMode ? dockedTurnPaneSurfaces.length : 0,
   );
   const visibleRightBarSurfaces = rightBarCollapsed ? [] : visibleTurnPaneSurfaces;
-  const hasVisibleRightBar = visibleRightBarSurfaces.length > 0;
   const hasVisibleRightBarRef = useRef(hasVisibleRightBar);
   hasVisibleRightBarRef.current = hasVisibleRightBar;
   const terminalExpansionAvailable = canExpandNativeTerminal(IS_MAC, visibleTerminalPaneIds.length, hasVisibleRightBar);
@@ -5362,7 +5370,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     floatingPaneRestoreControlsVisible,
     floatingPaneRestoreControlsLayoutKey,
   );
-  const hasGlobalTurnSidebar = hasVisibleRightBar && !splitRightPaneMode;
   const overlayTurnPaneSurfaces = splitLayoutActive
     ? splitOverlayTurnPaneSurfaces
     : visibleRightBarSurfaces;
@@ -5393,13 +5400,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     focusedAssistantTurn,
     focusedAssistantTurnSurface,
   ]);
-  const activePaneReservesTurnPaneWidth = Boolean(
-    hasGlobalTurnSidebar ||
-      (splitRightPaneMode &&
-        !rightBarCollapsed &&
-        activePaneHasTurnSidebar &&
-        !activeTranscriptVisibleExpanded),
-  );
   const visibleTurnPaneAgentIds = visibleRightBarSurfaces
     .map((surface) => surface.agent?.id)
     .filter((agentId): agentId is string => Boolean(agentId));
@@ -5443,6 +5443,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const visiblePaneOverlayBlocking = [...terminalOverlayBlockedPaneIds].some(
     (paneId) => visibleTerminalPaneIdSet.has(paneId) && (!expandedTerminalId || paneId === expandedTerminalId),
   );
+  // The new-document composer belongs to research. Its hidden state must
+  // never block input on the terminal stage.
   const nativeDialogOccluded = Boolean(
     settingsOpen ||
       imageLightbox !== null ||
@@ -5469,21 +5471,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const nativeBrowserOccluded = Boolean(
     nativeDialogOccluded || appToast || userNotifications.length > 0 || folderPickerStatus,
   );
-  const nativeBrowserGeometryRevision = activeTranscriptVisibleExpanded
-    ? -1
-    : activePaneReservesTurnPaneWidth || dockedTranscriptReserved
-      ? turnPaneWidth
-      : 0;
+  const { browserCapturesStage, stageCovered } = resolveStageInput({
+    browser: activeBrowserOverlay,
+    modalOpen: nativeModalOccluded,
+    readerOpen: assistantTurnReaderOpen,
+    transcriptExpanded: activeTranscriptVisibleExpanded,
+  });
   const nativeTerminalInputBlocked = Boolean(
-    nativeModalOccluded ||
-      // The new-document composer is absent here on purpose: it lives in the
-      // research surface rather than stacking over the terminal stage, so an
-      // open (hidden) composer must not eat terminal input.
-      // The palette and expanded/browser overlays must own both the DOM
-      // gesture and keyboard while they cover the terminal stage.
-      assistantTurnReaderOpen ||
-      activeTranscriptVisibleExpanded ||
-      activeBrowserOverlay?.open ||
+    stageCovered ||
       // Drag/layout gestures and terminal-local search/confirm overlays also
       // revoke the desired owner until their web interaction completes.
       draggingPaneId !== null ||
@@ -5491,10 +5486,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       visiblePaneOverlayBlocking,
   );
   useLayoutEffect(() => {
-    if (nativeModalOccluded || activeBrowserOverlay?.open || activeTranscriptVisibleExpanded || assistantTurnReaderOpen) {
+    if (stageCovered) {
       setExpandedTerminalPaneId(null);
     }
-  }, [nativeModalOccluded, activeBrowserOverlay?.open, activeTranscriptVisibleExpanded, assistantTurnReaderOpen]);
+    // Recheck when one overlay replaces another without uncovering the stage.
+  }, [stageCovered, nativeModalOccluded, activeBrowserOverlay?.open, activeTranscriptVisibleExpanded, assistantTurnReaderOpen]);
   // Failed actions must reveal the existing workspace error banner, which is
   // behind the expanded aperture. A previously seen error does not prevent
   // the user from explicitly expanding the terminal again.
@@ -5514,10 +5510,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     if (!IS_MAC) {
       return;
     }
-    void setNativeTerminalBrowserOverlayOpen(activeBrowserOverlay?.open === true).catch(
+    void setNativeTerminalBrowserOverlayOpen(browserCapturesStage).catch(
       () => undefined,
     );
-  }, [activeBrowserOverlay?.open]);
+  }, [browserCapturesStage, activeBrowserOverlay?.open]);
   useLayoutEffect(() => {
     if (!IS_MAC) {
       return;
@@ -6454,8 +6450,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // absolute maximum. Column splits reserve 200px per pane plus gutters.
   function maxSidebarWidth() {
     const appWidth = appRef.current?.getBoundingClientRect().width ?? window.innerWidth;
-    const reservedTurnPane =
-      hasVisibleRightBar || dockedTranscriptReserved ? turnPaneWidth : 0;
+    const reservedTurnPane = rightPane.reservedWidth;
     const available = Math.floor(
       appWidth - reservedTerminalStageMinWidth - reservedTurnPane,
     );
@@ -6509,12 +6504,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     ...(rightBarCollapsed && activePaneHasTurnSidebar
       ? { "--right-bar-restore-control-offset": "34px" }
       : {}),
-    ...(activePaneReservesTurnPaneWidth || dockedTranscriptReserved
-      ? { "--turn-pane-width": `${turnPaneWidth}px` }
-      : {}),
-    ...((splitRightPaneMode && hasVisibleRightBar) || dockedTranscriptReserved
-      ? { "--inline-turn-pane-width": `${turnPaneWidth}px` }
-      : {}),
+    ...(rightPane.activeWidth ? { "--turn-pane-width": `${rightPane.activeWidth}px` } : {}),
+    ...(rightPane.inlineWidth ? { "--inline-turn-pane-width": `${rightPane.inlineWidth}px` } : {}),
   } as CSSProperties;
 
   // The fraction of the split container's height minus this track's share of the
@@ -12523,7 +12514,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       return "theme";
     }
     if (browserChildEscapeRef.current?.()) return "exclusive";
-    if (!activeBrowserOwnerId || !browserByOwner[activeBrowserOwnerId]?.open) {
+    if (!browserCapturesStage) {
       return null;
     }
     closeActiveBrowserOverlayRef.current();
@@ -18055,7 +18046,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
             </section>
           ))}
         </aside>
-      ) : activeTurnPaneSurface && hasVisibleRightBar && !splitRightPaneMode ? (
+      ) : activeTurnPaneSurface && hasGlobalTurnSidebar ? (
         /* One aside serves both the expanded overlay and the docked right pane,
            with stable child positions, so toggling Expand transcript restyles
            the same TurnOverlay instance instead of remounting it — a remount
@@ -18101,7 +18092,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           onEscapeHandlerChange={setBrowserChildEscape}
           occluded={nativeBrowserOccluded}
           occludingRect={linkMenu ? linkMenuBounds : null}
-          geometryRevision={nativeBrowserGeometryRevision}
+          geometryRevision={rightPane.browserGeometryRevision}
         />
       ) : null}
       {linkMenu && remoteMenuTarget ? (
