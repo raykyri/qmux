@@ -22,7 +22,7 @@ Object.assign(globalThis, {
 });
 dom.window.HTMLElement.prototype.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
 const { createRoot } = await import("react-dom/client");
-const { default: BrowserSurface } = await import("../src/components/BrowserSurface");
+const { default: BrowserSurface } = await import("../src/domains/browser/components/BrowserSurface");
 const { hideAllHumanBrowsers } = await import("../src/lib/api");
 const container = document.getElementById("root")!;
 let root = createRoot(container);

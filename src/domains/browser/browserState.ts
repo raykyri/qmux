@@ -1,4 +1,4 @@
-import type { BrowserState } from "../appTypes";
+import type { BrowserState } from "../../appTypes";
 
 export type BrowsersByOwner = Record<string, BrowserState>;
 

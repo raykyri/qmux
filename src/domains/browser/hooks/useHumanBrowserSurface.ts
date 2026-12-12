@@ -1,14 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import type { BrowserPreviewScrollPosition } from "../appTypes";
-import type { HumanBrowserNavigationState } from "../lib/humanBrowserState";
+import type { BrowserPreviewScrollPosition } from "../../../appTypes";
+import type { HumanBrowserNavigationState } from "../humanBrowserState";
 import {
   getHumanBrowserSnapshot,
   listenToHumanBrowserEvents,
   syncHumanBrowser,
   type HumanBrowserSnapshot,
-} from "../lib/api";
-import { isHumanBrowserLifecycleBusy } from "../lib/humanBrowserLifecycleQueue";
+} from "../../../lib/api";
+import { isHumanBrowserLifecycleBusy } from "../humanBrowserLifecycleQueue";
 
 const HUMAN_BROWSER_LOCATION_POLL_MS = 500;
 const HUMAN_BROWSER_NAVIGATION_GRACE_MS = 1200;

@@ -12,8 +12,8 @@ test("browser controller retains archived research owners and restores terminal 
     IS_REACT_ACT_ENVIRONMENT: true,
   });
   const { createRoot } = await import("react-dom/client");
-  const { useBrowserController } = await import("../src/hooks/useBrowserController");
-  const { researchBrowserOwnerId } = await import("../src/lib/browserState");
+  const { useBrowserController } = await import("../src/domains/browser/hooks/useBrowserController");
+  const { researchBrowserOwnerId } = await import("../src/domains/browser/browserState");
   const retired: string[] = [];
   const focused: (string | null)[] = [];
   mockIPC((command, args: any) => {

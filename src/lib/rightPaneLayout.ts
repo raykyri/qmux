@@ -1,5 +1,5 @@
 import type { BrowserState } from "../appTypes";
-import { browserOverlayIsOpen } from "./browserOverlay";
+import { browserOverlayIsOpen } from "../domains/browser/browserOverlay";
 
 type RightPaneLayoutInput = {
   collapsed: boolean;

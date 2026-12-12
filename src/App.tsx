@@ -135,7 +135,7 @@ import AssistantReader from "./components/AssistantReader";
 import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
 import ConversationHistoryDialog from "./components/ConversationHistoryDialog";
 import NativeInput from "./components/NativeInput";
-import BrowserSurface from "./components/BrowserSurface";
+import BrowserSurface from "./domains/browser/components/BrowserSurface";
 import ArtifactTray, { type ArtifactTrayPosition } from "./components/ArtifactTray";
 import AgentDebugPanel, {
   type AgentDebugPanelPosition,
@@ -366,10 +366,10 @@ import {
   type AppShortcutCommand,
 } from "./lib/appShortcuts";
 import { requestComposerInsert } from "./lib/promptLibrary";
-import { browserOverlayShowsLink, resolveTranscriptOrBrowserToggle } from "./lib/browserOverlay";
-import { researchBrowserOwnerId, RESEARCH_BROWSER_OWNER_PREFIX } from "./lib/browserState";
+import { browserOverlayShowsLink, resolveTranscriptOrBrowserToggle } from "./domains/browser/browserOverlay";
+import { researchBrowserOwnerId, RESEARCH_BROWSER_OWNER_PREFIX } from "./domains/browser/browserState";
 import { resolveRightPaneLayout, resolveStageInput } from "./lib/rightPaneLayout";
-import { useBrowserController } from "./hooks/useBrowserController";
+import { useBrowserController } from "./domains/browser/hooks/useBrowserController";
 import { artifactTrayVisible } from "./lib/artifacts";
 import { createTranscriptScrollCaptureSlot } from "./lib/transcriptScroll";
 import { TranscriptOptionsRequestTracker } from "./lib/transcriptSessions";

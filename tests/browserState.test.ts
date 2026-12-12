@@ -7,7 +7,7 @@ import {
   toggleBrowserState,
   updateBrowserLocation,
   updateBrowserPopout,
-} from "../src/lib/browserState";
+} from "../src/domains/browser/browserState";
 
 const page = { url: "https://example.com/", sandbox: false, artifactId: "artifact" };
 

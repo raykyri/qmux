@@ -4,7 +4,7 @@ import type { BrowserState } from "../src/appTypes";
 import {
   browserOverlayUsesNativeHumanChild,
   nativeHumanBrowserOwnerIds,
-} from "../src/lib/humanBrowserState";
+} from "../src/domains/browser/humanBrowserState";
 
 function overlay(overrides: Partial<BrowserState> = {}): BrowserState {
   return {

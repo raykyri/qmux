@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import type { BrowserState } from "../src/appTypes";
-import { anyBrowserOverlayOpen, closeAllBrowserOverlaysState, closeBrowserState } from "../src/lib/browserState";
+import { anyBrowserOverlayOpen, closeAllBrowserOverlaysState, closeBrowserState } from "../src/domains/browser/browserState";
 import {
   browserPreviewScrollFor,
   browserOverlayIsOpen,
@@ -14,7 +14,7 @@ import {
   rememberBrowserPreviewScroll,
   resolveTranscriptOrBrowserToggle,
   type BrowserPreviewScrollCache,
-} from "../src/lib/browserOverlay";
+} from "../src/domains/browser/browserOverlay";
 
 function overlay(overrides: Partial<BrowserState> = {}): BrowserState {
   return {

@@ -9,14 +9,14 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
-import { Button, Input } from "./ui";
-import ArtifactPreviewMode from "./ArtifactPreviewMode";
-import { blockedPreviewSummary, configureArtifactPreview, getArtifactPreviewInfo, type ArtifactPreviewInfo, type ArtifactPreviewSettings } from "../lib/artifactPreview";
-import type { BrowserOverlaySize } from "../appTypes";
-import { navigateHumanBrowserHistory, type HumanBrowserSnapshot } from "../lib/api";
+import { Button, Input } from "../../../components/ui";
+import ArtifactPreviewMode from "../../../components/ArtifactPreviewMode";
+import { blockedPreviewSummary, configureArtifactPreview, getArtifactPreviewInfo, type ArtifactPreviewInfo, type ArtifactPreviewSettings } from "../../../lib/artifactPreview";
+import type { BrowserOverlaySize } from "../../../appTypes";
+import { navigateHumanBrowserHistory, type HumanBrowserSnapshot } from "../../../lib/api";
 import { useBrowserPopoutResize } from "../hooks/useBrowserPopoutResize";
 import { useHumanBrowserSurface, type HumanBrowserSurfaceOptions } from "../hooks/useHumanBrowserSurface";
-import { nativeResizeHandleProps } from "../lib/nativeTerminalKeyboard";
+import { nativeResizeHandleProps } from "../../../lib/nativeTerminalKeyboard";
 
 function ignoreBrowserCommand(command: Promise<unknown>) {
   void command.catch(() => undefined);

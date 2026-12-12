@@ -1,31 +1,31 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { AgentInfo, PaneInfo, ResearchTreeSummary, RuntimeConfig } from "../types";
-import type { BrowserOverlaySize, BrowserPreviewScrollPosition } from "../appTypes";
-import { useRemoteFilePreviews } from "./useRemoteFilePreviews";
-import type { RemotePreviewTarget } from "../lib/remotePreview";
-import { isFileServerUrl } from "../lib/links";
-import { isArtifactBrowserOpen } from "../lib/artifacts";
+import type { AgentInfo, PaneInfo, ResearchTreeSummary, RuntimeConfig } from "../../../types";
+import type { BrowserOverlaySize, BrowserPreviewScrollPosition } from "../../../appTypes";
+import { useRemoteFilePreviews } from "../../../hooks/useRemoteFilePreviews";
+import type { RemotePreviewTarget } from "../../../lib/remotePreview";
+import { isFileServerUrl } from "../../../lib/links";
+import { isArtifactBrowserOpen } from "../../../lib/artifacts";
 import {
   browserOpenPreviewExternal,
   destroyHumanBrowser,
   hideAllHumanBrowsers,
   openExternalUrl,
   reloadHumanBrowser,
-} from "../lib/api";
+} from "../../../lib/api";
 import {
   humanBrowserNavigationStateFor,
   nativeHumanBrowserOwnerIds,
   pruneHumanBrowserNavigationState,
   type HumanBrowserNavigationState,
-} from "../lib/humanBrowserState";
-import { openAfterBrowserHide } from "../lib/humanBrowserLifecycleQueue";
+} from "../humanBrowserState";
+import { openAfterBrowserHide } from "../humanBrowserLifecycleQueue";
 import {
   browserPreviewScrollFor,
   browserOverlayTerminalFocusTarget,
   pruneBrowserPreviewScroll,
   rememberBrowserPreviewScroll,
   type BrowserPreviewScrollCache,
-} from "../lib/browserOverlay";
+} from "../browserOverlay";
 import {
   anyBrowserOverlayOpen,
   closeAllBrowserOverlaysState,
@@ -37,7 +37,7 @@ import {
   reloadBrowserState,
   researchBrowserOwnerId,
   type BrowsersByOwner,
-} from "../lib/browserState";
+} from "../browserState";
 
 type BrowserControllerOptions = {
   activeBrowserOwnerId: string | null;

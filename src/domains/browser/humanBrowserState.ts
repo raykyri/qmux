@@ -1,4 +1,4 @@
-import type { BrowserState } from "../appTypes";
+import type { BrowserState } from "../../appTypes";
 
 export type HumanBrowserNavigationState = {
   // Completion releases location observations; acknowledgement controls which

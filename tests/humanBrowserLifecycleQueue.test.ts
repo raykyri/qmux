@@ -6,7 +6,7 @@ import {
   openAfterBrowserHide,
   isHumanBrowserLifecycleBusy,
   retryHumanBrowserLifecycle,
-} from "../src/lib/humanBrowserLifecycleQueue";
+} from "../src/domains/browser/humanBrowserLifecycleQueue";
 
 test("human browser lifecycle operations never overlap", async () => {
   const queue = new HumanBrowserLifecycleQueue();

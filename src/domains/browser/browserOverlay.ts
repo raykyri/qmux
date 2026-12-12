@@ -1,6 +1,6 @@
-import type { BrowserState, BrowserPreviewScrollPosition } from "../appTypes";
-import { displayPathsReferToSameDirectory } from "./appHelpers";
-import { pathFromFileServerUrl } from "./links";
+import type { BrowserState, BrowserPreviewScrollPosition } from "../../appTypes";
+import { displayPathsReferToSameDirectory } from "../../lib/appHelpers";
+import { pathFromFileServerUrl } from "../../lib/links";
 
 export type BrowserPreviewScrollCache = Map<string, BrowserPreviewScrollPosition>;
 

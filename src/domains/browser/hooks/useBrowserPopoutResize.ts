@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import type { BrowserOverlaySize } from "../appTypes";
-import { claimNativeTerminalPointerForWebDrag } from "../lib/api";
-import { IS_MAC } from "../lib/appHelpers";
-import { useNativeWebOverlayRegion } from "./useNativeWebOverlayRegion";
+import type { BrowserOverlaySize } from "../../../appTypes";
+import { claimNativeTerminalPointerForWebDrag } from "../../../lib/api";
+import { IS_MAC } from "../../../lib/appHelpers";
+import { useNativeWebOverlayRegion } from "../../../hooks/useNativeWebOverlayRegion";
 
 const MIN_BROWSER_OVERLAY_WIDTH = 360;
 const MIN_BROWSER_OVERLAY_HEIGHT = 240;

@@ -12,7 +12,7 @@ import {
   HumanBrowserLifecycleQueue,
   HumanBrowserRetirements,
   retryHumanBrowserLifecycle,
-} from "./humanBrowserLifecycleQueue";
+} from "../domains/browser/humanBrowserLifecycleQueue";
 import type {
   PublicationBinding,
   PublicationProposal,
