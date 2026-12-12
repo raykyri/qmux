@@ -1,3 +1,6 @@
+import { WorkspaceSettings } from "./domains/settings/components/WorkspaceSettings";
+import { AdvancedSettings } from "./domains/settings/components/AdvancedSettings";
+import { ResearchSettings } from "./domains/settings/components/ResearchSettings";
 import { useWorktrees } from "./domains/worktrees/useWorktrees";
 import { useArtifacts } from "./domains/artifacts/useArtifacts";
 import { useNotifications } from "./domains/notifications/useNotifications";
@@ -92,8 +95,6 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
-  Eye,
-  EyeOff,
   FileText,
   FileUp,
   Folder,
@@ -178,7 +179,6 @@ import {
   SettingsSearchProvider,
   SettingsStatus,
   Switch,
-  Textarea,
   classNames,
   settingsQueryTokens,
   useAnchoredPopover,
@@ -212,7 +212,6 @@ import TurnOverlay, {
   type TranscriptScrollPosition,
 } from "./components/TurnOverlay";
 import TurnPaneHeader from "./components/TurnPaneHeader";
-import SideBranchSettingsGroup from "./components/settings/SideBranchSettingsGroup";
 import SideBranchPopup from "./components/side-branches/SideBranchPopup";
 import SideBranchPortalStack from "./components/side-branches/SideBranchPortalStack";
 import SideBranchQuickAsk from "./components/side-branches/SideBranchQuickAsk";
@@ -534,7 +533,6 @@ import {
   CONFIRM_PASTE_OVER_CHARS_MAX,
   CONFIRM_PASTE_OVER_CHARS_MIN,
   CURSOR_STYLE_OPTIONS,
-  DEFAULT_RESEARCH_LAUNCH_INSTRUCTION,
   DEFAULT_THEME_ID,
   DEFAULT_BODY_FONT_ID,
   detectAvailableBodyFonts,
@@ -553,9 +551,7 @@ import {
   SCROLLBACK_ROWS_MIN,
   scrollSensitivityFor,
   SYSTEM_BODY_FONT_ID,
-  TAB_TITLE_PROVIDER_OPTIONS,
   themeIdForAppearance,
-  WORKTREE_LOCATION_OPTIONS,
   type Appearance,
   type AppSettings,
   type BodyFontOption,
@@ -14021,318 +14017,23 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
       case "workspace":
         return (
-          <>
-            <SettingsGroup title="Code mode">
-              <SettingsRow
-                label="Code mode"
-                labelFor="settings-code-mode"
-                hint="Enables worktrees and shell controls. Also turns the three options below on or off."
-                searchText="coding developer preset"
-              >
-                <Switch
-                  id="settings-code-mode"
-                  checked={settings.codeMode}
-                  onChange={(codeMode) =>
-                    setSettings((current) => ({
-                      ...current,
-                      codeMode,
-                      showTabDirectories: codeMode,
-                      showToolCalls: codeMode,
-                      requireCmdEnterToSend: codeMode,
-                    }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                indent
-                label="Show tab directories"
-                labelFor="settings-show-tab-directories"
-                disabled={!settings.codeMode}
-                hint={settings.codeMode ? undefined : "Requires Code mode."}
-                searchText="cwd path folder"
-              >
-                <Switch
-                  id="settings-show-tab-directories"
-                  checked={settings.showTabDirectories}
-                  disabled={!settings.codeMode}
-                  onChange={(showTabDirectories) =>
-                    setSettings((current) => ({ ...current, showTabDirectories }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                indent
-                label="Show tool calls in transcripts"
-                labelFor="settings-show-tool-calls"
-              >
-                <Switch
-                  id="settings-show-tool-calls"
-                  checked={settings.showToolCalls}
-                  onChange={(showToolCalls) =>
-                    setSettings((current) => ({ ...current, showToolCalls }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                indent
-                label="Require ⌘↵ to send"
-                labelFor="settings-require-cmd-enter"
-                hint="When on, ↵ adds a new line."
-                searchText="enter return submit composer command"
-              >
-                <Switch
-                  id="settings-require-cmd-enter"
-                  checked={settings.requireCmdEnterToSend}
-                  onChange={(requireCmdEnterToSend) =>
-                    setSettings((current) => ({ ...current, requireCmdEnterToSend }))
-                  }
-                />
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Transcripts">
-              <SettingsRow
-                label="Show assistant message timestamps"
-                labelFor="settings-assistant-timestamps"
-                searchText="time"
-              >
-                <Switch
-                  id="settings-assistant-timestamps"
-                  checked={settings.showAssistantTimestamps}
-                  onChange={(showAssistantTimestamps) =>
-                    setSettings((current) => ({ ...current, showAssistantTimestamps }))
-                  }
-                />
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Worktrees">
-              <SettingsRow
-                label="Worktree location"
-                labelFor="settings-worktree-location"
-                searchText="git branch checkout folder stored"
-                hint={
-                  settings.worktreeLocation === "localQmux" ? (
-                    <>
-                      Stored in{" "}
-                      <SettingsLiteral>{"<project>/.qmux/worktrees/<name>"}</SettingsLiteral>.
-                    </>
-                  ) : settings.worktreeLocation === "localClaude" ? (
-                    <>
-                      Stored in{" "}
-                      <SettingsLiteral>{"<project>/.claude/worktrees/<name>"}</SettingsLiteral>.
-                    </>
-                  ) : (
-                    "Stored in qmux’s global workspace directory."
-                  )
-                }
-              >
-                <NativeSelect
-                  id="settings-worktree-location"
-                  className="settings-select"
-                  value={settings.worktreeLocation}
-                  onChange={(event) => {
-                    const worktreeLocation =
-                      event.currentTarget.value as AppSettings["worktreeLocation"];
-                    setSettings((current) => ({ ...current, worktreeLocation }));
-                  }}
-                >
-                  {WORKTREE_LOCATION_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Tab titles">
-              <SettingsRow
-                label="Generate tab titles with"
-                labelFor="settings-tab-title-provider"
-                searchText="name summarize model openrouter apple"
-                hint={
-                  settings.tabTitleProvider === "openRouter"
-                    ? "Sends the first message of each new tab to OpenRouter."
-                    : settings.tabTitleProvider === "appleFoundationModels"
-                      ? "Runs on this Mac."
-                      : appleFoundationTitleAvailable
-                        ? undefined
-                        : "Apple Foundation Models are not available in this build."
-                }
-              >
-                <NativeSelect
-                  id="settings-tab-title-provider"
-                  className="settings-select"
-                  value={settings.tabTitleProvider}
-                  onChange={(event) => {
-                    const tabTitleProvider =
-                      event.currentTarget.value as AppSettings["tabTitleProvider"];
-                    setSettings((current) => ({ ...current, tabTitleProvider }));
-                  }}
-                >
-                  {TAB_TITLE_PROVIDER_OPTIONS.map((option) => (
-                    <option
-                      key={option.id}
-                      value={option.id}
-                      disabled={
-                        option.id === "appleFoundationModels" && !appleFoundationTitleAvailable
-                      }
-                    >
-                      {option.id === "appleFoundationModels" && !appleFoundationTitleAvailable
-                        ? `${option.label} (unavailable)`
-                        : option.id === "disabled"
-                          ? "Off"
-                          : option.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </SettingsRow>
-              {settings.tabTitleProvider === "openRouter" ? (
-                <>
-                  <SettingsRow
-                    label="OpenRouter key"
-                    labelFor="settings-openrouter-key"
-                    searchText="api token secret"
-                  >
-                    <div className="settings-secret-input">
-                      <Input
-                        id="settings-openrouter-key"
-                        className="settings-input"
-                        type={openRouterKeyVisible ? "text" : "password"}
-                        value={settings.openRouterKey}
-                        placeholder="sk-or-v1-…"
-                        autoComplete="off"
-                        spellCheck={false}
-                        onChange={(event) => {
-                          const openRouterKey = event.currentTarget.value;
-                          setSettings((current) => ({ ...current, openRouterKey }));
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="control-button settings-secret-toggle"
-                        aria-label={
-                          openRouterKeyVisible ? "Hide OpenRouter key" : "Show OpenRouter key"
-                        }
-                        aria-pressed={openRouterKeyVisible}
-                        onClick={() => setOpenRouterKeyVisible((visible) => !visible)}
-                      >
-                        {openRouterKeyVisible ? (
-                          <EyeOff size={14} aria-hidden="true" />
-                        ) : (
-                          <Eye size={14} aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                  </SettingsRow>
-                  <SettingsRow
-                    label="OpenRouter model"
-                    labelFor="settings-openrouter-model"
-                    searchText="llm"
-                  >
-                    <Input
-                      id="settings-openrouter-model"
-                      className="settings-input"
-                      type="text"
-                      value={settings.openRouterModel}
-                      placeholder="google/gemma-4-31b-it:free"
-                      autoComplete="off"
-                      spellCheck={false}
-                      onChange={(event) => {
-                        const openRouterModel = event.currentTarget.value;
-                        setSettings((current) => ({ ...current, openRouterModel }));
-                      }}
-                    />
-                  </SettingsRow>
-                </>
-              ) : null}
-              {titleGenerationTestVisible ? (
-                <SettingsRow
-                  label="Test title generation"
-                  hintId="settings-title-test-message"
-                  hint={
-                    titleGenerationTest ? (
-                      <span
-                        className={classNames(
-                          "settings-title-test-message",
-                          `is-${titleGenerationTest.status}`,
-                        )}
-                      >
-                        {titleGenerationTest.status === "running"
-                          ? `${titleGenerationTest.providerLabel} is generating a title…`
-                          : titleGenerationTest.status === "success"
-                            ? `${titleGenerationTest.providerLabel}: “${titleGenerationTest.title}”`
-                            : `${titleGenerationTest.providerLabel}: ${titleGenerationTest.message}`}
-                      </span>
-                    ) : (
-                      "Generates a sample title using these settings."
-                    )
-                  }
-                >
-                  <button
-                    type="button"
-                    className="control-button settings-test-button"
-                    disabled={titleGenerationTestRunning}
-                    aria-describedby="settings-title-test-message"
-                    onClick={() => void testFirstMessageTitleGeneration()}
-                  >
-                    {titleGenerationTestRunning ? (
-                      <LoaderCircle className="settings-test-spinner" size={14} aria-hidden="true" />
-                    ) : (
-                      <MessageSquareText size={14} aria-hidden="true" />
-                    )}
-                    {titleGenerationTestRunning ? "Testing…" : "Test title"}
-                  </button>
-                </SettingsRow>
-              ) : null}
-            </SettingsGroup>
-            <SideBranchSettingsGroup
-              status={sideBranchGeminiStatus}
-              onStatusChange={setSideBranchGeminiStatus}
-            />
-          </>
+          <WorkspaceSettings
+            settings={settings}
+            setSettings={setSettings}
+            openRouterKeyVisible={openRouterKeyVisible}
+            setOpenRouterKeyVisible={setOpenRouterKeyVisible}
+            sideBranchGeminiStatus={sideBranchGeminiStatus}
+            setSideBranchGeminiStatus={setSideBranchGeminiStatus}
+            titleGenerationTest={titleGenerationTest}
+            testFirstMessageTitleGeneration={testFirstMessageTitleGeneration}
+            appleFoundationTitleAvailable={appleFoundationTitleAvailable}
+            titleGenerationTestVisible={titleGenerationTestVisible}
+            titleGenerationTestRunning={titleGenerationTestRunning}
+          />
         );
 
       case "research":
-        return (
-          <SettingsGroup>
-            <SettingsRow
-              stacked
-              label="Research instructions"
-              labelFor="settings-research-instructions"
-              hint="Included in every research task."
-              searchText="prompt default"
-            >
-              <Textarea
-                id="settings-research-instructions"
-                className="settings-input settings-textarea"
-                rows={3}
-                placeholder={DEFAULT_RESEARCH_LAUNCH_INSTRUCTION}
-                value={settings.researchLaunchInstruction}
-                onChange={(event) => {
-                  const researchLaunchInstruction = clampResearchLaunchInstruction(
-                    event.currentTarget.value,
-                  );
-                  setSettings((current) => ({ ...current, researchLaunchInstruction }));
-                }}
-              />
-            </SettingsRow>
-            <SettingsRow
-              label="Run Claude research without a terminal"
-              labelFor="settings-research-sdk-harness"
-              searchText="sdk headless background tui"
-            >
-              <Switch
-                id="settings-research-sdk-harness"
-                checked={settings.researchSdkHarness}
-                onChange={(researchSdkHarness) =>
-                  setSettings((current) => ({ ...current, researchSdkHarness }))
-                }
-              />
-            </SettingsRow>
-          </SettingsGroup>
-        );
+        return <ResearchSettings settings={settings} setSettings={setSettings} />;
 
       case "agents":
         return (
@@ -15246,23 +14947,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         );
 
       case "advanced":
-        return (
-          <SettingsGroup>
-            <SettingsRow
-              label="Show debug panel"
-              labelFor="settings-debug-panel"
-              searchText="diagnostics developer logs"
-            >
-              <Switch
-                id="settings-debug-panel"
-                checked={settings.showDebugPanel}
-                onChange={(showDebugPanel) =>
-                  setSettings((current) => ({ ...current, showDebugPanel }))
-                }
-              />
-            </SettingsRow>
-          </SettingsGroup>
-        );
+        return <AdvancedSettings settings={settings} setSettings={setSettings} />;
     }
   }
 
