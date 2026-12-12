@@ -1,3 +1,4 @@
+import { useArtifacts } from "./domains/artifacts/useArtifacts";
 import { useNotifications } from "./domains/notifications/useNotifications";
 import { middleTruncatePath } from "./domains/sidebar/paths";
 import { paneDropTargetsEqual, groupDropTargetsEqual, pointInRect } from "./domains/sidebar/dropTargets";
@@ -35,7 +36,12 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import { ComposerDrafts } from "./lib/composerDrafts";
 import { composerFileDrops } from "./lib/composerFileDrop";
-import { afterStartupPaint, loadInitialWorkspace, reconcileStartupArtifacts, reconcileStartupDrafts, startupResearchPane } from "./lib/startupHydration";
+import {
+  afterStartupPaint,
+  loadInitialWorkspace,
+  reconcileStartupDrafts,
+  startupResearchPane,
+} from "./lib/startupHydration";
 import RemoteLinkContextMenu from "./components/RemoteLinkContextMenu";
 import { openRemoteFileExternal } from "./hooks/useRemoteFilePreviews";
 import RemotePreviewStatus from "./components/RemotePreviewStatus";
@@ -137,7 +143,7 @@ import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
 import ConversationHistoryDialog from "./components/ConversationHistoryDialog";
 import NativeInput from "./components/NativeInput";
 import BrowserSurface from "./domains/browser/components/BrowserSurface";
-import ArtifactTray, { type ArtifactTrayPosition } from "./components/ArtifactTray";
+import ArtifactTray from "./components/ArtifactTray";
 import AgentDebugPanel, {
   type AgentDebugPanelPosition,
 } from "./components/AgentDebugPanel";
@@ -561,12 +567,7 @@ import {
 } from "./lib/settings";
 import {
   acknowledgeAgent,
-  artifactClear,
   artifactList,
-  artifactOpenExternal,
-  artifactRemove,
-  artifactRestore,
-  artifactReveal,
   attachPane,
   browserOpenLocalPathExternal,
   browserOpenTerminalPath,
@@ -732,8 +733,6 @@ import type { MenuBarSnapshot, MenuBarStatusTone } from "./lib/api";
 
 const LEFT_SIDEBAR_DEFAULT_WIDTH = 268;
 
-// How long the artifact tray's undo footer holds the last removal.
-const ARTIFACT_UNDO_MS = 10_000;
 const LEFT_SIDEBAR_MIN_WIDTH = 160;
 const LEFT_SIDEBAR_MAX_WIDTH = 420;
 const PANE_TAB_DRAG_START_THRESHOLD = 4;
@@ -2652,23 +2651,14 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   } | null>(null);
   const [draggingGroupId, setDraggingGroupId] = useState<string | null>(null);
   const [groupDropTarget, setGroupDropTarget] = useState<GroupDropTarget | null>(null);
-  // Artifact tray: files/URLs agent panes opened via `qmux open`. The backend owns
-  // the durable list (oldest first); this mirror is hydrated at startup and kept
-  // current by artifact.added/removed events.
-  const [artifacts, setArtifacts] = useState<ArtifactInfo[]>([]);
-  const startupArtifactOverridesRef = useRef<Map<string, ArtifactInfo | null> | null>(new Map());
-  // The last tray removal, held for the undo footer until it times out or the
-  // user restores it.
-  const [artifactUndo, setArtifactUndo] = useState<ArtifactInfo | null>(null);
-  const artifactUndoTimerRef = useRef<number | null>(null);
-  // Per-workspace tray chrome: closed (paperclip toggle / titlebar ×), collapsed
-  // to the titlebar, and the dragged position (null = default top-right anchor).
-  // Unset means hidden at startup. Only live additions or the paperclip open it.
-  // This is intentionally a hard cutover from pane-keyed state: every tab in a
-  // workspace reads and updates the same entry.
-  const [artifactTrayUiByWorkspace, setArtifactTrayUiByWorkspace] = useState<
-    Record<string, { closed?: boolean; collapsed?: boolean; pos?: ArtifactTrayPosition | null }>
-  >({});
+  const {
+    artifactUndo, artifactTrayUiByWorkspace, hideOpenArtifactTray, handleArtifactEvent,
+    removeArtifact, undoArtifactRemove, clearGroupArtifacts, openArtifactExternally,
+    revealArtifact, artifactsForGroup, patchArtifactTrayUi, setArtifactTrayClosed,
+    hydrateArtifacts,
+  } = useArtifacts({
+    setError, focusTerminalPaneAfterChromeChange,
+  });
   // The panel is globally enabled from Display settings, but each pane remembers
   // its own in-session dragged position as the user switches between agents.
   const [debugPanelPositionByPane, setDebugPanelPositionByPane] = useState<
@@ -4769,20 +4759,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     null;
   const handleBeforeOpenSideBranch = useCallback(() => {
     if (!activeSideBranchGroupId) return;
-    setArtifactTrayUiByWorkspace((current) => {
-      const existing = current[activeSideBranchGroupId];
-      if (!existing || existing.closed !== false) {
-        return current;
-      }
-      return {
-        ...current,
-        [activeSideBranchGroupId]: {
-          ...existing,
-          closed: true,
-        },
-      };
-    });
-  }, [activeSideBranchGroupId]);
+    hideOpenArtifactTray(activeSideBranchGroupId);
+  }, [activeSideBranchGroupId, hideOpenArtifactTray]);
   const sideBranches = useSideBranches({
     scopeKey: activeSideBranchScopeKey,
     paneId: activeSideBranchPaneId,
@@ -6720,11 +6698,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }).catch((err) => console.error("failed to load publications", err));
       void artifactList().then((snapshot) => {
         if (cancelled) return;
-        const overrides = startupArtifactOverridesRef.current ?? new Map();
-        startupArtifactOverridesRef.current = null;
-        setArtifacts(reconcileStartupArtifacts(snapshot, overrides));
+        hydrateArtifacts(snapshot);
       }).catch((err) => {
-        startupArtifactOverridesRef.current = null;
+        hydrateArtifacts(null);
         console.error("failed to load artifacts", err);
       });
       void getNotificationLog().then((log) => {
@@ -7031,92 +7007,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // carries the new entry plus any ids it displaced (a dedupe bump or the
   // per-group cap); re-sorting by createdAt keeps undo restores — which the
   // backend inserts mid-list — in chronological order.
-  const handleArtifactEvent = useCallback((event: QmuxEvent) => {
-    if (event.type === "artifact.added") {
-      const artifact = event.payload.artifact as ArtifactInfo | undefined;
-      if (!artifact || typeof artifact.id !== "string") {
-        return;
-      }
-      const removedIds = new Set(
-        Array.isArray(event.payload.removedIds)
-          ? (event.payload.removedIds as unknown[]).filter(
-              (id): id is string => typeof id === "string",
-            )
-          : [],
-      );
-      for (const id of removedIds) startupArtifactOverridesRef.current?.set(id, null);
-      startupArtifactOverridesRef.current?.set(artifact.id, artifact);
-      const groupId = artifact.groupId;
-      if (groupId) {
-        setArtifactTrayUiByWorkspace((current) =>
-          current[groupId]?.closed !== undefined
-            ? current
-            : { ...current, [groupId]: { ...current[groupId], closed: false } },
-        );
-      }
-      setArtifacts((current) =>
-        [
-          ...current.filter(
-            (entry) => entry.id !== artifact.id && !removedIds.has(entry.id),
-          ),
-          artifact,
-        ].sort((a, b) => a.createdAt - b.createdAt),
-      );
-      return;
-    }
-    if (event.type === "artifact.removed") {
-      const id = event.payload.id;
-      if (typeof id === "string") {
-        startupArtifactOverridesRef.current?.set(id, null);
-        setArtifacts((current) => current.filter((entry) => entry.id !== id));
-      }
-    }
-  }, []);
-
-  function clearArtifactUndoTimer() {
-    if (artifactUndoTimerRef.current !== null) {
-      window.clearTimeout(artifactUndoTimerRef.current);
-      artifactUndoTimerRef.current = null;
-    }
-  }
-
-  const removeArtifact = useCallback((artifact: ArtifactInfo) => {
-    void artifactRemove(artifact.id)
-      .then((removed) => {
-        clearArtifactUndoTimer();
-        setArtifactUndo(removed);
-        artifactUndoTimerRef.current = window.setTimeout(() => {
-          setArtifactUndo(null);
-          artifactUndoTimerRef.current = null;
-        }, ARTIFACT_UNDO_MS);
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function undoArtifactRemove() {
-    if (!artifactUndo) {
-      return;
-    }
-    clearArtifactUndoTimer();
-    const restoring = artifactUndo;
-    setArtifactUndo(null);
-    void artifactRestore(restoring).catch((err) =>
-      setError(err instanceof Error ? err.message : String(err)),
-    );
-  }
-
-  // Clears the panel's rows only. `artifact.removed` events drop them from the
-  // mirror; a pending single-row undo for this workspace is dismissed so it
-  // cannot put one entry back.
-  function clearGroupArtifacts(groupId: string) {
-    void artifactClear(groupId)
-      .then(() => {
-        setArtifactUndo((current) => (current?.groupId === groupId ? null : current));
-      })
-      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-  }
-
   // Opens a tray entry, or closes the browser when that entry already owns it.
   // Files go through browserOpenLocalPath, which re-validates the path against
   // the target pane's roots, previews renderable formats with a fresh token URL,
@@ -7141,18 +7031,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [activateTerminalPane, openBrowserOverlay],
   );
-
-  const openArtifactExternally = useCallback((artifact: ArtifactInfo) => {
-    void artifactOpenExternal(artifact.id).catch((err) =>
-      setError(err instanceof Error ? err.message : String(err)),
-    );
-  }, []);
-
-  const revealArtifact = useCallback((artifact: ArtifactInfo) => {
-    void artifactReveal(artifact.id).catch((err) =>
-      setError(err instanceof Error ? err.message : String(err)),
-    );
-  }, []);
 
   const clearResearchUnseen = useCallback((treeId: string) => {
     // Both attention flags: viewing acknowledges failures exactly like
@@ -13945,31 +13823,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         }
       />
     );
-  }
-
-  function artifactsForGroup(groupId: string) {
-    return artifacts.filter((artifact) => artifact.groupId === groupId);
-  }
-
-  function patchArtifactTrayUi(
-    workspaceId: string,
-    patch: Partial<{
-      closed: boolean;
-      collapsed: boolean;
-      pos: ArtifactTrayPosition | null;
-    }>,
-  ) {
-    setArtifactTrayUiByWorkspace((current) => ({
-      ...current,
-      [workspaceId]: { ...current[workspaceId], ...patch },
-    }));
-  }
-
-  function setArtifactTrayClosed(workspaceId: string, paneId: string, closed: boolean) {
-    patchArtifactTrayUi(workspaceId, { closed });
-    if (closed) {
-      focusTerminalPaneAfterChromeChange(paneId);
-    }
   }
 
   // The floating artifact tray for a workspace. A single pane and the top
