@@ -1,3 +1,6 @@
+import { SettingsDialog } from "./domains/settings/components/SettingsDialog";
+import { GeneralSettings } from "./domains/settings/components/GeneralSettings";
+import { GLOBAL_TASK_LAUNCHER_HOTKEY_OPTIONS } from "./domains/settings/launcherOptions";
 import { useShortcutCapture } from "./domains/settings/hooks/useShortcutCapture";
 import { useThemePicker } from "./domains/settings/hooks/useThemePicker";
 import { TerminalSettings } from "./domains/settings/components/TerminalSettings";
@@ -124,7 +127,6 @@ import {
   Search,
   Settings,
   SquareTerminal,
-  Volume2,
   X,
 } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -169,26 +171,9 @@ import {
   Input,
   Menu,
   MenuItem,
-  Keycaps,
-  NativeSelect,
   PopoverPortal,
-  SettingsGroup,
-  SettingsLiteral,
-  SettingsRow,
-  SettingsScope,
-  SettingsSearchProvider,
-  SettingsStatus,
-  Switch,
-  classNames,
-  settingsQueryTokens,
   useAnchoredPopover,
 } from "./components/ui";
-import {
-  SETTINGS_PAGE_ID,
-  SETTINGS_SECTIONS,
-  SettingsSidebar,
-  settingsSectionInfo,
-} from "./components/settings/SettingsNav";
 import type { SettingsSectionId } from "./components/settings/SettingsNav";
 import {
   ThreadGraphRequestTracker,
@@ -506,10 +491,6 @@ import {
   SESSION_DRAFT_KEYS,
 } from "./lib/sessionDrafts";
 import {
-  COMPLETION_SOUND_OPTIONS,
-  type CompletionSoundId,
-} from "./lib/completionSounds";
-import {
   bodyFontStackFor,
   clampFontSize,
   clampResearchLaunchInstruction,
@@ -654,7 +635,6 @@ import type {
   ConversationHistorySnapshot,
   ConversationHistoryEntry,
   ConversationHistoryLaunchMode,
-  GlobalTaskLauncherHotkey,
   GroupInfo,
   InitialPaneSize,
   MessageAnchor,
@@ -697,35 +677,6 @@ type ResearchViewedAckOptions = {
    * to the sibling native view rather than the webview document. */
   exposureConfirmed?: boolean;
 };
-const GLOBAL_TASK_LAUNCHER_HOTKEY_OPTIONS: ReadonlyArray<{
-  value: GlobalTaskLauncherHotkey;
-  label: string;
-  accelerator: string | null;
-  /** Compact form for shortcut-hint slots (the ⌘K palette row). */
-  glyph: string;
-}> = [
-  { value: "doubleControl", label: "Double-tap Control", accelerator: null, glyph: "⌃ ⌃" },
-  { value: "doubleOption", label: "Double-tap Option", accelerator: null, glyph: "⌥ ⌥" },
-  { value: "doubleCommand", label: "Double-tap Command", accelerator: null, glyph: "⌘ ⌘" },
-  {
-    value: "Control+Space",
-    label: "Control-Space",
-    accelerator: "Control+Space",
-    glyph: "⌃Space",
-  },
-  {
-    value: "Option+Space",
-    label: "Option-Space",
-    accelerator: "Option+Space",
-    glyph: "⌥Space",
-  },
-  {
-    value: "Command+Space",
-    label: "Command-Space",
-    accelerator: "Command+Space",
-    glyph: "⌘Space",
-  },
-];
 // Legacy sentinel once used as the selected tab for the Home page. Kept so a
 // persisted last-tab id from an older build is ignored instead of restored.
 const HOME_TAB_ID = "__home__";
@@ -1933,15 +1884,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       cancelled = true;
     };
   }, [settingsOpen]);
-  const {
-    showHideShortcutSetting, showHideShortcutSaving, globalTaskLauncherSetting,
-    globalTaskLauncherHotkeySaving, showHideShortcutValue, showHideShortcutMessage,
-    showHideShortcutConflictLabel, globalTaskLauncherHotkeyMessage,
-    updateGlobalTaskLauncherHotkey, captureShowHideShortcut, clearShowHideShortcut,
-    setShowHideShortcutCapturing,
-  } = useShortcutCapture({
-    settingsOpen,
-  });
+  const shortcutCapture = useShortcutCapture({ settingsOpen });
+  const { globalTaskLauncherSetting, setShowHideShortcutCapturing } = shortcutCapture;
   const bodyFontFamily = bodyFontStackFor(settings.bodyFontId);
   const terminalFontSize = settings.fontSize;
   const terminalFontFamily = fontStackFor(settings.fontId);
@@ -11473,12 +11417,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
   }, [closeThemePicker, settingsOpen, settingsQuery, settingsTab]);
 
-  // Scroll to the top when switching sections or entering or leaving search.
-  const settingsSearchActive = settingsQuery.trim().length > 0;
-  useEffect(() => {
-    settingsScrollRef.current?.scrollTo({ top: 0 });
-  }, [settingsSearchActive, settingsTab]);
-
   // Focus and select the name when the rename dialog opens, so the user can type
   // a new name straight away.
   useEffect(() => {
@@ -13162,254 +13100,19 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         }
       : null;
 
-  // Search renders all sections. SettingsRow filters rows by the query.
-  const settingsSearching = settingsQueryTokens(settingsQuery).length > 0;
-  const settingsAttention: Partial<Record<SettingsSectionId, "warning" | "attention">> = {};
-  if (showHideShortcutMessage || globalTaskLauncherHotkeyMessage) {
-    settingsAttention.general = "attention";
-  }
-  if (sideBranchGeminiStatus?.lastAuthError) {
-    settingsAttention.workspace = "attention";
-  }
-  if (
-    (config?.adapters ?? []).some(
-      (adapter) =>
-        adapter.readiness === "needsAuth" ||
-        adapter.readiness === "unsupportedVersion" ||
-        adapter.readiness === "error",
-    )
-  ) {
-    settingsAttention.agents = "warning";
-  }
-
   function renderSettingsSection(section: SettingsSectionId) {
     switch (section) {
       case "general":
         return (
-          <>
-            <SettingsGroup title="Shortcuts">
-              <SettingsRow
-                label="Show and hide qmux"
-                labelFor="settings-show-hide-shortcut"
-                hintId="settings-show-hide-shortcut-hint"
-                searchText="hotkey global keyboard toggle window"
-                hint={
-                  showHideShortcutSaving ? (
-                    "Saving shortcut…"
-                  ) : showHideShortcutMessage ? (
-                    <span className="settings-hint-error">{showHideShortcutMessage}</span>
-                  ) : showHideShortcutConflictLabel ? (
-                    <span className="settings-hint-warning">
-                      {`qmux also uses this shortcut to ${showHideShortcutConflictLabel}. This setting makes it show and hide qmux instead.`}
-                    </span>
-                  ) : showHideShortcutSetting.captureActive ? (
-                    "Press a shortcut that includes a modifier such as ⌥ or ⌘."
-                  ) : (
-                    "Works from any app."
-                  )
-                }
-              >
-                <div
-                  className={classNames(
-                    "settings-shortcut-field",
-                    showHideShortcutSetting.captureActive && "is-capturing",
-                  )}
-                >
-                  <Input
-                    id="settings-show-hide-shortcut"
-                    className="settings-shortcut-input"
-                    data-shortcut-capture="show-hide"
-                    value={showHideShortcutValue}
-                    placeholder="Record shortcut"
-                    readOnly
-                    aria-invalid={showHideShortcutMessage ? true : undefined}
-                    aria-describedby="settings-show-hide-shortcut-hint"
-                    onPointerDown={() => setShowHideShortcutCapturing(true)}
-                    onFocus={() => setShowHideShortcutCapturing(true)}
-                    onBlur={() => setShowHideShortcutCapturing(false)}
-                    onKeyDown={captureShowHideShortcut}
-                  />
-                  <span className="settings-shortcut-display" aria-hidden="true">
-                    {showHideShortcutSetting.captureActive ? (
-                      <span className="settings-shortcut-prompt">Press keys…</span>
-                    ) : showHideShortcutValue ? (
-                      <Keycaps accelerator={showHideShortcutValue} />
-                    ) : (
-                      <span className="settings-shortcut-placeholder">Record shortcut</span>
-                    )}
-                  </span>
-                  {showHideShortcutValue && !showHideShortcutSetting.captureActive ? (
-                    <button
-                      type="button"
-                      className="settings-shortcut-clear"
-                      aria-label="Clear show and hide shortcut"
-                      title="Clear"
-                      disabled={showHideShortcutSaving}
-                      onClick={clearShowHideShortcut}
-                    >
-                      <X size={13} aria-hidden="true" />
-                    </button>
-                  ) : null}
-                </div>
-              </SettingsRow>
-              <SettingsRow
-                label="Open task launcher"
-                labelFor="settings-global-task-launcher-hotkey"
-                hintId="settings-global-task-launcher-hotkey-hint"
-                searchText="quick launch hotkey global keyboard"
-                hint={
-                  globalTaskLauncherHotkeySaving ? (
-                    "Saving hotkey…"
-                  ) : globalTaskLauncherHotkeyMessage ? (
-                    <span className="settings-hint-error">{globalTaskLauncherHotkeyMessage}</span>
-                  ) : (
-                    "Starts a new agent task from any app."
-                  )
-                }
-              >
-                <NativeSelect
-                  id="settings-global-task-launcher-hotkey"
-                  className="settings-select"
-                  value={globalTaskLauncherSetting.hotkey ?? ""}
-                  disabled={globalTaskLauncherHotkeySaving}
-                  aria-invalid={globalTaskLauncherHotkeyMessage ? true : undefined}
-                  aria-describedby="settings-global-task-launcher-hotkey-hint"
-                  onChange={(event) =>
-                    void updateGlobalTaskLauncherHotkey(
-                      event.currentTarget.value
-                        ? (event.currentTarget.value as GlobalTaskLauncherHotkey)
-                        : null,
-                    )
-                  }
-                >
-                  <option value="">Off</option>
-                  {GLOBAL_TASK_LAUNCHER_HOTKEY_OPTIONS.map((option) => (
-                    <option
-                      key={option.value}
-                      value={option.value}
-                      disabled={Boolean(
-                        option.accelerator && option.accelerator === showHideShortcutValue,
-                      )}
-                    >
-                      {option.label}
-                      {option.accelerator === showHideShortcutValue
-                        ? " (used by show and hide)"
-                        : ""}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="System">
-              <SettingsRow
-                label="Show menu bar icon"
-                labelFor="settings-menu-bar-icon"
-                searchText="tray status"
-              >
-                <Switch
-                  id="settings-menu-bar-icon"
-                  checked={settings.showMenuBarIcon}
-                  onChange={(showMenuBarIcon) =>
-                    setSettings((current) => ({ ...current, showMenuBarIcon }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Keep Mac awake while agents run"
-                labelFor="settings-prevent-sleep"
-                hint="Only while the battery is above 10%."
-                searchText="sleep caffeinate power"
-              >
-                <Switch
-                  id="settings-prevent-sleep"
-                  checked={settings.preventSleep}
-                  onChange={(preventSleep) =>
-                    setSettings((current) => ({ ...current, preventSleep }))
-                  }
-                />
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Alerts">
-              <SettingsRow
-                label="Completion sound"
-                labelFor="settings-completion-sound"
-                hint="Plays when an agent finishes its queued work."
-                searchText="audio chime done"
-              >
-                <NativeSelect
-                  id="settings-completion-sound"
-                  className="settings-select settings-completion-sound-select"
-                  value={settings.completionSound}
-                  onChange={(event) => {
-                    const completionSound = event.currentTarget.value as CompletionSoundId;
-                    setSettings((current) => ({ ...current, completionSound }));
-                    void testCompletionSound(completionSound);
-                  }}
-                >
-                  {COMPLETION_SOUND_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <button
-                  type="button"
-                  className="control-button settings-icon-button"
-                  aria-label="Play completion sound"
-                  title="Play"
-                  onClick={() => void testCompletionSound(settings.completionSound)}
-                >
-                  <Volume2 size={14} aria-hidden="true" />
-                </button>
-              </SettingsRow>
-              <SettingsRow
-                label="Notifications"
-                searchText="native alerts permission system settings qmux send"
-                status={
-                  notificationPermission === null ? (
-                    <SettingsStatus tone="neutral">Checking…</SettingsStatus>
-                  ) : !notificationPermission.supported ? (
-                    <SettingsStatus tone="neutral">Unavailable</SettingsStatus>
-                  ) : notificationPermission.status === "Authorized" ||
-                    notificationPermission.status === "Provisional" ||
-                    notificationPermission.status === "Ephemeral" ? (
-                    <SettingsStatus tone="ok">Allowed</SettingsStatus>
-                  ) : notificationPermission.status === "Denied" ? (
-                    <SettingsStatus tone="attention">Off in System Settings</SettingsStatus>
-                  ) : (
-                    <SettingsStatus tone="neutral">Not enabled</SettingsStatus>
-                  )
-                }
-                hint={
-                  <>
-                    Shows notifications from <SettingsLiteral>qmux send</SettingsLiteral> while
-                    qmux is in the background.
-                    {notificationPermission?.supported &&
-                    notificationPermission.status === "Denied"
-                      ? " Enable notifications for qmux in System Settings › Notifications."
-                      : null}
-                  </>
-                }
-              >
-                {notificationPermission?.supported &&
-                notificationPermission.status !== "Denied" &&
-                notificationPermission.status !== "Authorized" &&
-                notificationPermission.status !== "Provisional" &&
-                notificationPermission.status !== "Ephemeral" ? (
-                  <button
-                    type="button"
-                    className="control-button"
-                    disabled={notificationPermissionBusy}
-                    onClick={() => void enableNativeNotifications()}
-                  >
-                    {notificationPermissionBusy ? "Enabling…" : "Enable"}
-                  </button>
-                ) : null}
-              </SettingsRow>
-            </SettingsGroup>
-          </>
+          <GeneralSettings
+            settings={settings}
+            setSettings={setSettings}
+            notificationPermission={notificationPermission}
+            notificationPermissionBusy={notificationPermissionBusy}
+            testCompletionSound={testCompletionSound}
+            enableNativeNotifications={enableNativeNotifications}
+            shortcutCapture={shortcutCapture}
+          />
         );
 
       case "workspace":
@@ -14364,98 +14067,19 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       />
 
       {settingsOpen ? (
-        <div
-          className="settings-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) {
-              setSettingsOpen(false);
-            }
-          }}
-        >
-          <div
-            className="settings-panel"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Settings"
-          >
-            <SettingsSidebar
-              ref={settingsSearchRef}
-              section={settingsTab}
-              searching={settingsSearching}
-              query={settingsQuery}
-              onQueryChange={setSettingsQuery}
-              onSectionChange={(section) => {
-                setSettingsQuery("");
-                setSettingsTab(section);
-              }}
-              attention={settingsAttention}
-            />
-            <section
-              id={SETTINGS_PAGE_ID}
-              className="settings-page"
-              role="tabpanel"
-              aria-labelledby="settings-title"
-            >
-              <header className="settings-page-header">
-                <div>
-                  <h2 id="settings-title">
-                    {settingsSearching ? "Search results" : settingsSectionInfo(settingsTab).label}
-                  </h2>
-                  <p>
-                    {settingsSearching
-                      ? `Settings matching “${settingsQuery.trim()}”.`
-                      : settingsSectionInfo(settingsTab).description}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="control-button settings-close"
-                  aria-label="Close settings"
-                  onClick={() => setSettingsOpen(false)}
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              </header>
-              <div className="settings-page-scroll" ref={settingsScrollRef}>
-                <SettingsSearchProvider query={settingsQuery}>
-                  {settingsSearching ? (
-                    <>
-                      {SETTINGS_SECTIONS.map((section) => {
-                        const SectionIcon = section.icon;
-                        return (
-                          <SettingsScope key={section.id} text={section.label}>
-                            <div className="settings-result-section">
-                              <h3 className="settings-result-heading">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSettingsQuery("");
-                                    setSettingsTab(section.id);
-                                  }}
-                                >
-                                  <SectionIcon size={14} aria-hidden="true" />
-                                  {section.label}
-                                </button>
-                              </h3>
-                              {renderSettingsSection(section.id)}
-                            </div>
-                          </SettingsScope>
-                        );
-                      })}
-                      <div className="settings-no-results" role="status">
-                        <strong>No settings found</strong>
-                        <span>Try “font” or “shortcut”.</span>
-                      </div>
-                    </>
-                  ) : (
-                    renderSettingsSection(settingsTab)
-                  )}
-                </SettingsSearchProvider>
-              </div>
-            </section>
-          </div>
-        </div>
+        <SettingsDialog
+          settingsTab={settingsTab}
+          setSettingsTab={setSettingsTab}
+          settingsQuery={settingsQuery}
+          setSettingsQuery={setSettingsQuery}
+          settingsSearchRef={settingsSearchRef}
+          settingsScrollRef={settingsScrollRef}
+          config={config}
+          sideBranchGeminiStatus={sideBranchGeminiStatus}
+          shortcutCapture={shortcutCapture}
+          renderSettingsSection={renderSettingsSection}
+          onClose={() => setSettingsOpen(false)}
+        />
       ) : null}
 
       {repositoryBrowser ? (

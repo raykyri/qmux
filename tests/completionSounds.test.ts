@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { JSDOM } from "jsdom";
+import { act, createElement, useState } from "react";
 import test from "node:test";
 import {
   COMPLETION_SOUND_OPTIONS,
@@ -8,7 +9,6 @@ import {
 import { DEFAULT_SETTINGS, loadSettings, saveSettings } from "../src/lib/settings";
 
 const store = new Map<string, string>();
-const appSource = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 (globalThis as { localStorage?: unknown }).localStorage = {
   getItem: (key: string) => store.get(key) ?? null,
   setItem: (key: string, value: string) => store.set(key, value),
@@ -81,16 +81,38 @@ test("completion sound settings round-trip and reject unknown ids", () => {
   assert.equal(loadSettings().completionSound, "default");
 });
 
-test("General settings preview completion sounds when the selection changes", () => {
-  const generalSectionStart = appSource.indexOf('case "general":');
-  const workspaceSectionStart = appSource.indexOf('case "workspace":');
-  const completionSoundSelect = appSource.indexOf('id="settings-completion-sound"');
-
-  assert.notEqual(generalSectionStart, -1);
-  assert.ok(completionSoundSelect > generalSectionStart);
-  assert.ok(workspaceSectionStart > completionSoundSelect);
-  assert.match(
-    appSource,
-    /setSettings\(\(current\) => \(\{ \.\.\.current, completionSound \}\)\);\s+void testCompletionSound\(completionSound\);/,
-  );
+test("changing the completion sound updates the selection and previews the new sound", async () => {
+  const dom = new JSDOM("<div id='root'></div>");
+  Object.assign(globalThis, {
+    window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const { createRoot } = await import("react-dom/client");
+  const { GeneralSettings } = await import("../src/domains/settings/components/GeneralSettings");
+  const previews: string[] = [];
+  function Harness() {
+    const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+    return createElement(GeneralSettings, {
+      settings, setSettings, notificationPermission: null, notificationPermissionBusy: false,
+      testCompletionSound: async (sound) => { previews.push(sound); },
+      enableNativeNotifications: async () => {},
+      shortcutCapture: {
+        showHideShortcutSetting: { captureActive: false },
+        globalTaskLauncherSetting: { hotkey: null },
+      } as React.ComponentProps<typeof GeneralSettings>["shortcutCapture"],
+    });
+  }
+  const root = createRoot(document.getElementById("root")!);
+  try {
+    await act(() => root.render(createElement(Harness)));
+    const select = document.querySelector<HTMLSelectElement>("#settings-completion-sound")!;
+    await act(() => {
+      select.value = "digital";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(select.value, "digital");
+    assert.deepEqual(previews, ["digital"]);
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+  }
 });
