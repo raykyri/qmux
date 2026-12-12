@@ -1,3 +1,5 @@
+import { followsLatest, transitionViewport, type ViewportMode } from "./model/viewport";
+import { useCommittedCallback } from "../../hooks/useCommittedCallback";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { isEditableTarget } from "../../lib/appHelpers";
@@ -31,104 +33,103 @@ const TRANSCRIPT_USER_SCROLL_INTENT_MS = 800;
 
 export function useTranscriptViewport({
   agentId,
+  historyPending,
   getTranscriptScroll,
   saveTranscriptScroll,
   registerScrollCapture,
   readerModeRequested,
   timelineRef,
   bottomSentinelRef,
-  conversationHistory,
+  readerMode,
+  focusedAssistantTurnKey,
+  onFocusAssistantTurn,
   reduceMotion,
   composerHeight,
   effectiveQueueSplitHeight,
   queueSplit,
   thinking,
   turns,
-  readerModeWasActiveRef,
+
   scheduleStickyUserStuckUpdate,
 }: Pick<
   TurnOverlayProps,
   | "agentId"
+  | "historyPending"
   | "getTranscriptScroll"
   | "saveTranscriptScroll"
   | "registerScrollCapture"
   | "reduceMotion"
   | "queueSplit"
   | "thinking"
+  | "focusedAssistantTurnKey"
+  | "onFocusAssistantTurn"
   | "turns"
 > & {
   readerModeRequested: boolean;
-  readerModeWasActiveRef: RefObject<boolean>;
+  readerMode: boolean;
   timelineRef: RefObject<HTMLDivElement | null>;
   bottomSentinelRef: RefObject<HTMLDivElement | null>;
-  conversationHistory: NonNullable<TurnOverlayProps["conversationHistory"]>;
+
   composerHeight: number;
   effectiveQueueSplitHeight: number;
   scheduleStickyUserStuckUpdate: () => void;
 }) {
-  // Whether the view is parked near the bottom, so incoming content can keep it
-  // pinned there. Starts true (we load at the bottom) and tracks user scrolling.
-  const stickToBottomRef = useRef(true);
-  // Smooth scrolling emits intermediate scroll events far from the bottom. Keep
-  // an explicit jump intent so streamed growth during that animation cannot
-  // turn live following back off before the view reaches its moving target.
-  const jumpingToLatestRef = useRef(false);
+  const mode = useRef<ViewportMode>("following");
+  const readerScroll = useRef<{ agentId?: string; position: TranscriptScrollPosition } | null>(
+    null,
+  );
+  const readerActive = useRef(false);
   const [jumpToLatestVisible, setJumpToLatestVisible] = useState(false);
-  // When the shared timeline swaps transcripts, the browser clamps the previous
-  // scrollTop onto the new content and fires onScroll *before* layout effects
-  // run. That intermediate event would overwrite the incoming agent's saved
-  // position (often as stuck-at-bottom) and the restore effect would then read
-  // the poisoned value. Snapshot the restore target during render — still
-  // before any DOM mutation — and ignore scroll events until restore finishes.
-  const prevTranscriptAgentIdRef = useRef<string | undefined>(undefined);
-  const restoringScrollRef = useRef(false);
-  const restoreGenerationRef = useRef(0);
   const userScrollIntentUntilRef = useRef(0);
   const pointerScrollIntentRef = useRef(false);
-  const pendingRestoreRef = useRef<TranscriptScrollPosition | null | undefined>(undefined);
-  if (agentId !== prevTranscriptAgentIdRef.current) {
-    prevTranscriptAgentIdRef.current = agentId;
-    restoreGenerationRef.current += 1;
-    restoringScrollRef.current = true;
-    // Intent belongs to the outgoing DOM interaction. Carrying its deadline
-    // onto the reused incoming scroller would let a focus clamp masquerade as
-    // the tail of the old wheel/drag gesture.
-    userScrollIntentUntilRef.current = 0;
-    pointerScrollIntentRef.current = false;
-    pendingRestoreRef.current = agentId ? getTranscriptScroll?.(agentId) : undefined;
-  }
-  const historyRenderRef = useRef({ agentId, count: conversationHistory.length });
-  const historyPrependSnapshotRef = useRef<{ height: number; top: number } | null>(null);
-  const previousHistoryRender = historyRenderRef.current;
-  if (
-    previousHistoryRender.agentId === agentId &&
-    conversationHistory.length > previousHistoryRender.count &&
-    timelineRef.current
-  ) {
-    historyPrependSnapshotRef.current = {
-      height: timelineRef.current.scrollHeight,
-      top: timelineRef.current.scrollTop,
-    };
-  }
-  historyRenderRef.current = { agentId, count: conversationHistory.length };
+  const lastFollowTop = useRef(0);
+  const readSaved = useCommittedCallback((id: string) => getTranscriptScroll?.(id));
+  const restoreTarget = useRef<TranscriptScrollPosition | undefined>(undefined);
+
+  // A prepend can commit before WebKit has settled. Subsequent restore
+  // frames must use the same coordinates as the newly anchored row.
+  const onHistoryPrepend = (height: number) => {
+    const saved = restoreTarget.current;
+    if (mode.current === "restoring" && saved && !saved.atEnd) {
+      restoreTarget.current = { ...saved, scrollTop: saved.scrollTop + height };
+    }
+  };
 
   const scrollToBottom = () => {
     const timeline = timelineRef.current;
     if (timeline) {
+      // WebKit can dispatch a sentinel/resize callback before the scroll
+      // event for a wheel gesture. Require actual upward movement, since
+      // newly appended content alone can open a large gap below the reader.
+      if (
+        (pointerScrollIntentRef.current || performance.now() <= userScrollIntentUntilRef.current) &&
+        timeline.scrollTop < lastFollowTop.current - TRANSCRIPT_RESTORE_TOP_EPSILON &&
+        timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight >
+          STICK_TO_BOTTOM_THRESHOLD
+      ) {
+        mode.current = transitionViewport(mode.current, {
+          type: "scroll",
+          nearEnd: false,
+          user: true,
+        });
+        setJumpToLatestVisible(true);
+        return;
+      }
       timeline.scrollTop = timeline.scrollHeight;
+      lastFollowTop.current = timeline.scrollTop;
     }
   };
 
   const currentTimelineScrollPosition = (timeline: HTMLDivElement): TranscriptScrollPosition =>
     captureTranscriptScrollPosition(
       timeline,
-      jumpingToLatestRef.current,
+      mode.current === "jumping",
       STICK_TO_BOTTOM_THRESHOLD,
     );
 
   const handleTimelineScroll = () => {
     const timeline = timelineRef.current;
-    if (!timeline || readerModeRequested || readerModeWasActiveRef.current) {
+    if (!timeline || readerModeRequested || readerActive.current) {
       return;
     }
     const now = performance.now();
@@ -140,33 +141,23 @@ export function useTranscriptViewport({
       userScrollIntentUntilRef.current = now + TRANSCRIPT_USER_SCROLL_INTENT_MS;
     }
     const userScrollIntent = pointerIntent || now <= userScrollIntentUntilRef.current;
-    // Clamp/restore churn while switching agents is not user intent — leave
-    // stickiness and the store alone until the agentId layout effect settles.
-    // A genuine gesture cancels the transaction instead of being fought.
-    if (restoringScrollRef.current) {
-      if (!userScrollIntent) {
-        return;
-      }
-      restoreGenerationRef.current += 1;
-      restoringScrollRef.current = false;
-    }
-    // The stick-to-bottom ref must update synchronously (layout effects read it
-    // on the very next commit); the sticky-message geometry can wait for the
-    // next frame — see scheduleStickyUserStuckUpdate.
-    const position = currentTimelineScrollPosition(timeline);
-    const reachedLatest =
+    if (mode.current === "restoring" && !userScrollIntent) return;
+    const nearEnd =
       timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight <=
       STICK_TO_BOTTOM_THRESHOLD;
-    if (reachedLatest) {
-      jumpingToLatestRef.current = false;
-    }
-    stickToBottomRef.current = position.stuck;
-    setJumpToLatestVisible(!position.stuck);
+    mode.current = transitionViewport(mode.current, {
+      type: "scroll",
+      nearEnd,
+      user: userScrollIntent,
+    });
+    if (nearEnd) lastFollowTop.current = timeline.scrollTop;
+    const position = currentTimelineScrollPosition(timeline);
+    setJumpToLatestVisible(!followsLatest(mode.current));
     // WebKit reports focus clamps and our own scrollTop assignments through the
     // same event as a wheel/scrollbar gesture. Only user-intent-backed events
     // may replace the durable per-agent snapshot; tab selection also performs
     // an explicit synchronous capture before React touches this DOM.
-    if (agentId && shouldPersistTranscriptScroll(restoringScrollRef.current, userScrollIntent)) {
+    if (agentId && shouldPersistTranscriptScroll(mode.current === "restoring", userScrollIntent)) {
       saveTranscriptScroll?.(agentId, position);
     }
     scheduleStickyUserStuckUpdate();
@@ -182,12 +173,14 @@ export function useTranscriptViewport({
       return;
     }
     return registerScrollCapture(() => {
+      // An empty or capped loading view cannot replace the saved position.
+      if (mode.current === "restoring" && historyPending) return;
       const timeline = timelineRef.current;
       if (timeline) {
         saveTranscriptScroll?.(agentId, currentTimelineScrollPosition(timeline));
       }
     });
-  }, [agentId, readerModeRequested, registerScrollCapture, saveTranscriptScroll]);
+  }, [agentId, historyPending, readerModeRequested, registerScrollCapture, saveTranscriptScroll]);
 
   const jumpToLatest = () => {
     const timeline = timelineRef.current;
@@ -197,8 +190,9 @@ export function useTranscriptViewport({
     // Treat the click as an explicit return to live output immediately. The
     // intent stays armed through intermediate smooth-scroll events so a growing
     // transcript still lands at its current physical end.
-    jumpingToLatestRef.current = true;
-    stickToBottomRef.current = true;
+    mode.current = transitionViewport(mode.current, { type: "jump" });
+    userScrollIntentUntilRef.current = 0;
+    pointerScrollIntentRef.current = false;
     setJumpToLatestVisible(false);
     timeline.scrollTo({
       top: timeline.scrollHeight,
@@ -210,21 +204,16 @@ export function useTranscriptViewport({
   };
 
   const cancelJumpToLatest = () => {
-    if (!jumpingToLatestRef.current) {
+    if (mode.current !== "jumping") {
       return;
     }
-    jumpingToLatestRef.current = false;
+    mode.current = transitionViewport(mode.current, { type: "gesture" });
     handleTimelineScroll();
   };
 
   const noteTimelineUserScrollIntent = () => {
     userScrollIntentUntilRef.current = performance.now() + TRANSCRIPT_USER_SCROLL_INTENT_MS;
-    // A real gesture owns the viewport immediately. Cancel an in-flight restore
-    // generation so its next settling frame cannot pull against the user.
-    if (restoringScrollRef.current) {
-      restoreGenerationRef.current += 1;
-      restoringScrollRef.current = false;
-    }
+    mode.current = transitionViewport(mode.current, { type: "gesture" });
   };
 
   const userMessageCursorRef = useRef<{ agentId: string | undefined; key: string } | null>(null);
@@ -339,17 +328,24 @@ export function useTranscriptViewport({
   // shared scroller after the first frame when first responder moves between
   // the right pane and Ghostty.
   //
-  // The restore target is snapshotted during render (pendingRestoreRef), not
-  // re-read from the store here: content-swap scroll events can poison the
-  // store between commit and this effect (see restoringScrollRef above).
-  // Keep the snapshot until the next agentId change so React Strict Mode's
-  // effect re-run still sees the unpoisoned value.
+  // A user gesture, reader entry or explicit jump takes ownership immediately.
   useLayoutEffect(() => {
-    const saved = pendingRestoreRef.current;
-    const generation = restoreGenerationRef.current;
-    jumpingToLatestRef.current = false;
-    stickToBottomRef.current = saved?.atEnd === false ? saved.stuck : true;
+    if (readerMode) return;
+    if (readerActive.current && readerScroll.current?.agentId === agentId && readerScroll.current)
+      return;
+    restoreTarget.current = agentId ? readSaved(agentId) : undefined;
+    mode.current = transitionViewport(mode.current, { type: "restore" });
+    lastFollowTop.current = 0;
+    userScrollIntentUntilRef.current = 0;
+    pointerScrollIntentRef.current = false;
     setJumpToLatestVisible(false);
+  }, [agentId, readerMode, readSaved]);
+
+  // Start the bounded layout-settling window only once the history is
+  // available. A gesture while waiting cancels this restore permanently.
+  useLayoutEffect(() => {
+    if (readerMode || mode.current !== "restoring") return;
+    const saved = restoreTarget.current;
 
     let frame: number | null = null;
     let lastRestoredTop: number | null = null;
@@ -365,7 +361,7 @@ export function useTranscriptViewport({
       const displaced =
         lastRestoredTop !== null &&
         Math.abs(timeline.scrollTop - lastRestoredTop) > TRANSCRIPT_RESTORE_TOP_EPSILON;
-      timeline.scrollTop = transcriptScrollRestoreTop(saved, timeline.scrollHeight);
+      timeline.scrollTop = transcriptScrollRestoreTop(restoreTarget.current, timeline.scrollHeight);
       const restoredTop = timeline.scrollTop;
       const geometry = `${timeline.scrollHeight}:${timeline.clientHeight}:${restoredTop}`;
       stableFrames = !displaced && geometry === lastGeometry ? stableFrames + 1 : 0;
@@ -378,15 +374,10 @@ export function useTranscriptViewport({
     };
 
     const finishRestore = () => {
-      // Only release the gate if we are still restoring this same agent —
-      // a newer agentId change or real user gesture invalidates this generation.
-      if (
-        prevTranscriptAgentIdRef.current !== agentId ||
-        restoreGenerationRef.current !== generation
-      ) {
-        return;
-      }
-      restoringScrollRef.current = false;
+      mode.current = transitionViewport(mode.current, {
+        type: "settled",
+        nearEnd: saved?.stuck ?? true,
+      });
       // Synchronize live-follow UI, but do not publish: restoration and focus
       // clamps are programmatic. The next tab switch captures the DOM directly,
       // while only a real scroll gesture may replace the stored snapshot.
@@ -395,12 +386,7 @@ export function useTranscriptViewport({
 
     const settle = () => {
       frame = null;
-      if (
-        prevTranscriptAgentIdRef.current !== agentId ||
-        restoreGenerationRef.current !== generation
-      ) {
-        return;
-      }
+      if (mode.current !== "restoring") return;
       restore();
       if (
         transcriptRestoreHasSettled(
@@ -418,21 +404,46 @@ export function useTranscriptViewport({
     };
 
     restore();
+    if (historyPending && saved && !saved.atEnd) return;
     frame = requestAnimationFrame(settle);
     return () => {
       if (frame !== null) {
         cancelAnimationFrame(frame);
       }
     };
-    // handleTimelineScroll reads live refs/props; agentId is the real trigger.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [agentId, getTranscriptScroll]);
+  }, [agentId, readerMode, historyPending]);
+
+  const focusAssistantTurn = useCommittedCallback((itemKey: string) => {
+    const timeline = timelineRef.current;
+    if (timeline)
+      readerScroll.current = { agentId, position: currentTimelineScrollPosition(timeline) };
+    onFocusAssistantTurn?.(itemKey);
+  });
+
+  useLayoutEffect(() => {
+    if (readerMode) {
+      readerActive.current = true;
+      mode.current = transitionViewport(mode.current, { type: "reader" });
+      setJumpToLatestVisible(false);
+      timelineRef.current?.scrollTo({ top: 0 });
+    } else if (readerActive.current) {
+      readerActive.current = false;
+      const saved =
+        readerScroll.current?.agentId === agentId ? readerScroll.current?.position : null;
+      readerScroll.current = null;
+      const timeline = timelineRef.current;
+      if (timeline && saved) {
+        timeline.scrollTop = transcriptScrollRestoreTop(saved, timeline.scrollHeight);
+        handleTimelineScroll();
+      }
+    }
+  }, [readerMode, focusedAssistantTurnKey]);
 
   // Keep pinned to the bottom when new turns arrive or the composer grows (e.g. a
   // queued message), but only while the user is already near the bottom — instant,
   // so reading older turns is never interrupted.
   useLayoutEffect(() => {
-    if (!restoringScrollRef.current && stickToBottomRef.current) {
+    if (followsLatest(mode.current)) {
       scrollToBottom();
     }
   }, [turns, composerHeight, effectiveQueueSplitHeight, queueSplit, thinking]);
@@ -472,8 +483,7 @@ export function useTranscriptViewport({
               lastScrollHeight = timeline.scrollHeight;
               if (
                 grew &&
-                !restoringScrollRef.current &&
-                stickToBottomRef.current &&
+                followsLatest(mode.current) &&
                 performance.now() >= suppressAutoPinUntil
               ) {
                 scrollToBottom();
@@ -487,7 +497,7 @@ export function useTranscriptViewport({
     }
     const resizeObserver = new ResizeObserver(() => {
       lastScrollHeight = timeline.scrollHeight;
-      if (!restoringScrollRef.current && stickToBottomRef.current) {
+      if (followsLatest(mode.current)) {
         scrollToBottom();
       }
     });
@@ -501,18 +511,15 @@ export function useTranscriptViewport({
   }, []);
 
   return {
+    onHistoryPrepend,
     jumpToLatestVisible,
     jumpToLatest,
-    currentTimelineScrollPosition,
+    focusAssistantTurn,
     handleTimelineScroll,
     handleTimelineWheel,
     handleTimelineKeyDown,
     handleTimelinePointerDown,
     handleTimelinePointerMove,
     handleTimelinePointerEnd,
-    jumpingToLatestRef,
-    setJumpToLatestVisible,
-    stickToBottomRef,
-    historyPrependSnapshotRef,
   };
 }

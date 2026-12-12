@@ -1,3 +1,4 @@
+import { transitionViewport, followsLatest } from "../src/domains/transcript/model/viewport";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -132,4 +133,18 @@ test("message cursor moves both ways even when the bottom clamps scroll position
   assert.equal(transcriptUserMessageIndex(positions, 400, 3, 1), 3);
   assert.equal(transcriptUserMessageIndex(positions, 10, 0, -1), 0);
   assert.equal(transcriptUserMessageIndex([10], 0, 0, 1), 0);
+});
+
+
+test("user gestures and explicit jumps supersede pending restore frames", () => {
+  const restoring = transitionViewport("following", { type: "restore" });
+  assert.equal(transitionViewport(restoring, {type:"scroll", nearEnd:true, user:false}), "restoring");
+  const reading = transitionViewport(restoring, {type:"gesture"});
+  assert.equal(transitionViewport(reading, {type:"settled", nearEnd:true}), "reading");
+  assert.equal(followsLatest(reading), false);
+  const jumping = transitionViewport(restoring, {type:"jump"});
+  assert.equal(transitionViewport(jumping, {type:"settled", nearEnd:false}), "jumping");
+  assert.equal(transitionViewport(jumping, {type:"scroll", nearEnd:false, user:false}), "jumping");
+  assert.equal(transitionViewport(jumping, {type:"scroll", nearEnd:false, user:true}), "reading");
+  assert.equal(transitionViewport(jumping, {type:"scroll", nearEnd:true, user:false}), "following");
 });

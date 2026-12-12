@@ -1,46 +1,24 @@
+import { PreserveHistoryPosition } from "../domains/transcript/components/PreserveHistoryPosition";
 import { useTranscriptViewport } from "../domains/transcript/useTranscriptViewport";
 import { useTranscriptSelection } from "../domains/transcript/useTranscriptSelection";
-import { MessageTimelineItemView } from "../domains/transcript/components/MessageRow";
+import { TranscriptTimeline } from "../domains/transcript/components/TranscriptTimeline";
 import {
-  Fragment,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import type {
-  CSSProperties,
-  KeyboardEvent as ReactKeyboardEvent,
-  PointerEvent as ReactPointerEvent,
-  ReactNode,
-} from "react";
+  useTranscriptComposerLayout,
+  QUEUE_SPLIT_RESIZER_HALF_HEIGHT,
+} from "../domains/transcript/useTranscriptComposerLayout";
+import { useTimelinePresentation } from "../domains/transcript/useTimelinePresentation";
+import { useTranscriptActions } from "../domains/transcript/useTranscriptActions";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUpRight, GitBranch, History, LoaderCircle, X } from "lucide-react";
+import { ArrowDown, GitBranch, History, LoaderCircle, X } from "lucide-react";
 import type { ParentTranscriptTurn, SideBranch } from "../lib/sideBranches";
 import type { MessageAnchor, Turn, TranscriptOption } from "../types";
 import { IS_MAC } from "../lib/appHelpers";
 import { useNativeWebOverlayRegion } from "../hooks/useNativeWebOverlayRegion";
 import { nativeResizeHandleProps } from "../lib/nativeTerminalKeyboard";
-import { claimNativeTerminalPointerForWebDrag } from "../lib/api";
-import { writeClipboardText } from "../lib/clipboard";
-import { buildHandoffDocument, type HandoffContext } from "../lib/handoff";
-import { transcriptScrollRestoreTop, type TranscriptScrollPosition } from "../lib/transcriptScroll";
-import {
-  assistantGroupTimestamp,
-  assistantRunForItemKey,
-  assistantCopyActions,
-  buildTimelineItems,
-  createTimelineProjection,
-  formatAbsoluteMessageTimestamp,
-  formatMessageTimestamp,
-  hasToolCall,
-  messageItemCopyText,
-  messageItemIsTaggedInstruction,
-  shouldShowAssistantGroupTimestamp,
-} from "../lib/turnTimeline";
-import type { MessageItem } from "../lib/turnTimeline";
+import type { HandoffContext } from "../lib/handoff";
+import type { TranscriptScrollPosition } from "../lib/transcriptScroll";
 import DomSearchBar from "./DomSearchBar";
 import EmptyPromptCards from "./EmptyPromptCards";
 import TranscriptPickerLink from "./TranscriptPickerLink";
@@ -60,6 +38,7 @@ export type { TranscriptScrollPosition } from "../lib/transcriptScroll";
 
 export interface TurnOverlayProps {
   turns: Turn[];
+  historyPending?: boolean;
   conversationHistory?: ConversationHistorySegment[];
   hasPreviousConversation?: boolean;
   previousConversationLoading?: boolean;
@@ -167,33 +146,14 @@ const COMPOSER_CLEARANCE = 16;
 // fresh mount does not flash its tail underneath the composer for one frame.
 const DEFAULT_COMPOSER_RESERVE = 132;
 
-const MIN_TRANSCRIPT_SPLIT_HEIGHT = 96;
-const MIN_QUEUE_SPLIT_HEIGHT = 120;
-const MIN_QUEUE_AREA_HEIGHT = 56;
-const QUEUE_SPLIT_RESIZER_HALF_HEIGHT = 5;
-const SPLIT_KEYBOARD_STEP = 16;
 // A pinned last-user-message taller than this share of the pane would blanket
 // the reply scrolling beneath it, so sticking is disabled for tall bubbles.
 const STICKY_USER_MAX_HEIGHT_RATIO = 0.4;
-interface QueueSplitDrag {
-  pointerId: number;
-  startY: number;
-  startHeight: number;
-}
-
-// Stable across app renders. Actions always see the last committed timeline.
-function useRowAction<Args extends unknown[], R>(action: (...args: Args) => R) {
-  const ref = useRef(action);
-  useLayoutEffect(() => {
-    ref.current = action;
-  });
-  return useCallback((...args: Args) => ref.current(...args), []);
-}
-
 const EMPTY_HISTORY: ConversationHistorySegment[] = [];
 
 export default function TurnOverlay({
   turns,
+  historyPending = false,
   conversationHistory = EMPTY_HISTORY,
   hasPreviousConversation = false,
   previousConversationLoading = false,
@@ -255,7 +215,9 @@ export default function TurnOverlay({
   const timelineRef = useRef<HTMLDivElement | null>(null);
   const { selectionBranchHint, setSelectionBranchHint } = useTranscriptSelection(
     timelineRef,
-    Boolean(onOpenSideBranchQuickAsk),
+    Boolean(onOpenSideBranchQuickAsk) && !readerModeRequested,
+    agentId,
+    transcriptPath,
   );
   useLayoutEffect(() => {
     const timeline = timelineRef.current;
@@ -269,320 +231,105 @@ export default function TurnOverlay({
     };
   }, []);
   const readerCloseRef = useRef<HTMLButtonElement | null>(null);
-  const readerScrollRestoreRef = useRef<TranscriptScrollPosition | null>(null);
-  const readerModeWasActiveRef = useRef(false);
   const onFocusAssistantTurnRef = useRef(onFocusAssistantTurn);
   onFocusAssistantTurnRef.current = onFocusAssistantTurn;
   // Zero-height marker after the last timeline row; see the observer effect below.
   const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
-  const regenerateTitleFromUserMessageRef = useRef(onRegenerateTitleFromUserMessage);
-  regenerateTitleFromUserMessageRef.current = onRegenerateTitleFromUserMessage;
-  const titleGenerationEnabled = Boolean(onRegenerateTitleFromUserMessage);
-  const handleRegenerateTitleFromUserMessage = useCallback((message: string) => {
-    regenerateTitleFromUserMessageRef.current?.(message);
-  }, []);
-  // Relative footer labels ("just now" / "N min ago") drift; a coarse tick
-  // keeps them honest without re-parsing markdown. Message bodies live in a
-  // memoized child, so this only refreshes the timestamps.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!showAssistantTimestamps) {
-      return;
-    }
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [showAssistantTimestamps]);
-
-  const queueSplitDragRef = useRef<QueueSplitDrag | null>(null);
-  const queueSplitPointerReleaseRef = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    if (!queueSplit) {
-      queueSplitDragRef.current = null;
-      queueSplitPointerReleaseRef.current?.();
-      queueSplitPointerReleaseRef.current = null;
-    }
-  }, [queueSplit]);
-  useEffect(
-    () => () => {
-      queueSplitPointerReleaseRef.current?.();
-      queueSplitPointerReleaseRef.current = null;
-    },
-    [],
-  );
-  const [composerHeight, setComposerHeight] = useState(0);
-  const [composerBaseHeight, setComposerBaseHeight] = useState(0);
-  const splitBounds = () => {
-    const sidebar = sidebarRef.current;
-    const timeline = timelineRef.current;
-    const totalHeight = Math.max(0, (sidebar?.clientHeight ?? 0) - (timeline?.offsetTop ?? 0));
-    const composerMinHeight = Math.ceil(composerBaseHeight || 0);
-    const min = Math.max(MIN_QUEUE_SPLIT_HEIGHT, composerMinHeight + MIN_QUEUE_AREA_HEIGHT);
-    const max = Math.max(min, totalHeight - MIN_TRANSCRIPT_SPLIT_HEIGHT);
-    return { min, max };
-  };
-
-  const clampQueueSplitHeight = (height: number) => {
-    const { min, max } = splitBounds();
-    return Math.max(min, Math.min(max, Math.round(height)));
-  };
-
-  const defaultQueueSplitHeight = () => {
-    const sidebar = sidebarRef.current;
-    const timeline = timelineRef.current;
-    const totalHeight = Math.max(0, (sidebar?.clientHeight ?? 0) - (timeline?.offsetTop ?? 0));
-    const preferred = totalHeight > 0 ? Math.round(totalHeight * 0.38) : 320;
-    return clampQueueSplitHeight(Math.max(preferred, composerBaseHeight + 180));
-  };
-
-  const effectiveQueueSplitHeight = queueSplit
-    ? clampQueueSplitHeight(queueSplitHeight ?? defaultQueueSplitHeight())
-    : 0;
-
-  const startQueueSplitResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (!queueSplit) {
-      return;
-    }
-    event.preventDefault();
-    queueSplitPointerReleaseRef.current?.();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    queueSplitPointerReleaseRef.current = claimNativeTerminalPointerForWebDrag();
-    queueSplitDragRef.current = {
-      pointerId: event.pointerId,
-      startY: event.clientY,
-      startHeight: effectiveQueueSplitHeight,
-    };
-  };
-
-  const moveQueueSplitResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = queueSplitDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    const nextHeight = drag.startHeight + (drag.startY - event.clientY);
-    onQueueSplitHeightChange?.(clampQueueSplitHeight(nextHeight));
-  };
-
-  const endQueueSplitResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = queueSplitDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-    queueSplitDragRef.current = null;
-    queueSplitPointerReleaseRef.current?.();
-    queueSplitPointerReleaseRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  };
-
-  const resizeQueueSplitWithKeyboard = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (!queueSplit || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) {
-      return;
-    }
-    event.preventDefault();
-    const delta = event.key === "ArrowUp" ? SPLIT_KEYBOARD_STEP : -SPLIT_KEYBOARD_STEP;
-    onQueueSplitHeightChange?.(clampQueueSplitHeight(effectiveQueueSplitHeight + delta));
-  };
+  const {
+    composerHeight,
+    effectiveQueueSplitHeight,
+    splitBoundsNow,
+    startQueueSplitResize,
+    moveQueueSplitResize,
+    endQueueSplitResize,
+    resizeQueueSplitWithKeyboard,
+  } = useTranscriptComposerLayout({
+    agentId,
+    input,
+    queueSplit,
+    queueSplitHeight,
+    onQueueSplitHeightChange,
+    sidebarRef,
+    timelineRef,
+    inputWrapRef,
+  });
+  const {
+    currentTimelineItems,
+    historyTimelineSections,
+    timelineItems,
+    displayedTimelineItems,
+    readerMode,
+    stickyUserKey,
+  } = useTimelinePresentation({
+    turns,
+    agentId,
+    transcriptPath,
+    showActivityDetail,
+    focusedAssistantTurnKey,
+    readerModeRequested,
+    conversationHistory,
+    stickyUserMessages,
+  });
+  const actions = useTranscriptActions({
+    turns,
+    assistantLabel,
+    handoffContext,
+    currentTimelineItems,
+    displayedTimelineItems,
+    onForkFromMessage,
+    onOpenSideBranch,
+    onOpenSideBranchQuickAsk,
+    onRegenerateTitleFromUserMessage,
+  });
 
   const {
+    onHistoryPrepend,
     jumpToLatestVisible,
     jumpToLatest,
-    currentTimelineScrollPosition,
+    focusAssistantTurn,
     handleTimelineScroll,
     handleTimelineWheel,
     handleTimelineKeyDown,
     handleTimelinePointerDown,
     handleTimelinePointerMove,
     handleTimelinePointerEnd,
-    jumpingToLatestRef,
-    setJumpToLatestVisible,
-    stickToBottomRef,
-    historyPrependSnapshotRef,
   } = useTranscriptViewport({
     agentId,
+    historyPending,
     getTranscriptScroll,
     saveTranscriptScroll,
     registerScrollCapture,
     readerModeRequested,
     timelineRef,
     bottomSentinelRef,
-    conversationHistory,
+    readerMode,
+    focusedAssistantTurnKey,
+    onFocusAssistantTurn,
     reduceMotion,
     composerHeight,
     effectiveQueueSplitHeight,
     queueSplit,
     thinking,
     turns,
-    readerModeWasActiveRef,
     scheduleStickyUserStuckUpdate: () => scheduleStickyUserStuckUpdate(),
   });
 
-  // The composer normally floats over the transcript, so reserve scroll room
-  // beneath the last message equal to the live input height. In split mode, also
-  // measure the composer-only portion so the divider cannot be dragged down over it.
-  useLayoutEffect(() => {
-    const element = inputWrapRef.current;
-    if (!element) {
-      setComposerHeight(0);
-      setComposerBaseHeight(0);
-      return;
-    }
-    const measure = () => {
-      setComposerHeight(element.offsetHeight);
-      const composer = element.querySelector(".native-input-composer") as HTMLElement | null;
-      const styles = window.getComputedStyle(element);
-      const paddingY =
-        Number.parseFloat(styles.paddingTop || "0") +
-        Number.parseFloat(styles.paddingBottom || "0");
-      setComposerBaseHeight((composer?.offsetHeight ?? 0) + paddingY);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    const composer = element.querySelector(".native-input-composer");
-    if (composer) {
-      observer.observe(composer);
-    }
-    return () => observer.disconnect();
-  }, [agentId, Boolean(input)]);
-
-  const queueSplitHeightRef = useRef(queueSplitHeight);
-  queueSplitHeightRef.current = queueSplitHeight;
-  const onQueueSplitHeightChangeRef = useRef(onQueueSplitHeightChange);
-  onQueueSplitHeightChangeRef.current = onQueueSplitHeightChange;
-  useLayoutEffect(() => {
-    if (!queueSplit || !onQueueSplitHeightChange) {
-      return;
-    }
-    const clamped = clampQueueSplitHeight(queueSplitHeight ?? defaultQueueSplitHeight());
-    if (queueSplitHeight !== clamped) {
-      onQueueSplitHeightChange(clamped);
-    }
-    // The clamp intentionally depends on live measurements read from refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queueSplit, queueSplitHeight, composerBaseHeight, agentId, Boolean(input)]);
-  // Re-clamp when the pane itself resizes. Split off from the effect above and
-  // reading the live height through a ref, so a divider drag (which changes
-  // queueSplitHeight on every pointermove) doesn't tear down and recreate the
-  // ResizeObserver once per frame.
-  useLayoutEffect(() => {
-    if (!queueSplit || !onQueueSplitHeightChange) {
-      return;
-    }
-    const sidebar = sidebarRef.current;
-    if (!sidebar) {
-      return;
-    }
-    const observer = new ResizeObserver(() => {
-      const current = queueSplitHeightRef.current;
-      const next = clampQueueSplitHeight(current ?? defaultQueueSplitHeight());
-      if (next !== current) {
-        onQueueSplitHeightChangeRef.current?.(next);
-      }
-    });
-    observer.observe(sidebar);
-    return () => observer.disconnect();
-    // The clamp intentionally depends on live measurements read from refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queueSplit, composerBaseHeight, agentId, Boolean(input)]);
-
-  const projectTimeline = useMemo(
-    () => createTimelineProjection(showActivityDetail),
-    [agentId, transcriptPath, showActivityDetail],
-  );
-  const currentTimelineItems = useMemo(() => projectTimeline(turns), [projectTimeline, turns]);
-  const historyTimelineSections = useMemo(
-    () =>
-      conversationHistory.map((segment) => ({
-        ...segment,
-        items: buildTimelineItems(segment.turns, showActivityDetail),
-      })),
-    [conversationHistory, showActivityDetail],
-  );
-  const timelineItems = useMemo(
-    () => [...historyTimelineSections.flatMap((section) => section.items), ...currentTimelineItems],
-    [currentTimelineItems, historyTimelineSections],
-  );
-  const timelineSectionPositionByItemKey = useMemo(() => {
-    const positions = new Map<string, { items: MessageItem[]; index: number }>();
-    for (const items of [
-      ...historyTimelineSections.map((section) => section.items),
-      currentTimelineItems,
-    ]) {
-      items.forEach((item, index) => positions.set(item.key, { items, index }));
-    }
-    return positions;
-  }, [currentTimelineItems, historyTimelineSections]);
-  const historyItemKeys = useMemo(
-    () =>
-      new Set(historyTimelineSections.flatMap((section) => section.items.map((item) => item.key))),
-    [historyTimelineSections],
-  );
-  const sectionLabelsByFirstItemKey = useMemo(() => {
-    const labels = new Map<string, string>();
-    for (const section of historyTimelineSections) {
-      const first = section.items[0];
-      if (first) {
-        labels.set(first.key, "Previous conversation");
-      }
-    }
-    if (historyTimelineSections.length > 0 && currentTimelineItems[0]) {
-      labels.set(currentTimelineItems[0].key, "Current conversation");
-    }
-    return labels;
-  }, [currentTimelineItems, historyTimelineSections]);
-  const currentFirstItemKey = currentTimelineItems[0]?.key ?? null;
-  const focusedAssistantItems = useMemo(
-    () =>
-      focusedAssistantTurnKey
-        ? assistantRunForItemKey(currentTimelineItems, focusedAssistantTurnKey)
-        : [],
-    [currentTimelineItems, focusedAssistantTurnKey],
-  );
-  const readerMode = readerModeRequested && focusedAssistantItems.length > 0;
   const queueSplitRegionRef = useNativeWebOverlayRegion<HTMLDivElement>(
     IS_MAC && queueSplit && !readerMode,
     effectiveQueueSplitHeight,
   );
-  const displayedTimelineItems = readerMode ? focusedAssistantItems : timelineItems;
   const hasTimelineContent = readerMode
     ? displayedTimelineItems.length > 0
     : timelineItems.length > 0 || thinking;
 
-  // Stable so memoized message rows can offer "Open turn in new window" without
-  // re-rendering the timeline every time App passes a new focus callback.
-  const focusAssistantTurn = useCallback((itemKey: string) => {
-    const timeline = timelineRef.current;
-    if (timeline) {
-      readerScrollRestoreRef.current = currentTimelineScrollPosition(timeline);
-    }
-    onFocusAssistantTurnRef.current?.(itemKey);
-  }, []);
-
   useLayoutEffect(() => {
     if (readerMode) {
-      readerModeWasActiveRef.current = true;
-      jumpingToLatestRef.current = false;
-      setJumpToLatestVisible(false);
-      timelineRef.current?.scrollTo({ top: 0 });
       if (readerCloseRef.current) {
         readerCloseRef.current.focus();
       } else {
         sidebarRef.current?.focus();
       }
       return;
-    }
-    if (readerModeWasActiveRef.current) {
-      readerModeWasActiveRef.current = false;
-      const saved = readerScrollRestoreRef.current;
-      readerScrollRestoreRef.current = null;
-      const timeline = timelineRef.current;
-      if (timeline && saved) {
-        stickToBottomRef.current = saved.stuck;
-        timeline.scrollTop = transcriptScrollRestoreTop(saved, timeline.scrollHeight);
-        handleTimelineScroll();
-      }
     }
   }, [focusedAssistantTurnKey, readerMode, showReaderCloseButton]);
 
@@ -628,22 +375,10 @@ export default function TurnOverlay({
   }, [readerMode]);
 
   useEffect(() => {
-    if (readerModeRequested && focusedAssistantItems.length === 0) {
+    if (readerModeRequested && !readerMode) {
       onFocusAssistantTurn?.(null);
     }
-  }, [focusedAssistantItems.length, onFocusAssistantTurn, readerModeRequested]);
-
-  // Loading a history snapshot prepends DOM above the reader. Offset scrollTop by the
-  // new height so the current conversation stays under the reader's eyes.
-  useLayoutEffect(() => {
-    const snapshot = historyPrependSnapshotRef.current;
-    const timeline = timelineRef.current;
-    if (!snapshot || !timeline) {
-      return;
-    }
-    historyPrependSnapshotRef.current = null;
-    timeline.scrollTop = snapshot.top + (timeline.scrollHeight - snapshot.height);
-  }, [conversationHistory.length]);
+  }, [readerMode, onFocusAssistantTurn, readerModeRequested]);
 
   // WebKit can omit a scrollable flex container's block-end padding from its
   // effective scroll range. Represent the floating composer's clearance as a
@@ -679,122 +414,6 @@ export default function TurnOverlay({
       : input
         ? (composerHeight || DEFAULT_COMPOSER_RESERVE) + 10
         : 12;
-  const splitBoundsNow = queueSplit ? splitBounds() : null;
-  const assistantRunCopyText = useMemo(() => {
-    const copyText = new Map<string, () => string>();
-    for (const items of [
-      ...historyTimelineSections.map((section) => section.items),
-      currentTimelineItems,
-    ]) {
-      for (const [key, text] of assistantCopyActions(items)) {
-        copyText.set(key, text);
-      }
-    }
-    return copyText;
-  }, [currentTimelineItems, historyTimelineSections]);
-
-  const copyAssistant = useRowAction((key: string) => assistantRunCopyText.get(key)?.() ?? "");
-  const fork = useRowAction((anchor: MessageAnchor) => onForkFromMessage?.(anchor));
-  const openBranch = useRowAction((id: string) => onOpenSideBranch?.(id));
-  const quickAsk = useRowAction((index: number, triggerEl: HTMLElement) => {
-    let anchorIndex = index;
-    if (displayedTimelineItems[index]?.role === "assistant") {
-      while (
-        displayedTimelineItems[anchorIndex + 1]?.role === "assistant" &&
-        !sectionLabelsByFirstItemKey.has(displayedTimelineItems[anchorIndex + 1].key)
-      ) {
-        anchorIndex += 1;
-      }
-    }
-    const parentTurns: ParentTranscriptTurn[] = [];
-    for (let i = 0; i <= anchorIndex; i += 1) {
-      const entry = displayedTimelineItems[i];
-      if (!entry) continue;
-      const text = (messageItemCopyText(entry) ?? "").trim();
-      if (!text) continue;
-      parentTurns.push({
-        role: entry.role === "assistant" ? "assistant" : "user",
-        text,
-      });
-    }
-    onOpenSideBranchQuickAsk?.({
-      anchorTurnKey: displayedTimelineItems[anchorIndex].key,
-      anchorTurnIndex: anchorIndex,
-      parentTurns,
-      triggerEl,
-    });
-  });
-
-  // "Copy handoff" reads live transcript state through a ref so its callback
-  // identity never changes: it is passed to every memoized message row, and a
-  // fresh function per render would re-render the whole timeline on every
-  // streamed event.
-  const handoffSourceRef = useRef({
-    turns,
-    assistantLabel,
-    handoffContext,
-    timelineItems: currentTimelineItems,
-  });
-  handoffSourceRef.current = {
-    turns,
-    assistantLabel,
-    handoffContext,
-    timelineItems: currentTimelineItems,
-  };
-  const copyHandoff = useCallback(async (anchorKey: string) => {
-    const source = handoffSourceRef.current;
-    // Rebuild with activity detail forced on: the file paths a handoff needs
-    // are in the tool calls, which the pane itself may be configured to hide.
-    // Message keys are stable across that flag, but the detail-on fold can
-    // split a merged card, so fall back to the pane's own items if the anchor
-    // is missing rather than copying the wrong slice.
-    const handoffText =
-      buildHandoffDocument({
-        items: buildTimelineItems(source.turns, true),
-        anchorKey,
-        assistantLabel: source.assistantLabel,
-        context: source.handoffContext,
-      }) ??
-      buildHandoffDocument({
-        items: source.timelineItems,
-        anchorKey,
-        assistantLabel: source.assistantLabel,
-        context: source.handoffContext,
-      });
-    if (!handoffText) {
-      return false;
-    }
-    try {
-      await writeClipboardText(handoffText);
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  // The last real user message (a bubble — not a tagged instruction, not a
-  // dropped turn) is the sticky candidate: it pins to the top of the pane while
-  // the turn beneath it scrolls, and releases as the view scrolls back up to
-  // its original slot.
-  const stickyUserKey = useMemo(() => {
-    // A null key disables the whole pipeline downstream: no candidate class on
-    // the card, no fit measurement, no stuck tracking.
-    if (!stickyUserMessages) {
-      return null;
-    }
-    for (let index = currentTimelineItems.length - 1; index >= 0; index -= 1) {
-      const item = currentTimelineItems[index];
-      if (
-        item.role === "user" &&
-        item.blocks.length > 0 &&
-        !item.status &&
-        !messageItemIsTaggedInstruction(item)
-      ) {
-        return item.key;
-      }
-    }
-    return null;
-  }, [currentTimelineItems, stickyUserMessages]);
   const [stickyUserFits, setStickyUserFits] = useState(false);
   const [stickyUserStuck, setStickyUserStuck] = useState(false);
   const stickyUserEnabled = Boolean(stickyUserKey) && stickyUserFits;
@@ -1005,39 +624,47 @@ export default function TurnOverlay({
           onWheelCapture={handleTimelineWheel}
           onKeyDownCapture={handleTimelineKeyDown}
         >
-          {!readerMode &&
-          (hasPreviousConversation || previousConversationLoading || previousConversationError) ? (
-            <div className="turn-conversation-history-loader">
-              {hasPreviousConversation || previousConversationLoading ? (
-                <button
-                  type="button"
-                  className="control-button turn-conversation-history-button"
-                  disabled={previousConversationLoading}
-                  onClick={onLoadPreviousConversation}
-                >
-                  {previousConversationLoading ? (
-                    <LoaderCircle className="is-spinning" size={13} aria-hidden="true" />
-                  ) : (
-                    <History size={13} aria-hidden="true" />
-                  )}
-                  <span>
-                    {previousConversationLoading
-                      ? "Loading previous conversation…"
-                      : "Load previous conversation"}
+          <PreserveHistoryPosition
+            timeline={timelineRef}
+            count={conversationHistory.length}
+            onPrepend={onHistoryPrepend}
+            agentId={agentId}
+          >
+            {!readerMode &&
+            (hasPreviousConversation ||
+              previousConversationLoading ||
+              previousConversationError) ? (
+              <div className="turn-conversation-history-loader">
+                {hasPreviousConversation || previousConversationLoading ? (
+                  <button
+                    type="button"
+                    className="control-button turn-conversation-history-button"
+                    disabled={previousConversationLoading}
+                    onClick={onLoadPreviousConversation}
+                  >
+                    {previousConversationLoading ? (
+                      <LoaderCircle className="is-spinning" size={13} aria-hidden="true" />
+                    ) : (
+                      <History size={13} aria-hidden="true" />
+                    )}
+                    <span>
+                      {previousConversationLoading
+                        ? "Loading previous conversation…"
+                        : "Load previous conversation"}
+                    </span>
+                  </button>
+                ) : null}
+                {previousConversationError ? (
+                  <span className="turn-conversation-history-error" role="status">
+                    {previousConversationError}
                   </span>
-                </button>
-              ) : null}
-              {previousConversationError ? (
-                <span className="turn-conversation-history-error" role="status">
-                  {previousConversationError}
-                </span>
-              ) : null}
-            </div>
-          ) : null}
-          {displayedTimelineItems.length === 0 && !thinking ? (
-            <div className="empty-state turn-empty-state">
-              <span>No activity yet</span>
-              {/* Adapters emit both the bare "Transcript unavailable" and
+                ) : null}
+              </div>
+            ) : null}
+            {displayedTimelineItems.length === 0 && !thinking ? (
+              <div className="empty-state turn-empty-state">
+                <span>No activity yet</span>
+                {/* Adapters emit both the bare "Transcript unavailable" and
                 detailed variants ("Transcript unavailable: <reason>"), and
                 transcript.error relays arbitrary failure text. Show the
                 diagnostic whenever it says more than the picker already
@@ -1045,166 +672,58 @@ export default function TurnOverlay({
                 transcript-unavailable flavor — an exact-string match here
                 used to swallow the detailed ones and misleadingly render
                 "Send a message to continue" over a broken transcript. */}
-              {notice && notice !== "Transcript unavailable" ? (
-                <span className="turn-empty-notice">{notice}</span>
-              ) : null}
-              {notice?.startsWith("Transcript unavailable") && onSelectTranscript ? (
-                <TranscriptPickerLink
-                  options={transcriptOptions}
-                  activePath={transcriptPath}
-                  onSelect={onSelectTranscript}
-                />
-              ) : notice ? null : (
-                <span className="turn-empty-notice">Send a message to continue</span>
-              )}
-              {!notice && !readerMode && onInsertPrompt ? (
-                <EmptyPromptCards
-                  onInsert={onInsertPrompt}
-                  promptLibraryAgentId={savePromptAgentId}
-                />
-              ) : null}
-            </div>
-          ) : (
-            displayedTimelineItems.map((item, index) => {
-              const historical = historyItemKeys.has(item.key);
-              const sectionLabel = sectionLabelsByFirstItemKey.get(item.key);
-              const sectionPosition = timelineSectionPositionByItemKey.get(item.key);
-              // A continued agent turn — agent text, then a tool-call group, then
-              // more agent text — is still the same speaker, so drop the repeated
-              // name on the continuation. (Consecutive agent messages only stay
-              // separate when activities sit between them; see buildTimelineItems.)
-              const previous = sectionPosition?.items[sectionPosition.index - 1];
-              const next = sectionPosition?.items[sectionPosition.index + 1];
-              const showName = !(
-                item.role === "assistant" &&
-                previous?.role === "assistant" &&
-                previous.blocks.length > 0 &&
-                hasToolCall(previous)
-              );
-              // Only the last item of a consecutive assistant run gets a footer
-              // timestamp — before the next user/system message, or at the tail.
-              const groupTimestamp =
-                showAssistantTimestamps &&
-                item.role === "assistant" &&
-                (next === undefined || next.role !== "assistant")
-                  ? assistantGroupTimestamp(
-                      sectionPosition?.items ?? displayedTimelineItems,
-                      sectionPosition?.index ?? index,
-                    )
-                  : null;
-              const showGroupTimestamp =
-                groupTimestamp !== null &&
-                shouldShowAssistantGroupTimestamp(groupTimestamp, {
-                  atTranscriptTail: next === undefined,
-                  // A focused historical response is its temporary visual tail,
-                  // but a newer live response elsewhere must not suppress its
-                  // timestamp as though this were the real working tail.
-                  working: readerMode ? false : thinking,
-                  now,
-                });
-              // The candidate keeps its marker class even while sticky is
-              // disarmed (the height measurement finds it by this class); the
-              // sticky styling only activates under the timeline's
-              // has-sticky-user class.
-              const stickyClassName =
-                item.key === stickyUserKey
-                  ? ` is-sticky-user-message${stickyUserStuck ? " is-stuck" : ""}`
-                  : "";
-              return (
-                <Fragment key={item.key}>
-                  {sectionLabel ? (
-                    <div className="turn-conversation-divider" role="separator">
-                      <span>{sectionLabel}</span>
-                    </div>
-                  ) : null}
-                  <MessageTimelineItemView
-                    item={item}
-                    agentId={historical ? undefined : agentId}
-                    savePromptAgentId={historical ? null : savePromptAgentId}
-                    copyOnly={historical}
-                    assistantLabel={assistantLabel}
-                    showName={showName}
-                    assistantCopyText={assistantRunCopyText.has(item.key) ? copyAssistant : null}
-                    stickyClassName={stickyClassName}
-                    titleGenerationEnabled={!historical && titleGenerationEnabled}
-                    onRegenerateTitleFromUserMessage={handleRegenerateTitleFromUserMessage}
-                    titleGenerationBusy={titleGenerationBusy}
-                    // Hidden on the very first rendered message: a fork from there
-                    // keeps nothing, which is a new agent rather than a branch.
-                    // When the per-agent cap has truncated older turns this is
-                    // conservative by one item, which beats offering an action the
-                    // backend would refuse.
-                    onForkFromMessage={
-                      historical || item.key === currentFirstItemKey
-                        ? undefined
-                        : onForkFromMessage && fork
-                    }
-                    onCopyHandoff={historical ? undefined : copyHandoff}
-                    // Same action as the timestamp arrow, from the answer header.
-                    // Stays available when the clock footer is hidden.
-                    onFocusAssistantTurn={
-                      item.role === "assistant" &&
-                      assistantTurnFocusEnabled &&
-                      !historical &&
-                      !readerMode
-                        ? focusAssistantTurn
-                        : undefined
-                    }
-                    sideBranches={
-                      historical || readerMode ? undefined : rootSideBranchesByTurnKey.get(item.key)
-                    }
-                    turnIndex={index}
-                    sideBranchStreamingIds={
-                      rootSideBranchesByTurnKey.has(item.key) ? sideBranchStreamingIds : undefined
-                    }
-                    activeSideBranchId={
-                      rootSideBranchesByTurnKey.has(item.key) ? activeSideBranchId : null
-                    }
-                    onOpenSideBranchQuickAsk={
-                      !historical && !readerMode && onOpenSideBranchQuickAsk ? quickAsk : undefined
-                    }
-                    onOpenSideBranch={onOpenSideBranch && openBranch}
+                {notice && notice !== "Transcript unavailable" ? (
+                  <span className="turn-empty-notice">{notice}</span>
+                ) : null}
+                {notice?.startsWith("Transcript unavailable") && onSelectTranscript ? (
+                  <TranscriptPickerLink
+                    options={transcriptOptions}
+                    activePath={transcriptPath}
+                    onSelect={onSelectTranscript}
                   />
-                  {showGroupTimestamp ? (
-                    <div className="turn-assistant-timestamp">
-                      <time
-                        dateTime={new Date(groupTimestamp).toISOString()}
-                        title={formatAbsoluteMessageTimestamp(groupTimestamp)}
-                      >
-                        {formatMessageTimestamp(groupTimestamp, now)}
-                      </time>
-                      {assistantTurnFocusEnabled &&
-                      !historical &&
-                      !readerMode &&
-                      onFocusAssistantTurn ? (
-                        <button
-                          type="button"
-                          className="turn-assistant-focus-button"
-                          title="Open this assistant turn in a window"
-                          aria-label="Open this assistant turn in a window"
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            focusAssistantTurn(item.key);
-                          }}
-                        >
-                          <ArrowUpRight size={13} aria-hidden="true" />
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </Fragment>
-              );
-            })
-          )}
-          {!readerMode && conversationHistory.length > 0 && currentTimelineItems.length === 0 ? (
-            <>
-              <div className="turn-conversation-divider" role="separator">
-                <span>Current conversation</span>
+                ) : notice ? null : (
+                  <span className="turn-empty-notice">Send a message to continue</span>
+                )}
+                {!notice && !readerMode && onInsertPrompt ? (
+                  <EmptyPromptCards
+                    onInsert={onInsertPrompt}
+                    promptLibraryAgentId={savePromptAgentId}
+                  />
+                ) : null}
               </div>
-              <div className="turn-conversation-current-empty">No activity yet</div>
-            </>
-          ) : null}
+            ) : (
+              <TranscriptTimeline
+                {...actions}
+                agentId={agentId}
+                assistantLabel={assistantLabel}
+                savePromptAgentId={savePromptAgentId}
+                items={readerMode ? displayedTimelineItems : currentTimelineItems}
+                sourceItems={readerMode ? currentTimelineItems : undefined}
+                history={historyTimelineSections}
+                readerMode={readerMode}
+                showAssistantTimestamps={showAssistantTimestamps}
+                thinking={thinking}
+                stickyUserKey={stickyUserKey}
+                stickyUserStuck={stickyUserStuck}
+                titleGenerationEnabled={Boolean(onRegenerateTitleFromUserMessage)}
+                titleGenerationBusy={titleGenerationBusy}
+                focusAssistantTurn={
+                  assistantTurnFocusEnabled && onFocusAssistantTurn ? focusAssistantTurn : undefined
+                }
+                rootSideBranchesByTurnKey={rootSideBranchesByTurnKey}
+                sideBranchStreamingIds={sideBranchStreamingIds}
+                activeSideBranchId={activeSideBranchId}
+              />
+            )}
+            {!readerMode && conversationHistory.length > 0 && currentTimelineItems.length === 0 ? (
+              <>
+                <div className="turn-conversation-divider" role="separator">
+                  <span>Current conversation</span>
+                </div>
+                <div className="turn-conversation-current-empty">No activity yet</div>
+              </>
+            ) : null}
+          </PreserveHistoryPosition>
           {!readerMode && thinking ? (
             <div className="turn-thinking" aria-live="polite">
               <span className="turn-thinking-dot" aria-hidden="true" />
@@ -1267,35 +786,22 @@ export default function TurnOverlay({
                 let anchorCard: HTMLElement | null = null;
                 if (cards) {
                   for (const card of cards) {
-                    if (card.dataset.messageKey === hint.anchorTurnKey) {
+                    if (
+                      card.dataset.historical !== "true" &&
+                      card.dataset.messageKey === hint.anchorTurnKey
+                    ) {
                       anchorCard = card;
                       break;
                     }
                   }
                 }
+                if (!anchorCard) return;
                 const triggerEl =
-                  anchorCard?.querySelector<HTMLElement>(".turn-message-menu-trigger") ??
-                  anchorCard ??
-                  timelineRef.current;
-                if (!triggerEl) return;
-                const parentTurns: ParentTranscriptTurn[] = [];
-                for (let i = 0; i <= hint.anchorTurnIndex; i += 1) {
-                  const entry = displayedTimelineItems[i];
-                  if (!entry) continue;
-                  const text = (messageItemCopyText(entry) ?? "").trim();
-                  if (!text) continue;
-                  parentTurns.push({
-                    role: entry.role === "assistant" ? "assistant" : "user",
-                    text,
-                  });
+                  anchorCard.querySelector<HTMLElement>(".turn-message-menu-trigger") ?? anchorCard;
+                const index = Number(anchorCard.dataset.turnIndex);
+                if (displayedTimelineItems[index]?.key === hint.anchorTurnKey) {
+                  actions.quickAsk?.(index, triggerEl, hint.quote);
                 }
-                onOpenSideBranchQuickAsk({
-                  anchorTurnKey: hint.anchorTurnKey,
-                  anchorTurnIndex: hint.anchorTurnIndex,
-                  quote: hint.quote,
-                  parentTurns,
-                  triggerEl,
-                });
               }}
             >
               <GitBranch size={12} aria-hidden="true" />

@@ -1,13 +1,21 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 
-export function useTranscriptSelection(timelineRef: RefObject<HTMLDivElement | null>, enabled: boolean) {
+export function useTranscriptSelection(
+  timelineRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+  agentId?: string,
+  transcriptPath?: string | null,
+) {
   const [selectionBranchHint, setSelectionBranchHint] = useState<{
     anchorTurnKey: string;
-    anchorTurnIndex: number;
     quote: string;
     x: number;
     y: number;
   } | null>(null);
+
+  // The same mounted scroller can switch sessions and reuse positional IDs.
+  // Never offer the outgoing selection as a quote in the next conversation.
+  useLayoutEffect(() => setSelectionBranchHint(null), [agentId, transcriptPath]);
 
   useEffect(() => {
     if (!enabled) {
@@ -39,15 +47,13 @@ export function useTranscriptSelection(timelineRef: RefObject<HTMLDivElement | n
         setSelectionBranchHint(null);
         return;
       }
-      const startEl =
-        anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
+      const startEl = anchorNode instanceof Element ? anchorNode : anchorNode.parentElement;
       const card = startEl?.closest<HTMLElement>(".turn-card[data-message-key]");
       if (!card || card.dataset.historical === "true") {
         setSelectionBranchHint(null);
         return;
       }
       const anchorTurnKey = card.dataset.messageKey ?? "";
-      const anchorTurnIndex = Number(card.dataset.turnIndex ?? "0");
       if (!anchorTurnKey) {
         setSelectionBranchHint(null);
         return;
@@ -59,7 +65,6 @@ export function useTranscriptSelection(timelineRef: RefObject<HTMLDivElement | n
       }
       setSelectionBranchHint({
         anchorTurnKey,
-        anchorTurnIndex: Number.isFinite(anchorTurnIndex) ? anchorTurnIndex : 0,
         quote: quote.slice(0, 240),
         x: Math.round(rect.left + rect.width / 2),
         y: Math.max(48, Math.round(rect.top - 8)),
