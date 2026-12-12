@@ -1,3 +1,6 @@
+import { TerminalSettings } from "./domains/settings/components/TerminalSettings";
+import { AppearanceSettings } from "./domains/settings/components/AppearanceSettings";
+import { themeCssColor, themePreviewColors } from "./domains/settings/themeColors";
 import { RemoteSettings } from "./domains/settings/components/RemoteSettings";
 import { AgentSettings } from "./domains/settings/components/AgentSettings";
 import { WorkspaceSettings } from "./domains/settings/components/WorkspaceSettings";
@@ -105,7 +108,6 @@ import {
   Layers,
   LoaderCircle,
   MessageSquareText,
-  Minus,
   MoreHorizontal,
   PanelBottomClose,
   PanelBottomOpen,
@@ -169,12 +171,10 @@ import {
   Keycaps,
   NativeSelect,
   PopoverPortal,
-  SegmentedControl,
   SettingsGroup,
   SettingsLiteral,
   SettingsRow,
   SettingsScope,
-  SettingsSearchable,
   SettingsSearchProvider,
   SettingsStatus,
   Switch,
@@ -200,11 +200,7 @@ import PublishDialog, { type PublishDialogTarget } from "./components/PublishDia
 import TerminalPane from "./components/TerminalPane";
 import type { TerminalPaneHandle } from "./components/TerminalPane";
 import { UserNotificationStack } from "./components/UserNotificationStack";
-import {
-  builtInTerminalThemePreview,
-  terminalPreviewLineHeight,
-  terminalThemeNameFor,
-} from "./lib/terminalThemeName";
+import { terminalThemeNameFor } from "./lib/terminalThemeName";
 import TurnOverlay, {
   formatTurnsTranscript,
   type ConversationHistorySegment,
@@ -449,11 +445,7 @@ import {
   sidebarScrollRegionsForMode,
   type SidebarScrollRegion,
 } from "./lib/sidebarControls";
-import {
-  TERMINAL_FONT_SIZE,
-  TERMINAL_FONT_SIZE_MAX,
-  TERMINAL_FONT_SIZE_MIN,
-} from "./lib/terminalFont";
+import { TERMINAL_FONT_SIZE } from "./lib/terminalFont";
 import {
   canPreviewLocalFilePath,
   canRenderInInternalBrowser,
@@ -518,33 +510,18 @@ import {
   type CompletionSoundId,
 } from "./lib/completionSounds";
 import {
-  APPEARANCE_OPTIONS,
   bodyFontStackFor,
-  clampConfirmPasteOverChars,
   clampFontSize,
-  clampLineHeight,
   clampResearchLaunchInstruction,
-  clampScrollbackRows,
-  COLOR_THEME_OPTIONS,
-  CONFIRM_PASTE_OVER_CHARS_MAX,
-  CONFIRM_PASTE_OVER_CHARS_MIN,
-  CURSOR_STYLE_OPTIONS,
   DEFAULT_THEME_ID,
   DEFAULT_BODY_FONT_ID,
   detectAvailableBodyFonts,
-  FONT_OPTIONS,
   fontStackFor,
   nativeFontFamilyFor,
-  LINE_HEIGHT_MAX,
-  LINE_HEIGHT_MIN,
-  LINE_HEIGHT_STEP,
   letterSpacingFor,
   loadSettings,
-  MOUSE_WHEEL_SENSITIVITY_OPTIONS,
   pasteProtectionFor,
   saveSettings,
-  SCROLLBACK_ROWS_MAX,
-  SCROLLBACK_ROWS_MIN,
   scrollSensitivityFor,
   SYSTEM_BODY_FONT_ID,
   themeIdForAppearance,
@@ -1030,26 +1007,6 @@ interface TurnPaneSurface {
   topFraction: number;
   heightFraction: number;
   hasTurnSidebar: boolean;
-}
-
-/** Catalog colors are bare RRGGBB hex; CSS needs the leading '#'. */
-function themeCssColor(hex: string): string | null {
-  if (!/^#?[0-9a-fA-F]{6}$/.test(hex)) {
-    return null;
-  }
-  return hex.startsWith("#") ? hex : `#${hex}`;
-}
-
-/**
- * The swatch strip shown next to the theme select: background, foreground,
- * then the six primary ANSI accents (red through cyan) when the scheme
- * defines them.
- */
-function themePreviewColors(theme: NativeTerminalTheme): string[] {
-  const swatches = [theme.background, theme.foreground, ...theme.palette.slice(1, 7)];
-  return swatches
-    .map((color) => themeCssColor(color))
-    .filter((color): color is string => color !== null);
 }
 
 function focusConfirmDialogButton(button: HTMLButtonElement | null, force = false) {
@@ -13690,69 +13647,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     settingsAttention.agents = "warning";
   }
 
-  function renderSettingsTerminalPreview() {
-    const previewAppearance = previewTheme?.appearance ?? openThemePicker ?? settings.appearance;
-    const previewSelectedId =
-      previewTheme?.themeId ??
-      (previewAppearance === "light" ? settings.lightThemeId : settings.darkThemeId);
-    const builtInFallback = builtInTerminalThemePreview({
-      colorTheme: settings.colorTheme,
-      appearance: previewAppearance,
-    });
-    const theme =
-      previewSelectedId === DEFAULT_THEME_ID
-        ? builtInFallback
-        : (themeCatalog?.find((candidate) => candidate.name === previewSelectedId) ??
-          builtInFallback);
-    const color = (hex: string | undefined, fallback: string) =>
-      (hex ? themeCssColor(hex) : null) ?? fallback;
-    const palette = theme.palette ?? [];
-    const fallbackPalette = builtInFallback.palette;
-    const red = color(palette[1], fallbackPalette[1]);
-    const green = color(palette[2], fallbackPalette[2]);
-    const yellow = color(palette[3], fallbackPalette[3]);
-    const blue = color(palette[4], fallbackPalette[4]);
-    const cyan = color(palette[6], fallbackPalette[6]);
-    const prompt = (
-      <>
-        <span style={{ color: blue }}>~/code/qmux</span>{" "}
-        <span style={{ color: cyan }}>main</span> ❯{" "}
-      </>
-    );
-    return (
-      <div
-        className="settings-terminal-preview"
-        role="img"
-        aria-label="Terminal preview"
-        style={{
-          background: color(theme.background, builtInFallback.background),
-          color: color(theme.foreground, builtInFallback.foreground),
-          fontFamily: terminalFontFamily,
-          fontSize: `${terminalFontSize}px`,
-          lineHeight: terminalPreviewLineHeight(settings.lineHeight),
-        }}
-      >
-        {prompt}cargo test{"\n"}
-        {"   "}
-        <span style={{ color: green }}>Compiling</span> qmux-core v0.1.0{"\n"}
-        {"    "}
-        <span style={{ color: green }}>Finished</span> test profile in 4.21s{"\n"}
-        test result: <span style={{ color: green }}>ok</span>. 214 passed;{" "}
-        <span style={{ color: red }}>0 failed</span>;{" "}
-        <span style={{ color: yellow }}>2 ignored</span>
-        {"\n"}
-        {prompt}
-        <span
-          className={classNames(
-            "settings-terminal-cursor",
-            `is-${settings.cursorStyle}`,
-            settings.cursorBlink && "is-blinking",
-          )}
-        />
-      </div>
-    );
-  }
-
   function renderSettingsSection(section: SettingsSectionId) {
     switch (section) {
       case "general":
@@ -14031,505 +13925,26 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         );
 
       case "appearance":
-        return (
-          <>
-            <SettingsGroup title="Theme">
-              <SettingsRow
-                label="Color theme"
-                labelId="settings-color-theme-label"
-                hint="Sets the background and accent colors."
-                searchText="cool warm accent palette"
-              >
-                <SegmentedControl
-                  name="settings-color-theme"
-                  className="settings-segmented"
-                  aria-labelledby="settings-color-theme-label"
-                  value={settings.colorTheme}
-                  options={COLOR_THEME_OPTIONS.map((option) => ({
-                    value: option.id,
-                    label: option.label,
-                  }))}
-                  onChange={(colorTheme) => setSettings((current) => ({ ...current, colorTheme }))}
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Appearance"
-                labelId="settings-appearance-label"
-                searchText="dark mode light mode"
-              >
-                <SegmentedControl
-                  name="settings-appearance"
-                  className="settings-segmented"
-                  aria-labelledby="settings-appearance-label"
-                  value={settings.appearance}
-                  options={APPEARANCE_OPTIONS.map((option) => ({
-                    value: option.id,
-                    label: option.label,
-                  }))}
-                  onChange={(appearance) => setSettings((current) => ({ ...current, appearance }))}
-                />
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Interface">
-              <SettingsRow
-                label="Interface font"
-                labelFor="settings-body-font"
-                searchText="body typeface"
-              >
-                <NativeSelect
-                  id="settings-body-font"
-                  className="settings-select"
-                  value={availableBodyFonts === null ? "" : settings.bodyFontId}
-                  disabled={availableBodyFonts === null}
-                  onChange={(event) => {
-                    const bodyFontId = event.currentTarget.value;
-                    setSettings((current) => ({ ...current, bodyFontId }));
-                  }}
-                >
-                  {availableBodyFonts === null ? (
-                    <option value="">Detecting installed fonts…</option>
-                  ) : (
-                    availableBodyFonts.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
-                      </option>
-                    ))
-                  )}
-                </NativeSelect>
-              </SettingsRow>
-              <SettingsRow
-                label="Show shortcut hints"
-                labelFor="settings-shortcut-hints"
-                hint="Shows sidebar shortcuts while you hold ⌘."
-                searchText="keyboard command badges"
-              >
-                <Switch
-                  id="settings-shortcut-hints"
-                  checked={settings.showShortcutHints}
-                  onChange={(showShortcutHints) =>
-                    setSettings((current) => ({ ...current, showShortcutHints }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Reduce motion"
-                labelFor="settings-reduce-motion"
-                searchText="animation accessibility"
-              >
-                <Switch
-                  id="settings-reduce-motion"
-                  checked={settings.reduceMotion}
-                  onChange={(reduceMotion) =>
-                    setSettings((current) => ({ ...current, reduceMotion }))
-                  }
-                />
-              </SettingsRow>
-            </SettingsGroup>
-          </>
-        );
+        return <AppearanceSettings settings={settings} setSettings={setSettings} availableBodyFonts={availableBodyFonts} />;
 
       case "terminal":
         return (
-          <>
-            <SettingsGroup bare>
-              <SettingsSearchable searchText="preview">
-                {renderSettingsTerminalPreview()}
-              </SettingsSearchable>
-            </SettingsGroup>
-
-            <SettingsGroup title="Theme">
-              {(["dark", "light"] as const).map((pickerAppearance) => {
-                const isLight = pickerAppearance === "light";
-                const isOpen = openThemePicker === pickerAppearance;
-                const selectedId = isLight ? settings.lightThemeId : settings.darkThemeId;
-                const selectedInCatalog =
-                  themeCatalog?.some((theme) => theme.name === selectedId) ?? false;
-                const primaryGroup = isLight
-                  ? { id: "light", label: "Light", themes: themeGroups.light }
-                  : { id: "dark", label: "Dark", themes: themeGroups.dark };
-                const secondaryGroup = isLight
-                  ? { id: "dark", label: "Dark", themes: themeGroups.dark }
-                  : { id: "light", label: "Light", themes: themeGroups.light };
-                const triggerId = `settings-${pickerAppearance}-theme`;
-                const optionsId = `settings-${pickerAppearance}-theme-options`;
-                return (
-                  <SettingsRow
-                    key={pickerAppearance}
-                    label={isLight ? "Light theme" : "Dark theme"}
-                    labelFor={triggerId}
-                    searchText={`terminal theme ghostty colors palette ${pickerAppearance}`}
-                    hint={
-                      isLight
-                        ? "Used in light mode. Default matches your app colors."
-                        : "Used in dark mode. Default matches your app colors."
-                    }
-                  >
-                    <div
-                      className="settings-theme-field"
-                      ref={(node) => {
-                        themePickerFieldRefs.current[pickerAppearance] = node;
-                      }}
-                      onBlur={(event) => {
-                        if (isOpen && !event.currentTarget.contains(event.relatedTarget)) {
-                          closeThemePicker();
-                        }
-                      }}
-                    >
-                      <Button
-                        id={triggerId}
-                        ref={(node) => {
-                          themePickerTriggerRefs.current[pickerAppearance] = node;
-                        }}
-                        variant="unstyled"
-                        type="button"
-                        className="form-field settings-select settings-theme-trigger"
-                        role="combobox"
-                        aria-haspopup="listbox"
-                        aria-expanded={isOpen}
-                        aria-controls={isOpen ? optionsId : undefined}
-                        onClick={() => {
-                          if (isOpen) {
-                            closeThemePicker();
-                          } else {
-                            openThemePickerFor(pickerAppearance);
-                          }
-                        }}
-                        onKeyDown={(event) => {
-                          if (!isOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                            event.preventDefault();
-                            openThemePickerFor(pickerAppearance);
-                          }
-                        }}
-                      >
-                        <span>
-                          {selectedId === DEFAULT_THEME_ID ? "qmux (default)" : selectedId}
-                        </span>
-                      </Button>
-                      {isOpen ? (
-                        <div
-                          id={optionsId}
-                          className="settings-theme-options"
-                          role="listbox"
-                          aria-label={isLight ? "Light terminal themes" : "Dark terminal themes"}
-                          onMouseLeave={() => setPreviewTheme(null)}
-                        >
-                          {renderThemeOption(
-                            pickerAppearance,
-                            DEFAULT_THEME_ID,
-                            "qmux (default)",
-                            builtInTerminalThemePreview({
-                              colorTheme: settings.colorTheme,
-                              appearance: pickerAppearance,
-                            }),
-                          )}
-                          {!selectedInCatalog && selectedId !== DEFAULT_THEME_ID
-                            ? // A stored theme the catalog doesn't have (or the catalog
-                              // is still loading): keep it available without silently
-                              // jumping the visible selection to the default.
-                              renderThemeOption(pickerAppearance, selectedId, selectedId, null)
-                            : null}
-                          {[primaryGroup, secondaryGroup].map((group) =>
-                            group.themes.length > 0 ? (
-                              <div
-                                key={group.id}
-                                role="group"
-                                aria-labelledby={`${optionsId}-${group.id}-label`}
-                              >
-                                <div
-                                  id={`${optionsId}-${group.id}-label`}
-                                  className="settings-theme-group-label"
-                                >
-                                  {group.label}
-                                </div>
-                                {group.themes.map((theme) =>
-                                  renderThemeOption(pickerAppearance, theme.name, theme.name, theme),
-                                )}
-                              </div>
-                            ) : null,
-                          )}
-                        </div>
-                      ) : null}
-                    </div>
-                  </SettingsRow>
-                );
-              })}
-            </SettingsGroup>
-
-            <SettingsGroup title="Text">
-              <SettingsRow label="Font" labelFor="settings-font" searchText="typeface monospace">
-                <NativeSelect
-                  id="settings-font"
-                  className="settings-select"
-                  value={settings.fontId}
-                  onChange={(event) => {
-                    // Read the value synchronously: the setSettings updater runs
-                    // during render, by which point React has reset currentTarget
-                    // to null, so it must close over the value, not the event.
-                    const fontId = event.currentTarget.value;
-                    setSettings((current) => ({ ...current, fontId }));
-                  }}
-                >
-                  {FONT_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </SettingsRow>
-              <SettingsRow label="Font size" labelId="settings-font-size-label" searchText="zoom">
-                <div
-                  className="settings-stepper"
-                  role="group"
-                  aria-labelledby="settings-font-size-label"
-                >
-                  <button
-                    className="control-button"
-                    type="button"
-                    aria-label="Decrease font size"
-                    disabled={settings.fontSize <= TERMINAL_FONT_SIZE_MIN}
-                    onClick={() =>
-                      setSettings((current) => ({
-                        ...current,
-                        fontSize: clampFontSize(current.fontSize - 1),
-                      }))
-                    }
-                  >
-                    <Minus size={14} aria-hidden="true" />
-                  </button>
-                  <span className="settings-stepper-value" aria-live="polite">
-                    {settings.fontSize}px
-                  </span>
-                  <button
-                    className="control-button"
-                    type="button"
-                    aria-label="Increase font size"
-                    disabled={settings.fontSize >= TERMINAL_FONT_SIZE_MAX}
-                    onClick={() =>
-                      setSettings((current) => ({
-                        ...current,
-                        fontSize: clampFontSize(current.fontSize + 1),
-                      }))
-                    }
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              </SettingsRow>
-              <SettingsRow
-                label="Line height"
-                labelId="settings-line-height-label"
-                searchText="spacing leading"
-              >
-                <div
-                  className="settings-stepper"
-                  role="group"
-                  aria-labelledby="settings-line-height-label"
-                >
-                  <button
-                    className="control-button"
-                    type="button"
-                    aria-label="Decrease line height"
-                    disabled={settings.lineHeight <= LINE_HEIGHT_MIN}
-                    onClick={() =>
-                      setSettings((current) => ({
-                        ...current,
-                        lineHeight: clampLineHeight(current.lineHeight - LINE_HEIGHT_STEP),
-                      }))
-                    }
-                  >
-                    <Minus size={14} aria-hidden="true" />
-                  </button>
-                  <span className="settings-stepper-value" aria-live="polite">
-                    {settings.lineHeight.toFixed(1)}×
-                  </span>
-                  <button
-                    className="control-button"
-                    type="button"
-                    aria-label="Increase line height"
-                    disabled={settings.lineHeight >= LINE_HEIGHT_MAX}
-                    onClick={() =>
-                      setSettings((current) => ({
-                        ...current,
-                        lineHeight: clampLineHeight(current.lineHeight + LINE_HEIGHT_STEP),
-                      }))
-                    }
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                  </button>
-                </div>
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Cursor">
-              <SettingsRow
-                label="Cursor style"
-                labelId="settings-cursor-style-label"
-                searchText="caret shape block bar underline"
-              >
-                <SegmentedControl
-                  name="settings-cursor-style"
-                  className="settings-segmented"
-                  aria-labelledby="settings-cursor-style-label"
-                  value={settings.cursorStyle}
-                  options={CURSOR_STYLE_OPTIONS.map((option) => ({
-                    value: option.id,
-                    label: option.label,
-                  }))}
-                  onChange={(cursorStyle) =>
-                    setSettings((current) => ({ ...current, cursorStyle }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow label="Blink cursor" labelFor="settings-cursor-blink" searchText="caret">
-                <Switch
-                  id="settings-cursor-blink"
-                  checked={settings.cursorBlink}
-                  onChange={(cursorBlink) =>
-                    setSettings((current) => ({ ...current, cursorBlink }))
-                  }
-                />
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Scrolling">
-              <SettingsRow
-                label="Scrollback lines"
-                labelFor="settings-scrollback-rows"
-                hint="Applies to new tabs."
-                searchText="history buffer rows"
-              >
-                <Input
-                  id="settings-scrollback-rows"
-                  className="settings-input settings-number-input"
-                  type="number"
-                  min={SCROLLBACK_ROWS_MIN}
-                  max={SCROLLBACK_ROWS_MAX}
-                  step={1000}
-                  value={settings.scrollbackRows}
-                  onChange={(event) => {
-                    const scrollbackRows = clampScrollbackRows(Number(event.currentTarget.value));
-                    setSettings((current) => ({ ...current, scrollbackRows }));
-                  }}
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Jump to bottom when typing"
-                labelFor="settings-scroll-on-input"
-                searchText="scroll on user input"
-              >
-                <Switch
-                  id="settings-scroll-on-input"
-                  checked={settings.scrollOnUserInput}
-                  onChange={(scrollOnUserInput) =>
-                    setSettings((current) => ({ ...current, scrollOnUserInput }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Mouse wheel sensitivity"
-                labelFor="settings-mouse-wheel-sensitivity"
-                searchText="scroll speed"
-              >
-                <NativeSelect
-                  id="settings-mouse-wheel-sensitivity"
-                  className="settings-select"
-                  value={settings.mouseWheelSensitivity}
-                  onChange={(event) => {
-                    const mouseWheelSensitivity = event.currentTarget
-                      .value as AppSettings["mouseWheelSensitivity"];
-                    setSettings((current) => ({ ...current, mouseWheelSensitivity }));
-                  }}
-                >
-                  {MOUSE_WHEEL_SENSITIVITY_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Copy and paste">
-              <SettingsRow
-                label="Copy on select"
-                labelFor="settings-copy-on-select"
-                searchText="clipboard selection"
-              >
-                <Switch
-                  id="settings-copy-on-select"
-                  checked={settings.copyOnSelect}
-                  onChange={(copyOnSelect) =>
-                    setSettings((current) => ({ ...current, copyOnSelect }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Clear selection after copying"
-                labelFor="settings-selection-clear-on-copy"
-                searchText="clipboard"
-              >
-                <Switch
-                  id="settings-selection-clear-on-copy"
-                  checked={settings.selectionClearOnCopy}
-                  onChange={(selectionClearOnCopy) =>
-                    setSettings((current) => ({ ...current, selectionClearOnCopy }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Confirm multi-line paste"
-                labelFor="settings-confirm-multi-line-paste"
-                searchText="clipboard"
-              >
-                <Switch
-                  id="settings-confirm-multi-line-paste"
-                  checked={settings.confirmMultiLinePaste}
-                  onChange={(confirmMultiLinePaste) =>
-                    setSettings((current) => ({ ...current, confirmMultiLinePaste }))
-                  }
-                />
-              </SettingsRow>
-              <SettingsRow
-                label="Confirm pastes over this many characters"
-                labelFor="settings-confirm-paste-over"
-                searchText="clipboard large paste chars"
-              >
-                <Input
-                  id="settings-confirm-paste-over"
-                  className="settings-input settings-number-input"
-                  type="number"
-                  min={CONFIRM_PASTE_OVER_CHARS_MIN}
-                  max={CONFIRM_PASTE_OVER_CHARS_MAX}
-                  step={1000}
-                  value={settings.confirmPasteOverChars}
-                  onChange={(event) => {
-                    const confirmPasteOverChars = clampConfirmPasteOverChars(
-                      Number(event.currentTarget.value),
-                    );
-                    setSettings((current) => ({ ...current, confirmPasteOverChars }));
-                  }}
-                />
-              </SettingsRow>
-            </SettingsGroup>
-
-            <SettingsGroup title="Shell">
-              <SettingsRow
-                label="Use login shell"
-                labelFor="settings-login-shell"
-                hint="Loads your shell profile in new tabs."
-                searchText="zsh bash profile"
-              >
-                <Switch
-                  id="settings-login-shell"
-                  checked={settings.useLoginShell}
-                  onChange={(useLoginShell) =>
-                    setSettings((current) => ({ ...current, useLoginShell }))
-                  }
-                />
-              </SettingsRow>
-            </SettingsGroup>
-          </>
+          <TerminalSettings
+            settings={settings}
+            setSettings={setSettings}
+            openThemePicker={openThemePicker}
+            setPreviewTheme={setPreviewTheme}
+            themePickerFieldRefs={themePickerFieldRefs}
+            themePickerTriggerRefs={themePickerTriggerRefs}
+            closeThemePicker={closeThemePicker}
+            themeCatalog={themeCatalog}
+            themeGroups={themeGroups}
+            openThemePickerFor={openThemePickerFor}
+            renderThemeOption={renderThemeOption}
+            previewTheme={previewTheme}
+            terminalFontSize={terminalFontSize}
+            terminalFontFamily={terminalFontFamily}
+          />
         );
 
       case "advanced":
