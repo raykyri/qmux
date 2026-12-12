@@ -579,7 +579,7 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
         const turn = event.payload.turn;
         if (isTurn(turn)) {
           if (shouldRetainAgentTurns?.(turn.agentId) !== false) {
-            transcripts.append(turn);
+            if (transcripts.append(turn)) onTranscriptReplaced(turn.agentId);
           }
           refreshThreadGraphs(turn.agentId);
         }

@@ -159,3 +159,36 @@ pub fn complete_pending_attach(state: &AppState, pane_id: &str) {
         }
     });
 }
+
+#[test]
+#[ignore = "manual pane benchmark"]
+fn bench_panes_replay() {
+    let history = b"\x1b[32mexample output\x1b[0m\r\n".repeat(100_000);
+    let size = history.len();
+    let start = Instant::now();
+    let mut accepted = 0;
+    replay_history(
+        &mut Default::default(),
+        || Ok(history),
+        |bytes, _| {
+            accepted += bytes.len();
+            Ok(())
+        },
+    )
+    .unwrap();
+    eprintln!(
+        "prepared {size} replay bytes in {:?}, delivered {accepted} to mock",
+        start.elapsed()
+    );
+    let mut backlog = Vec::new();
+    let start = Instant::now();
+    for _ in 0..4096 {
+        append_capped(&mut backlog, &[0; 4096]);
+    }
+    eprintln!(
+        "16 MiB startup burst {:?}, retained {} bytes",
+        start.elapsed(),
+        backlog.len()
+    );
+    assert!(backlog.len() <= BACKLOG_CAP);
+}

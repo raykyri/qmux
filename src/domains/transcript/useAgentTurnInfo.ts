@@ -4,8 +4,11 @@ import { getAgentUiAdapter } from "../../adapters";
 import { formatTurnsTranscript } from "./model/formatTranscript";
 import { formatPlainTextTranscript } from "../../lib/turnTimeline";
 import {
-  buildSingleAgentThreadGraph, focusedBranchTurns, pendingGraphOverlayTurns,
-  overlayLiveTurnState, threadIdForAgent,
+  buildSingleAgentThreadGraph,
+  focusedBranchTurns,
+  pendingGraphOverlayTurns,
+  overlayLiveTurnState,
+  threadIdForAgent,
 } from "../../lib/threadGraph";
 
 const EMPTY: Turn[] = [];
@@ -133,8 +136,7 @@ export function useAgentTurnInfo(
       const info: AgentTurnInfo = {
         turns: visibleTurns,
         assistantLabel,
-        getTranscript: () =>
-          (transcript ??= formatTurnsTranscript(visibleTurns, assistantLabel)),
+        getTranscript: () => (transcript ??= formatTurnsTranscript(visibleTurns, assistantLabel)),
         getPlainTextTranscript: () =>
           (plainTextTranscript ??= formatPlainTextTranscript(visibleTurns, assistantLabel)),
         hasTranscript: visibleTurns.length > 0,

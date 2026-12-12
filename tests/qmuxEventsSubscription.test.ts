@@ -10,6 +10,7 @@ Object.defineProperty(globalThis, "document", { value: dom.window.document, conf
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 const { createRoot } = await import("react-dom/client");
 const { agentPromptSubmittedText, useQmuxEvents } = await import("../src/hooks/useQmuxEvents");
+const { TranscriptStore } = await import("../src/domains/transcript/model/transcriptStore");
 const { listenToEvents } = await import("../src/lib/api");
 type Handlers = Parameters<typeof useQmuxEvents>[0];
 const internals = () => (window as any).__TAURI_INTERNALS__;
@@ -28,7 +29,7 @@ window.setTimeout = ((callback: () => void, delay: number) => {
 globalThis.clearTimeout = ((id: number) => { timers.delete(id); }) as any;
 console.error = () => {};
 async function mount() {
-  const handlers = new Proxy({ onEventsReady: () => ready++ } as Partial<Handlers>, {
+  const handlers = new Proxy({ transcripts: new TranscriptStore(), onEventsReady: () => ready++ } as Partial<Handlers>, {
     get: (target, key) => (target as any)[key] ?? (() => {}),
   }) as Handlers;
   function Harness() { useQmuxEvents(handlers); return null; }
@@ -222,6 +223,7 @@ test("agent.prompt_submitted dispatches Antigravity lastUserInput to onAgentProm
   });
   const handlers = new Proxy(
     {
+      transcripts: new TranscriptStore(),
       onEventsReady: () => ready++,
       onAgentPromptSubmitted: (agentId: string, prompt: string) => {
         submitted.push([agentId, prompt]);

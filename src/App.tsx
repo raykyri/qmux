@@ -1,6 +1,6 @@
 import { TerminalAttachments } from "./domains/terminal/terminalAttachment";
-import { TranscriptStore } from "./domains/transcript/model/transcriptStore";
-import { useAgentTurnInfo, type AgentTurnInfo } from "./domains/transcript/useAgentTurnInfo";
+import { useTranscriptHistory } from "./domains/transcript/useTranscriptHistory";
+import type { AgentTurnInfo } from "./domains/transcript/useAgentTurnInfo";
 import { useResearchNavigation } from "./domains/research/useResearchNavigation";
 import { ACTIVE_RESEARCH_TREE_KEY, ACTIVE_RESEARCH_PANE_KEY, useResearchSelection } from "./domains/research/useResearchSelection";
 import { useWorkspaceFolders } from "./domains/research/useWorkspaceFolders";
@@ -187,10 +187,6 @@ import {
   useAnchoredPopover,
 } from "./components/ui";
 import type { SettingsSectionId } from "./components/settings/SettingsNav";
-import {
-  ThreadGraphRequestTracker,
-  uniqueResolvedThreadIds,
-} from "./lib/threadGraphRefresh";
 import AppTitlebar from "./components/AppTitlebar";
 import LinkContextMenu from "./components/LinkContextMenu";
 import FileMatchMenu from "./components/FileMatchMenu";
@@ -294,7 +290,6 @@ import {
   measureTerminalCellSize,
   selectPaneAfterClose,
   statusLabel,
-  upsertThreadGraphs,
 } from "./lib/appHelpers";
 import { sanitizeTerminalTitle } from "./lib/terminalTitle";
 import { unconfiguredSshAliases } from "./lib/remoteSettings";
@@ -506,7 +501,6 @@ import {
   getOpenRouterKey,
   setOpenRouterKey,
   getComposerSnapshot,
-  getThreadGraph,
   openAssistantReader,
   openGlobalTaskLauncher,
   activatePane,
@@ -525,7 +519,6 @@ import {
   listSavedPrompts,
   listAgentTranscripts,
   launchConversationHistory,
-  listTurns,
   listPanes,
   listPublications,
   listResearchActivity,
@@ -593,7 +586,6 @@ import type {
   RuntimeConfig,
   SavedPrompt,
   ShellAgentJobInfo,
-  ThreadGraph,
   TranscriptHookEvent,
   TranscriptOption,
   Turn,
@@ -620,10 +612,6 @@ const HOME_TAB_ID = "__home__";
 // How long after the user's last keystroke we keep holding the queue before letting a
 // finished turn auto-send the next queued message.
 const INPUT_DEQUEUE_HOLD_MS = 1500;
-// Full graphs are cosmetic relative to the bounded live timeline. Collapse a
-// streaming burst into one per-thread read after activity goes quiet.
-const THREAD_GRAPH_REFRESH_DEBOUNCE_MS = 300;
-
 function researchDocumentIsVisible(
   treeId: string,
   sidebarMode: SidebarMode,
@@ -882,15 +870,6 @@ function latestUserTurnId(turns: Turn[]): string | null {
   return latest;
 }
 
-function agentHistoryRequestKey(agent: AgentInfo) {
-  return [
-    threadIdForAgent(agent),
-    agent.branchId ?? "",
-    agent.sessionId ?? "",
-    agent.transcriptPath ?? "",
-  ].join("\0");
-}
-
 function MainApp({ onReady }: { onReady?: () => void }) {
   const appRef = useRef<HTMLElement | null>(null);
   const paneListRef = useRef<HTMLElement | null>(null);
@@ -1100,8 +1079,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [processingNewMessageByAgent, setProcessingNewMessageByAgent] = useState<
     Record<string, string | null>
   >({});
-  const [transcripts] = useState(() => new TranscriptStore());
-  const [threadGraphs, setThreadGraphs] = useState<ThreadGraph[]>([]);
+
   const [conversationHistoryByThread, setConversationHistoryByThread] = useState<
     Record<string, ConversationHistoryState>
   >({});
@@ -2192,87 +2170,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     () => panesForScope(panes, groups, "terminal"),
     [groups, panes],
   );
-  // Conversation history is deliberately surface-owned. A workspace can retain
-  // hundreds of parked agents whose full thread graphs contain years of tool
-  // output; hydrating every one copied that history through Rust, IPC, JSON, and
-  // React. Terminal views retain full graphs for their visible split only. Home
-  // retains the backend's bounded turn windows for its live workstream summaries,
-  // but never full graphs. Leaving either surface evicts what it owned.
-  const graphHistoryRequestKeyByAgentRef = useRef(new Map<string, string>());
-  const retainedTurnHistoryAgentIdsRef = useRef(new Set<string>());
-  const retainedGraphHistoryAgentIdsRef = useRef(new Set<string>());
-  const retainedGraphHistoryThreadIdsRef = useRef(new Set<string>());
-  const threadGraphRequestTrackerRef = useRef(new ThreadGraphRequestTracker());
-  const dirtyThreadGraphAgentIdsRef = useRef(new Set<string>());
-  const threadGraphRefreshTimerRef = useRef<number | null>(null);
-  const fetchRetainedThreadGraph = useCallback(
-    async (
-      threadId: string,
-      initialRequest?: { agentId: string; requestKey: string },
-    ): Promise<void> => {
-      const sequence = threadGraphRequestTrackerRef.current.begin(threadId);
-      try {
-        const graph = await getThreadGraph(threadId);
-        if (
-          !threadGraphRequestTrackerRef.current.isLatest(threadId, sequence) ||
-          !retainedGraphHistoryThreadIdsRef.current.has(threadId) ||
-          (initialRequest &&
-            graphHistoryRequestKeyByAgentRef.current.get(initialRequest.agentId) !==
-              initialRequest.requestKey)
-        ) {
-          return;
-        }
-        if (graph) {
-          setThreadGraphs((current) =>
-            current.includes(graph) ? current : upsertThreadGraphs(current, [graph]),
-          );
-        }
-      } catch (err) {
-        // Only the newest request owns retry state. An older hydration failure
-        // must not clear the marker installed by a newer transcript generation.
-        if (threadGraphRequestTrackerRef.current.isLatest(threadId, sequence)) {
-          if (
-            initialRequest &&
-            graphHistoryRequestKeyByAgentRef.current.get(initialRequest.agentId) ===
-              initialRequest.requestKey
-          ) {
-            graphHistoryRequestKeyByAgentRef.current.delete(initialRequest.agentId);
-          }
-          for (const agentId of retainedGraphHistoryAgentIdsRef.current) {
-            const currentAgent = agentsRef.current.find((agent) => agent.id === agentId);
-            if (currentAgent && threadIdForAgent(currentAgent) === threadId) {
-              graphHistoryRequestKeyByAgentRef.current.delete(agentId);
-            }
-          }
-          if (initialRequest) {
-            setError(err instanceof Error ? err.message : String(err));
-          }
-        }
-      }
-    },
-    [],
-  );
-  const invalidateGraph = useCallback((threadId: string) => {
-    threadGraphRequestTrackerRef.current.begin(threadId);
-    setThreadGraphs(current => current.filter(graph => graph.threadId !== threadId));
-  }, []);
-  const hydrateAgentHistory = useCallback(async (agent: AgentInfo, includeGraph: boolean) => {
-    const threadId = threadIdForAgent(agent);
-    const requestKey = agentHistoryRequestKey(agent);
-    const needsGraph =
-      includeGraph && graphHistoryRequestKeyByAgentRef.current.get(agent.id) !== requestKey;
-    const requests = [
-      transcripts.hydrate(agent.id, requestKey, () => listTurns(agent.id)).catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-      }),
-    ];
-    if (needsGraph) {
-      if (graphHistoryRequestKeyByAgentRef.current.has(agent.id)) invalidateGraph(threadId);
-      graphHistoryRequestKeyByAgentRef.current.set(agent.id, requestKey);
-      requests.push(fetchRetainedThreadGraph(threadId, { agentId: agent.id, requestKey }));
-    }
-    await Promise.all(requests);
-  }, [fetchRetainedThreadGraph, invalidateGraph, transcripts]);
   const historyTargetAgents = useMemo(
     () =>
       visibleTerminalPanes.flatMap((pane) => {
@@ -2281,28 +2178,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }),
     [agentByPaneId, visibleTerminalPanes],
   );
-  const retainedTurnHistoryAgentIds = useMemo(
-    () => new Set(historyTargetAgents.map((agent) => agent.id)),
-    [historyTargetAgents],
-  );
-  const visibleHistory = useMemo(
-    () => transcripts.select(retainedTurnHistoryAgentIds),
-    [transcripts, retainedTurnHistoryAgentIds],
-  );
-  const turnsByAgent = useSyncExternalStore(visibleHistory.subscribe, visibleHistory.getSnapshot);
-  const agentTurnInfoById = useAgentTurnInfo(historyTargetAgents, threadGraphs, turnsByAgent);
-  const retainedGraphHistoryAgentIds = useMemo(
-    () => new Set(historyTargetAgents.map((agent) => agent.id)),
-    [historyTargetAgents],
-  );
-  const retainedGraphHistoryThreadIds = useMemo(
-    () =>
-      new Set(historyTargetAgents.map((agent) => threadIdForAgent(agent))),
-    [historyTargetAgents],
-  );
-  retainedTurnHistoryAgentIdsRef.current = retainedTurnHistoryAgentIds;
-  retainedGraphHistoryAgentIdsRef.current = retainedGraphHistoryAgentIds;
-  retainedGraphHistoryThreadIdsRef.current = retainedGraphHistoryThreadIds;
+  const {
+    transcripts, turnsByAgent, agentTurnInfoById, retainedGraphHistoryThreadIds,
+    retainsAgent, scheduleAgentThreadGraphRefresh, onTranscriptReplaced,
+  } = useTranscriptHistory(historyTargetAgents, agentsRef, setError);
   useEffect(() => {
     setConversationHistoryByThread((history) => {
       const retained = Object.entries(history).filter(([threadId]) =>
@@ -2319,73 +2198,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     }
   }, [retainedGraphHistoryThreadIds]);
-  const flushDirtyThreadGraphs = useCallback(() => {
-    threadGraphRefreshTimerRef.current = null;
-    const dirtyAgentIds = [...dirtyThreadGraphAgentIdsRef.current];
-    dirtyThreadGraphAgentIdsRef.current.clear();
-    const threadIds = uniqueResolvedThreadIds(dirtyAgentIds, (agentId) => {
-      if (!retainedGraphHistoryAgentIdsRef.current.has(agentId)) {
-        return null;
-      }
-      const agent = agentsRef.current.find((candidate) => candidate.id === agentId);
-      return agent ? threadIdForAgent(agent) : null;
-    });
-    for (const threadId of threadIds) {
-      void fetchRetainedThreadGraph(threadId);
-    }
-  }, [fetchRetainedThreadGraph]);
-  const scheduleAgentThreadGraphRefresh = useCallback(
-    (agentId: string) => {
-      if (!retainedGraphHistoryAgentIdsRef.current.has(agentId)) {
-        return;
-      }
-      dirtyThreadGraphAgentIdsRef.current.add(agentId);
-      if (threadGraphRefreshTimerRef.current === null) {
-        threadGraphRefreshTimerRef.current = window.setTimeout(
-          flushDirtyThreadGraphs,
-          THREAD_GRAPH_REFRESH_DEBOUNCE_MS,
-        );
-      }
-    },
-    [flushDirtyThreadGraphs],
-  );
-  useEffect(
-    () => () => {
-      if (threadGraphRefreshTimerRef.current !== null) {
-        window.clearTimeout(threadGraphRefreshTimerRef.current);
-        threadGraphRefreshTimerRef.current = null;
-      }
-    },
-    [],
-  );
-  useEffect(() => {
-    transcripts.retain(retainedTurnHistoryAgentIds);
-    setThreadGraphs((current) => {
-      const retained = current.filter((graph) =>
-        retainedGraphHistoryThreadIds.has(graph.threadId),
-      );
-      return retained.length === current.length ? current : retained;
-    });
-    for (const agentId of graphHistoryRequestKeyByAgentRef.current.keys()) {
-      if (!retainedGraphHistoryAgentIds.has(agentId)) {
-        graphHistoryRequestKeyByAgentRef.current.delete(agentId);
-      }
-    }
-    for (const agentId of dirtyThreadGraphAgentIdsRef.current) {
-      if (!retainedGraphHistoryAgentIds.has(agentId)) {
-        dirtyThreadGraphAgentIdsRef.current.delete(agentId);
-      }
-    }
-    for (const agent of historyTargetAgents) {
-      void hydrateAgentHistory(agent, true);
-    }
-  }, [
-    historyTargetAgents,
-    hydrateAgentHistory,
-    retainedGraphHistoryAgentIds,
-    retainedGraphHistoryThreadIds,
-    retainedTurnHistoryAgentIds,
-  ]);
   const researchNodeByPaneId = useMemo(
     () =>
       new Map(
@@ -6781,18 +6593,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setGroups,
     setThinkingAgentIds,
     transcripts,
-    onTranscriptReplaced: (id) => {
-      const agent = agentsRef.current.find(agent => agent.id === id);
-      if (agent) invalidateGraph(threadIdForAgent(agent));
-    },
+    onTranscriptReplaced,
     setTranscriptNoticeByAgent,
     setShellJobByAgent: setShellJobByAgentFromEvent,
     setAgentQueuedTurns,
-    shouldRefreshAgentThreadGraph: (agentId: string) =>
-      retainedGraphHistoryAgentIdsRef.current.has(agentId),
+    shouldRefreshAgentThreadGraph: retainsAgent,
     onAgentThreadGraphDirty: scheduleAgentThreadGraphRefresh,
-    shouldRetainAgentTurns: (agentId: string) =>
-      retainedTurnHistoryAgentIdsRef.current.has(agentId),
+    shouldRetainAgentTurns: retainsAgent,
     isResearchAgent: (agentId: string) => researchAgentIdsRef.current.has(agentId),
     refreshAgentTurnQueue,
     refreshTranscriptOptions,

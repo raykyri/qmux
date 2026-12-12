@@ -4,7 +4,13 @@ import { TurnHistory } from "../src/domains/transcript/model/turnHistory";
 import type { Turn } from "../src/types";
 
 function turn(i: number, text = "a"): Turn {
-  return { agentId: "a", id: String(i), role: "assistant", sourceIndex: i, blocks: [{type: "text", text}] };
+  return {
+    agentId: "a",
+    id: String(i),
+    role: "assistant",
+    sourceIndex: i,
+    blocks: [{ type: "text", text }],
+  };
 }
 
 test("a live reset supersedes a snapshot even when the replacement is empty", () => {

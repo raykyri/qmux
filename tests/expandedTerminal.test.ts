@@ -12,7 +12,7 @@ for (const key of ["window", "document", "HTMLElement", "Element", "Node", "Even
 }
 Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
-  ResizeObserver: class { observe() {} disconnect() {} },
+  ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
 });

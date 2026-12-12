@@ -306,3 +306,34 @@ test("right-panel assistant answers offer read this turn from the header menu", 
   assert.equal(menuItem("Open turn in new window"), undefined);
   assert.equal(document.querySelector(".turn-assistant-focus-button"), null);
 });
+
+test("appending a prompt does not revisit the prior answer with fresh branch handlers", async () => {
+  let reads = 0;
+  const answer: Turn = {
+    ...turns[1],
+    blocks: [{
+      type: "text",
+      get text() {
+        reads++;
+        return "Stable assistant answer";
+      },
+    }],
+  };
+  const linkActions = { openLink: () => undefined, openLinkMenu: () => undefined };
+  const render = (items: Turn[]) => act(async () => {
+    root.render(h(TurnOverlay, {
+      agentId: "streaming",
+      turns: items,
+      assistantLabel: "Codex",
+      linkActions,
+      onOpenSideBranchQuickAsk: () => {},
+      onOpenSideBranch: () => {},
+      onForkFromMessage: () => {},
+    }));
+  });
+  await render([turns[0], answer]);
+  assert.ok(reads > 0);
+  reads = 0;
+  await render([turns[0], answer, { ...turns[0], id: "followup", sourceIndex: 2 }]);
+  assert.equal(reads, 0);
+});

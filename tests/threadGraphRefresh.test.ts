@@ -27,3 +27,12 @@ test("thread-graph batches keep valid agents when a peer disappeared", () => {
 
   assert.deepEqual(threadIds, ["thread-visible"]);
 });
+
+test("a released graph cannot be revived by an old request after reopening", () => {
+  const tracker = new ThreadGraphRequestTracker();
+  const first = tracker.begin("a");
+  tracker.retain(new Set());
+  assert.equal(tracker.isLatest("a", first), false);
+  tracker.begin("a");
+  assert.equal(tracker.isLatest("a", first), false);
+});

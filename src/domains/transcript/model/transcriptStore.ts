@@ -1,5 +1,5 @@
 import type { Turn } from "../../../types";
-import { TurnHistory } from "./turnHistory";
+import { TURN_WINDOW_LIMIT, TurnHistory } from "./turnHistory";
 
 type Listener = () => void;
 
@@ -31,7 +31,7 @@ export class TranscriptStore {
         if (turns) next.set(id, turns);
         else next.delete(id);
       }
-      return snapshot = next;
+      return (snapshot = next);
     };
     const subscribe = (listener: Listener) => {
       for (const id of ids) {
@@ -52,7 +52,9 @@ export class TranscriptStore {
   batch(run: () => void) {
     if (this.batching) return run();
     this.batching = true;
-    try { run(); } finally {
+    try {
+      run();
+    } finally {
       this.batching = false;
       this.flush();
     }
@@ -60,38 +62,50 @@ export class TranscriptStore {
 
   private flush() {
     const notify = new Set<Listener>();
-    for (const id of this.dirty) this.listeners.get(id)?.forEach(fn => notify.add(fn));
+    for (const id of this.dirty) this.listeners.get(id)?.forEach((fn) => notify.add(fn));
     this.dirty.clear();
-    notify.forEach(fn => fn());
+    notify.forEach((fn) => fn());
   }
 
-  private change(history: TurnHistory, run: () => void) {
+  private change<T>(history: TurnHistory, run: () => T): T {
     const prior = history.turns;
-    run();
-    if (history.turns === prior) return;
+    const result = run();
+    if (history.turns === prior) return result;
     this.dirty.add(history.agentId);
     if (!this.batching) this.flush();
+    return result;
   }
 
   append(turn: Turn) {
     const h = this.history(turn.agentId);
+    const prior = h.turns;
     this.change(h, () => h.append(turn));
+    return prior !== h.turns && prior.some((existing) => existing.id === turn.id);
   }
 
   reset(id: string, turns: Turn[]) {
     const h = this.history(id);
     const before = h.turns;
-    this.change(h, () => h.reset(turns.filter(turn => turn.agentId === id)));
+    const replacement = turns.filter((turn) => turn.agentId === id);
+    const prefixChanged = this.change(h, () => h.reset(replacement));
     // A reset can remove turns or reuse positional IDs. Such a graph must
     // be retired, including outstanding reads. A pure append can overlay it.
-    if (!h.turns.length) return true;
+    if (!replacement.length || prefixChanged) return true;
     if (before === h.turns) return false;
-    const overlap = before.findIndex(turn => turn.id === h.turns[0].id);
-    return overlap < 0 || before.slice(overlap).some((turn, i) => {
-      const next = h.turns[i];
-      return turn !== next && (turn.id !== next?.id || turn.role !== next.role ||
-        JSON.stringify(turn.blocks) !== JSON.stringify(next.blocks));
-    });
+    const overlap = before.findIndex((turn) => turn.id === h.turns[0].id);
+    return (
+      overlap < 0 ||
+      (overlap > 0 && h.turns.length < TURN_WINDOW_LIMIT) ||
+      before.slice(overlap).some((turn, i) => {
+        const next = h.turns[i];
+        return (
+          turn !== next &&
+          (turn.id !== next?.id ||
+            turn.role !== next.role ||
+            JSON.stringify(turn.blocks) !== JSON.stringify(next.blocks))
+        );
+      })
+    );
   }
 
   async hydrate(id: string, key: string, read: () => Promise<Turn[]>) {

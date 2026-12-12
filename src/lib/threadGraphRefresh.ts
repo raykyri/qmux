@@ -6,8 +6,16 @@
 export class ThreadGraphRequestTracker {
   private readonly sequenceByThread = new Map<string, number>();
 
+  private nextSequence = 0;
+
+  retain(threadIds: ReadonlySet<string>) {
+    for (const id of this.sequenceByThread.keys()) {
+      if (!threadIds.has(id)) this.sequenceByThread.delete(id);
+    }
+  }
+
   begin(threadId: string): number {
-    const sequence = (this.sequenceByThread.get(threadId) ?? 0) + 1;
+    const sequence = ++this.nextSequence;
     this.sequenceByThread.set(threadId, sequence);
     return sequence;
   }
