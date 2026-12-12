@@ -1,3 +1,4 @@
+import { useNotifications } from "./domains/notifications/useNotifications";
 import { middleTruncatePath } from "./domains/sidebar/paths";
 import { paneDropTargetsEqual, groupDropTargetsEqual, pointInRect } from "./domains/sidebar/dropTargets";
 import { toggledPaneRecord, paneRecordWithFlag, sameLayout, sameStringList } from "./domains/panes/layout";
@@ -197,11 +198,7 @@ import FileMatchMenu from "./components/FileMatchMenu";
 import PublishDialog, { type PublishDialogTarget } from "./components/PublishDialog";
 import TerminalPane from "./components/TerminalPane";
 import type { TerminalPaneHandle } from "./components/TerminalPane";
-import {
-  UserNotificationStack,
-  type UserNotificationItem,
-  type UserNotificationTone,
-} from "./components/UserNotificationStack";
+import { UserNotificationStack } from "./components/UserNotificationStack";
 import {
   builtInTerminalThemePreview,
   terminalPreviewLineHeight,
@@ -244,10 +241,6 @@ import {
 import ResearchDocument from "./components/research/ResearchDocument";
 import ExportToResearchDialog from "./components/research/ExportToResearchDialog";
 import RecentActivityPane from "./components/research/JournalPane";
-import {
-  normalizeNotificationLog,
-  type NotificationLogEntry,
-} from "./lib/notificationLog";
 import {
   applyJournalTweetHydration,
   activityCursorIsBefore,
@@ -650,10 +643,6 @@ import {
   deleteJournalEntry as persistDeletedJournalEntry,
   fetchJournalTweet,
   getNotificationLog,
-  markNotificationRead,
-  markAllNotificationsRead,
-  clearAllNotifications,
-  clearNotificationLogEntry,
   getResearchTree,
   markAppInterfaceReady,
   moveQueuedAgentTurn,
@@ -665,10 +654,6 @@ import {
   browserOpenCodexVisualizationReference,
   browserOpenLocalPath,
   paneActivity,
-  playCompletionSound,
-  getNotificationPermission,
-  requestNotificationPermission,
-  type NotificationPermissionInfo,
   pickGroupDirectory,
   placePaneAfter,
   removeQueuedAgentTurn,
@@ -2593,28 +2578,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     message: string;
     tone: "normal" | "warning";
   } | null>(null);
-  const [userNotifications, setUserNotifications] = useState<UserNotificationItem[]>([]);
-  const [notificationLog, setNotificationLog] = useState<NotificationLogEntry[]>([]);
-  const notificationLogRevisionRef = useRef(0);
-  const [notificationPermission, setNotificationPermission] =
-    useState<NotificationPermissionInfo | null>(null);
-  const [notificationPermissionBusy, setNotificationPermissionBusy] = useState(false);
-  useEffect(() => {
-    if (!settingsOpen) return;
-    let disposed = false;
-    void getNotificationPermission()
-      .then((permission) => {
-        if (!disposed) setNotificationPermission(permission);
-      })
-      .catch(() => {
-        if (!disposed) {
-          setNotificationPermission({ supported: false, status: "Unavailable" });
-        }
-      });
-    return () => {
-      disposed = true;
-    };
-  }, [settingsOpen]);
+  const {
+    userNotifications, notificationLog, notificationPermission, notificationPermissionBusy,
+    testCompletionSound, enableNativeNotifications, handleUserNotificationRequested,
+    handleNotificationLogChanged, handleNotificationOpenPane, dismissUserNotification,
+    handleMarkNotificationRead, handleMarkAllNotificationsRead, handleClearAllNotifications,
+    handleClearNotification, notificationRevision, hydrateNotificationLog,
+  } = useNotifications({
+    panesRef, settingsRef, settingsOpen, showAppToast, focusPaneTab,
+  });
   const [folderPickerStatus, setFolderPickerStatus] = useState<string | null>(null);
   const [worktreeCreateDialog, setWorktreeCreateDialog] =
     useState<WorktreeCreateDialogState | null>(null);
@@ -6398,7 +6370,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     let cancelled = false;
     let cancelSecondary: (() => void) | undefined;
     let restoreHiddenResearch: (() => Promise<void>) | undefined;
-    const initialNotificationRevision = notificationLogRevisionRef.current;
+    const initialNotificationRevision = notificationRevision();
     const initialResearchNavRevision = researchNavRefreshSeqRef.current;
     const initialResearchDetailRevision = researchDetailRequestSeqRef.current;
     const initialSidebarMode = sidebarModeRef.current;
@@ -6756,9 +6728,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         console.error("failed to load artifacts", err);
       });
       void getNotificationLog().then((log) => {
-        if (!cancelled && notificationLogRevisionRef.current === initialNotificationRevision) {
-          setNotificationLog(normalizeNotificationLog(log));
-        }
+        if (!cancelled) hydrateNotificationLog(log, initialNotificationRevision);
       }).catch((err) => console.error("failed to load notification history", err));
     }
 
@@ -9252,103 +9222,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     },
     [],
   );
-
-  const testCompletionSound = useCallback(async (soundId: CompletionSoundId) => {
-    try {
-      await playCompletionSound(soundId);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      showAppToast(`Couldn't play completion sound: ${message}`, "warning");
-    }
-  }, []);
-
-  const enableNativeNotifications = useCallback(async () => {
-    setNotificationPermissionBusy(true);
-    try {
-      setNotificationPermission(await requestNotificationPermission());
-    } catch (err) {
-      showAppToast(
-        `Couldn't enable native notifications: ${unknownErrorMessage(err)}`,
-        "warning",
-      );
-    } finally {
-      setNotificationPermissionBusy(false);
-    }
-  }, []);
-
-  const handleUserNotificationRequested = useCallback((event: QmuxEvent) => {
-    const { id, title, body, tone, timeoutMs, sound, createdAt } = event.payload;
-    if (
-      typeof id !== "string" ||
-      typeof title !== "string" ||
-      typeof body !== "string" ||
-      typeof timeoutMs !== "number" ||
-      !Number.isFinite(timeoutMs)
-    ) {
-      return;
-    }
-    const normalizedTone: UserNotificationTone =
-      tone === "success" || tone === "warning" || tone === "error" ? tone : "info";
-    setUserNotifications((current) =>
-      [
-        ...current.filter((notification) => notification.id !== id),
-        {
-          id,
-          title,
-          body,
-          tone: normalizedTone,
-          timeoutMs: Math.min(30_000, Math.max(1_000, timeoutMs)),
-          paneId: event.paneId ?? null,
-          createdAt:
-            typeof createdAt === "number" && Number.isFinite(createdAt)
-              ? createdAt
-              : Date.now(),
-        },
-      ].slice(-20),
-    );
-    if (sound === true) {
-      void playCompletionSound(settingsRef.current.completionSound).catch(() => undefined);
-    }
-  }, []);
-
-  const handleNotificationLogChanged = useCallback((event: QmuxEvent) => {
-    notificationLogRevisionRef.current += 1;
-    setNotificationLog(normalizeNotificationLog(event.payload));
-  }, []);
-
-  const notificationOpenPaneRef = useRef<(paneId: string) => void>(() => undefined);
-  notificationOpenPaneRef.current = (paneId) => {
-    if (panesRef.current.some((pane) => pane.id === paneId)) {
-      focusPaneTab(paneId);
-    }
-  };
-  const handleNotificationOpenPane = useCallback(
-    (paneId: string) => notificationOpenPaneRef.current(paneId),
-    [],
-  );
-  const dismissUserNotification = useCallback((id: string) => {
-    setUserNotifications((current) =>
-      current.filter((notification) => notification.id !== id),
-    );
-  }, []);
-  const adoptNotificationLog = useCallback((value: unknown) => {
-    notificationLogRevisionRef.current += 1;
-    setNotificationLog(normalizeNotificationLog(value));
-  }, []);
-  const handleMarkNotificationRead = useCallback((id: string) => {
-    void markNotificationRead(id).then(adoptNotificationLog).catch(() => undefined);
-  }, [adoptNotificationLog]);
-  const handleMarkAllNotificationsRead = useCallback(() => {
-    void markAllNotificationsRead().then(adoptNotificationLog).catch(() => undefined);
-  }, [adoptNotificationLog]);
-  const handleClearAllNotifications = useCallback(() => {
-    setUserNotifications([]);
-    void clearAllNotifications().then(adoptNotificationLog).catch(() => undefined);
-  }, [adoptNotificationLog]);
-  const handleClearNotification = useCallback((id: string) => {
-    dismissUserNotification(id);
-    void clearNotificationLogEntry(id).then(adoptNotificationLog).catch(() => undefined);
-  }, [adoptNotificationLog, dismissUserNotification]);
 
   useQmuxEvents({
     appendHookEvent,
