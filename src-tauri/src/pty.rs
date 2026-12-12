@@ -3588,35 +3588,11 @@ pub fn attach_pane(state: &AppState, pane_id: String) -> Result<(), String> {
             if let Ok(mut deferred) = DEFERRED_ATTACHES.lock() {
                 deferred.remove(&pane_id);
             }
-            // Replay durable scrollback exactly once. `ready` only flips after
-            // the backlog flush below succeeds, so a failed flush makes the
-            // frontend retry the whole attach; without the `replayed` guard the
-            // retry would hand this history to the surface again and double
-            // every restored line.
-            if !backlog.replayed {
-                let restored = read_pane_scrollback(&state.config().workspace_root, &pane_id)?;
-                if restored.is_empty() {
-                    backlog.replayed = true;
-                } else {
-                    let restored = sanitize_scrollback_replay(&restored);
-                    if !restored.is_empty() {
-                        crate::native_terminal::receive(&pane_id, &restored, true)?;
-                    }
-                    // History is on the surface now. Flip `replayed` before the
-                    // reset and backlog steps so their failure-triggered retries
-                    // never render it twice. `receive` is all-or-nothing, so a
-                    // failure above left the surface untouched with `replayed`
-                    // still false, leaving the retry a clean re-delivery.
-                    backlog.replayed = true;
-                    crate::native_terminal::receive(
-                        &pane_id,
-                        RESTORED_SCROLLBACK_TERMINAL_RESET,
-                        // This generated reset must retain its mode changes;
-                        // it is not historical output and contains no queries.
-                        false,
-                    )?;
-                }
-            }
+            replay_history(
+                &mut backlog.replay,
+                || read_pane_scrollback(&state.config().workspace_root, &pane_id),
+                |bytes, replay| crate::native_terminal::receive(&pane_id, bytes, replay),
+            )?;
         }
         if !backlog.buffer.is_empty() {
             let pending = std::mem::take(&mut backlog.buffer);
@@ -3638,6 +3614,33 @@ pub fn attach_pane(state: &AppState, pane_id: String) -> Result<(), String> {
         // failed native receive leaves this false so the frontend's attach
         // retry cannot turn a transient surface-creation race into a blank pane.
         backlog.ready = true;
+    }
+    Ok(())
+}
+
+// Native receive is all-or-nothing. Advance only after each accepted write,
+// including the mode reset which must bypass historical query filtering.
+fn replay_history(
+    stage: &mut crate::state::ReplayStage,
+    read: impl FnOnce() -> Result<Vec<u8>, String>,
+    mut receive: impl FnMut(&[u8], bool) -> Result<(), String>,
+) -> Result<(), String> {
+    use crate::state::ReplayStage;
+    if *stage == ReplayStage::History {
+        let history = read()?;
+        if history.is_empty() {
+            *stage = ReplayStage::Backlog;
+            return Ok(());
+        }
+        let restored = sanitize_scrollback_replay(&history);
+        if !restored.is_empty() {
+            receive(&restored, true)?;
+        }
+        *stage = ReplayStage::Reset;
+    }
+    if *stage == ReplayStage::Reset {
+        receive(RESTORED_SCROLLBACK_TERMINAL_RESET, false)?;
+        *stage = ReplayStage::Backlog;
     }
     Ok(())
 }
@@ -3709,11 +3712,29 @@ pub fn complete_pending_attach(state: &AppState, pane_id: &str) {
     if !registered {
         return;
     }
+    let Ok(Some(original)) = state.pane_backlog(pane_id) else {
+        return;
+    };
     let state = state.clone();
     let pane_id = pane_id.to_string();
     std::thread::spawn(move || {
-        if let Err(err) = attach_pane(&state, pane_id.clone()) {
-            eprintln!("qmux: failed to complete deferred attach for pane {pane_id}: {err}");
+        // The original IPC already succeeded while waiting for geometry,
+        // so there is no frontend promise left to retry a failed delivery.
+        for delay in [0, 50, 150, 500, 1000] {
+            thread::sleep(Duration::from_millis(delay));
+            let Ok(Some(current)) = state.pane_backlog(&pane_id) else {
+                return;
+            };
+            if !Arc::ptr_eq(&original, &current) {
+                return;
+            }
+            match attach_pane(&state, pane_id.clone()) {
+                Ok(()) => return,
+                Err(err) if delay == 1000 => {
+                    eprintln!("qmux: failed to complete deferred attach for pane {pane_id}: {err}");
+                }
+                Err(_) => {}
+            }
         }
     });
 }
@@ -8493,6 +8514,37 @@ exit "$__qmux_test_status"
                 .is_empty(),
             "closing a pane should remove its scrollback log"
         );
+    }
+
+    #[test]
+    fn replay_history_retries_only_the_failed_write() {
+        for fail_at in [0, 1] {
+            let mut stage = crate::state::ReplayStage::default();
+            let mut accepted = Vec::new();
+            let mut failed = false;
+            for _ in 0..3 {
+                let result = replay_history(
+                    &mut stage,
+                    || Ok(b"hello".to_vec()),
+                    |bytes, replay| {
+                        if !failed && accepted.len() == fail_at {
+                            failed = true;
+                            return Err("surface unavailable".into());
+                        }
+                        accepted.push((bytes.to_vec(), replay));
+                        Ok(())
+                    },
+                );
+                assert_eq!(result.is_err(), accepted.len() < 2);
+            }
+            assert_eq!(
+                accepted,
+                vec![
+                    (b"hello".to_vec(), true),
+                    (RESTORED_SCROLLBACK_TERMINAL_RESET.to_vec(), false)
+                ]
+            );
+        }
     }
 
     #[test]
