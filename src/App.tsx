@@ -800,6 +800,8 @@ const APP_TOAST_TIMEOUT_MS = 5000;
 // session.
 const MAX_HOOK_EVENTS_PER_AGENT = 2000;
 
+const EMPTY_HISTORY: ConversationHistorySegment[] = [];
+
 interface ConversationHistoryState {
   /** Immediate parent first; rendering reverses this into chronological order. */
   snapshots: ConversationHistorySnapshot[];
@@ -3174,6 +3176,17 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       .filter((queue) => queue.queuedTurns.length > 0);
   }
 
+  const historySegments = useMemo(() => {
+    const segments = new Map<string, ConversationHistorySegment[]>();
+    for (const [threadId, state] of Object.entries(conversationHistoryByThread)) {
+      segments.set(threadId, state.snapshots.slice().reverse().map(snapshot => ({
+        snapshotId: snapshot.id,
+        turns: getAgentUiAdapter(snapshot.adapter).normalizeTurns?.(snapshot.turns) ?? snapshot.turns,
+      })));
+    }
+    return segments;
+  }, [conversationHistoryByThread]);
+
   function turnPaneSurfaceForPane(pane: PaneInfo, splitIndex = -1): TurnPaneSurface {
     const agent = agentByPaneId.get(pane.id);
     const turnInfo = turnInfoForAgent(agent);
@@ -3181,14 +3194,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const conversationHistoryState = threadId
       ? conversationHistoryByThread[threadId]
       : undefined;
-    const conversationHistory = (conversationHistoryState?.snapshots ?? [])
-      .slice()
-      .reverse()
-      .map((snapshot) => ({
-        snapshotId: snapshot.id,
-        turns:
-          getAgentUiAdapter(snapshot.adapter).normalizeTurns?.(snapshot.turns) ?? snapshot.turns,
-      }));
+    const conversationHistory = (threadId && historySegments.get(threadId)) || EMPTY_HISTORY;
     const loadedSnapshots = conversationHistoryState?.snapshots ?? [];
     const oldestLoadedSnapshot = loadedSnapshots[loadedSnapshots.length - 1];
     const previousConversationSnapshotId = oldestLoadedSnapshot

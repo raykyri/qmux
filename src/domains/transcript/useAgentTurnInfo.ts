@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import type { AgentInfo, ConversationHistoryRef, ThreadGraph, Turn } from "../../types";
 import { getAgentUiAdapter } from "../../adapters";
-import { formatTurnsTranscript } from "../../components/TurnOverlay";
+import { formatTurnsTranscript } from "./model/formatTranscript";
 import { formatPlainTextTranscript } from "../../lib/turnTimeline";
 import {
   buildSingleAgentThreadGraph, focusedBranchTurns, pendingGraphOverlayTurns,
