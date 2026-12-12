@@ -50,3 +50,22 @@ test("pending composer edits beat both startup and a late restore, then flush on
     assert.deepEqual(writes, ["edited"]);
   });
 });
+
+test("a queue event supersedes both a slow refresh and a startup snapshot", async () => {
+  const { useTurnQueues } = await import("../src/domains/composer/useTurnQueues");
+  await withController(() => useTurnQueues({ setError: assert.ifError }), async (read) => {
+    let resolveQueue!: (value: never[]) => void;
+    const delayed = new Promise<never[]>((resolve) => { resolveQueue = resolve; });
+    mockIPC((command) => command === "list_agent_turn_queue" ? delayed : undefined);
+    const refresh = read().refreshAgentTurnQueue("a");
+    const live = [{ id: "new" } as import("../src/types").QueuedTurn];
+    await act(async () => {
+      read().setAgentQueuedTurns("a", live);
+      assert.equal(read().queuedCount("a"), 1);
+      read().hydrateQueues({ a: [], b: [] });
+      resolveQueue([]);
+      await refresh;
+    });
+    assert.deepEqual(read().queuedTurnsByAgent, { a: live, b: [] });
+  });
+});

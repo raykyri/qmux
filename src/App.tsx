@@ -1,3 +1,4 @@
+import { useTurnQueues } from "./domains/composer/useTurnQueues";
 import { useComposerDrafts } from "./domains/composer/useComposerDrafts";
 import { useJournal } from "./domains/journal/useJournal";
 import { usePaneTitles } from "./domains/titles/usePaneTitles";
@@ -290,11 +291,7 @@ import {
 } from "./lib/appHelpers";
 import { sanitizeTerminalTitle } from "./lib/terminalTitle";
 import { unconfiguredSshAliases } from "./lib/remoteSettings";
-import {
-  agentTabStatusDotClass,
-  agentTabStatusPill,
-  queueWaitsOnOtherAgent,
-} from "./lib/composerActions";
+import { agentTabStatusDotClass, agentTabStatusPill } from "./lib/composerActions";
 import {
   desiredNativeTerminalKeyboardOwner,
   isNativeResizeHandleTarget,
@@ -551,7 +548,6 @@ import {
   listNativeTerminalThemes,
   listSavedPrompts,
   listAgentTranscripts,
-  listAgentTurnQueue,
   launchConversationHistory,
   listTurns,
   listPanes,
@@ -563,7 +559,6 @@ import {
   getNotificationLog,
   getResearchTree,
   markAppInterfaceReady,
-  moveQueuedAgentTurn,
   movePaneToGroup,
   movePaneToNewGroup,
   downloadRemoteFile,
@@ -574,7 +569,6 @@ import {
   paneActivity,
   pickGroupDirectory,
   placePaneAfter,
-  removeQueuedAgentTurn,
   removeGroup,
   renameGroup,
   renamePane,
@@ -1022,15 +1016,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const pendingAttachRef = useRef<Set<string>>(new Set());
   const panesRef = useRef<PaneInfo[]>([]);
   const agentsRef = useRef<AgentInfo[]>([]);
-  const queuedTurnsByAgentRef = useRef<Record<string, QueuedTurn[]>>({});
   const {
     draftsByAgent, composerDrafts, setAgentDraft, registerComposerDraftFlusher,
     flushPendingDrafts, hydrateDrafts, restoreAgentDraft, retainDrafts,
   } = useComposerDrafts();
-  // Per-agent queue scroll positions, so switching tabs (even through a shell pane,
-  // which unmounts the composer) restores where each queue was left. Ephemeral: a ref
-  // so scroll updates never re-render, and the whole thing is dropped on app restart.
-  const queueScrollByAgentRef = useRef<Record<string, number>>({});
   // Per-agent transcript scroll positions, so switching tabs — or away to Home /
   // Research (which unmounts the docked right pane) and back — restores where each
   // transcript was left instead of snapping to the latest turn. Same ephemeral
@@ -1095,11 +1084,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const groupReorderRequestSeqRef = useRef(0);
   const researchTreeReorderPersistChainRef = useRef<Promise<void>>(Promise.resolve());
   const researchTreeReorderRequestSeqRef = useRef(0);
-  // Per-agent write generation for the queued-turns list. Bumped on every write (a
-  // refresh starting, or a direct/event-driven update) so an in-flight refresh whose
-  // generation was superseded drops its stale response instead of clobbering newer
-  // state. Mirrors the pane/group reorder seq guards.
-  const agentTurnQueueSeqRef = useRef<Record<string, number>>({});
   // Set once the OpenRouter key has been loaded from the backend, so the
   // persist-on-change effect doesn't push the pre-hydration in-memory value back.
   const openRouterKeyHydratedRef = useRef(false);
@@ -1219,7 +1203,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [conversationHistoryByThread, setConversationHistoryByThread] = useState<
     Record<string, ConversationHistoryState>
   >({});
-  const [queuedTurnsByAgent, setQueuedTurnsByAgentState] = useState<Record<string, QueuedTurn[]>>({});
   // Per-agent hook-event history. It backs only the "copy transcript as JSON"
   // export — nothing renders it — so it lives outside React state: hooks fire on
   // every tool call of a busy agent, and putting each one through setState was a
@@ -1317,9 +1300,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
   }, []);
   const [waitTargetHoverAgentId, setWaitTargetHoverAgentId] = useState<string | null>(null);
-  // The agent whose split cell a queued-card drag is currently hovering, so that
-  // cell can render as the drop target while dragging a card between splits.
-  const [queueDropTargetAgentId, setQueueDropTargetAgentId] = useState<string | null>(null);
   const [activePaneId, setActivePaneIdState] = useState<string | null>(null);
   const activePaneIdRef = useRef(activePaneId);
   activePaneIdRef.current = activePaneId;
@@ -2108,10 +2088,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [rightBarCollapsedByGroup, setRightBarCollapsedByGroup] = useState<
     Record<string, boolean>
   >({});
-  const [queueSplitByAgent, setQueueSplitByAgent] = useState<Record<string, boolean>>({});
-  const [queueSplitHeightByAgent, setQueueSplitHeightByAgent] = useState<Record<string, number>>(
-    {},
-  );
   // Right-click chooser for a link: web URLs choose internal vs external;
   // local paths choose protected preview, reveal, or an explicit OS open.
 
@@ -2988,13 +2964,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setSettings, settingsRef, researchAgentIdsRef, showAppToast,
   });
 
-  function queuedTurnsForAgent(agent: AgentInfo | undefined): QueuedTurn[] {
-    return agent ? (queuedTurnsByAgent[agent.id] ?? []) : [];
-  }
-
-  function paneWaitsOnOtherPane(agent: AgentInfo | undefined): boolean {
-    return agent ? queueWaitsOnOtherAgent(agent.id, queuedTurnsForAgent(agent)) : false;
-  }
+  const {
+    queuedTurnsByAgent, queueDropTargetAgentId, setQueueDropTargetAgentId, queueSplitByAgent,
+    toggleQueueSplit, queueSplitHeightByAgent, queuedTurnsForAgent, paneWaitsOnOtherPane,
+    setQueueSplitHeightForAgent, getQueueScroll, saveQueueScroll, hydrateQueues, retainQueues,
+    queuedCount, setAgentQueuedTurns, refreshAgentTurnQueue, discardRecoveredQueuedTurn,
+    moveQueuedTurnToAgent,
+  } = useTurnQueues({
+    setError,
+  });
 
   function paneTabStatusTone(pane: PaneInfo, agent: AgentInfo | undefined): MenuBarStatusTone {
     const root = rootProgramStatus(pane.id);
@@ -3091,14 +3069,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       const next = new Set([...current].filter((id) => ids.has(id)));
       return next.size === current.size ? current : next;
     });
-    for (const id of Object.keys(queuedTurnsByAgentRef.current)) {
-      if (!ids.has(id)) delete queuedTurnsByAgentRef.current[id];
-    }
+    retainQueues(ids);
     for (const id of Object.keys(hookEventsByAgentRef.current)) {
       if (!ids.has(id)) delete hookEventsByAgentRef.current[id];
-    }
-    for (const id of Object.keys(queueScrollByAgentRef.current)) {
-      if (!ids.has(id)) delete queueScrollByAgentRef.current[id];
     }
     for (const id of Object.keys(transcriptScrollByAgentRef.current)) {
       if (!ids.has(id)) delete transcriptScrollByAgentRef.current[id];
@@ -3437,18 +3410,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       current[pane.id] ? current : { ...current, [pane.id]: true },
     );
   }
-
-  function setQueueSplitHeightForAgent(agentId: string, height: number) {
-    setQueueSplitHeightByAgent((current) => ({ ...current, [agentId]: height }));
-  }
-
-  const getQueueScroll = useCallback(
-    (agentId: string) => queueScrollByAgentRef.current[agentId],
-    [],
-  );
-  const saveQueueScroll = useCallback((agentId: string, scrollTop: number) => {
-    queueScrollByAgentRef.current[agentId] = scrollTop;
-  }, []);
 
   const getTranscriptScroll = useCallback(
     (agentId: string) => transcriptScrollByAgentRef.current[agentId],
@@ -4069,25 +4030,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     agentsRef.current = agents;
   }, [agents]);
 
-  function replaceQueuedTurnsByAgent(nextQueues: Record<string, QueuedTurn[]>) {
-    queuedTurnsByAgentRef.current = nextQueues;
-    setQueuedTurnsByAgentState(nextQueues);
-  }
-
-  function setAgentQueuedTurns(agentId: string, queuedTurns: QueuedTurn[]) {
-    // Any write advances the agent's queue generation so a slower in-flight
-    // refreshAgentTurnQueue() sees it was superseded and drops its stale list.
-    agentTurnQueueSeqRef.current[agentId] = (agentTurnQueueSeqRef.current[agentId] ?? 0) + 1;
-    const previousQueues = queuedTurnsByAgentRef.current;
-    const nextQueues = {
-      ...previousQueues,
-      [agentId]: queuedTurns,
-    };
-    queuedTurnsByAgentRef.current = nextQueues;
-    setQueuedTurnsByAgentState(nextQueues);
-  }
-
-
   // Compact directory label for a pane tab. Worktrees under the workspace root
   // are shown relative to it (e.g. "group-1/agent-1"); home paths use ~/ and
   // other paths fall back to their last two segments so the meaningful tail stays
@@ -4557,18 +4499,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       });
   }
 
-  async function refreshAgentTurnQueue(agentId: string) {
-    const requestSeq = (agentTurnQueueSeqRef.current[agentId] ?? 0) + 1;
-    agentTurnQueueSeqRef.current[agentId] = requestSeq;
-    const queuedTurns = await listAgentTurnQueue(agentId);
-    // A newer write (another refresh, or an event-driven queue update) landed while we
-    // awaited, so our list is stale — drop it rather than overwrite fresher state.
-    if (agentTurnQueueSeqRef.current[agentId] !== requestSeq) {
-      return;
-    }
-    setAgentQueuedTurns(agentId, queuedTurns);
-  }
-
   async function refreshTranscriptOptions(agentId: string) {
     const request = transcriptOptionsRequestTrackerRef.current.begin(agentId);
     try {
@@ -4616,46 +4546,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         setTranscriptNoticeByAgent((current) => ({ ...current, [agentId]: null }));
         refreshVisibleTranscriptOptions(agentId);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  async function discardRecoveredQueuedTurn(
-    agentId: string,
-    index: number,
-    turn: string,
-    expectedId?: string,
-  ) {
-    setError(null);
-    try {
-      const result = await removeQueuedAgentTurn(agentId, index, turn, expectedId);
-      setAgentQueuedTurns(agentId, result.queuedTurns);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  // Moves one queued turn from an agent's queue to another agent. Used both by the
-  // recovered-queue panel and by dragging a queued card onto another split's cell.
-  async function moveQueuedTurnToAgent(
-    agentId: string,
-    targetAgentId: string | null | undefined,
-    index: number,
-    turn: string,
-    expectedId?: string,
-  ) {
-    if (!targetAgentId || targetAgentId === agentId) {
-      return;
-    }
-
-    setError(null);
-    try {
-      // One atomic backend call removes from the source and hands the turn to the
-      // target (rolling back on failure), so the turn can't end up in both queues.
-      const result = await moveQueuedAgentTurn(agentId, targetAgentId, index, turn, expectedId);
-      setAgentQueuedTurns(agentId, result.sourceQueuedTurns);
-      setAgentQueuedTurns(targetAgentId, result.targetQueuedTurns);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -5358,10 +5248,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         // user already typed since the window appeared is fresher than the
         // boot-time disk state, and clobbering a live draft would erase text
         // mid-composition (and then persist the stale value).
-        replaceQueuedTurnsByAgent({
-          ...composers.queues,
-          ...queuedTurnsByAgentRef.current,
-        });
+        hydrateQueues(composers.queues);
         hydrateDrafts(composers.drafts);
       } catch (err) {
         if (!cancelled) {
@@ -9324,14 +9211,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // surface them through the same stop dialog rather than closing silently. This
     // covers both the closing pane's own live agent, whose own queue is otherwise not
     // counted once it goes idle, and any recovered (orphaned) queues already parked here.
-    const ownQueuedCount = agent
-      ? (queuedTurnsByAgentRef.current[agent.id]?.length ?? 0)
-      : 0;
+    const ownQueuedCount = agent ? queuedCount(agent.id) : 0;
     const recoveredTurnCount = agents
       .filter((candidate) => candidate.orphanedQueuePaneId === paneToClose.id)
       .reduce(
         (total, candidate) =>
-          total + (queuedTurnsByAgentRef.current[candidate.id]?.length ?? 0),
+          total + queuedCount(candidate.id),
         0,
       );
     const pendingQueuedCount = ownQueuedCount + recoveredTurnCount;
@@ -11785,10 +11670,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 queuedTurns={surface.queuedTurns}
                 waitTargets={surface.waitTargets}
                 queueSplit={queueSplit}
-                onToggleQueueSplit={showHeader ? () => setQueueSplitByAgent((current) => ({
-                  ...current,
-                  [agent.id]: !(current[agent.id] ?? false),
-                })) : undefined}
+                onToggleQueueSplit={showHeader ? () => toggleQueueSplit(agent.id) : undefined}
                 requireCmdEnterToSend={settings.requireCmdEnterToSend}
                 pasteProtection={pasteProtection}
                 stickyUserMessages={stickyUserMessagesByPane[surface.pane.id] ?? settings.stickyUserMessages}
