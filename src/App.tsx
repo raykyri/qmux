@@ -1,3 +1,6 @@
+import { middleTruncatePath } from "./domains/sidebar/paths";
+import { paneDropTargetsEqual, groupDropTargetsEqual, pointInRect } from "./domains/sidebar/dropTargets";
+import { toggledPaneRecord, paneRecordWithFlag, sameLayout, sameStringList } from "./domains/panes/layout";
 import {
   partitionResearchTrees,
   upsertResearchTreeSummary,
@@ -415,7 +418,6 @@ import {
   movePaneBy,
   movePaneToGap,
   paneCanMoveAcrossGroups,
-  type PaneLayoutItem,
   toLayout,
 } from "./lib/paneTree";
 import {
@@ -824,41 +826,6 @@ function researchDocumentIsVisible(
     document.visibilityState === "visible" &&
     document.hasFocus()
   );
-}
-
-// Structural equality for drag drop targets. Drop targets are recomputed as
-// fresh objects on every pointermove of a tab/group drag; without an equality
-// gate each move committed an identical target and re-rendered the whole app.
-function paneDropTargetsEqual(
-  a: PaneDropTarget | null,
-  b: PaneDropTarget | null,
-): boolean {
-  if (a === b) {
-    return true;
-  }
-  if (!a || !b) {
-    return false;
-  }
-  switch (a.kind) {
-    case "new-group":
-      return b.kind === "new-group";
-    case "gap":
-      return b.kind === "gap" && a.groupId === b.groupId && a.index === b.index;
-    case "terminal-split":
-      return (
-        b.kind === "terminal-split" &&
-        a.groupId === b.groupId &&
-        a.targetPaneId === b.targetPaneId &&
-        a.position === b.position
-      );
-  }
-}
-
-function groupDropTargetsEqual(
-  a: GroupDropTarget | null,
-  b: GroupDropTarget | null,
-): boolean {
-  return a === b || (a !== null && b !== null && a.index === b.index);
 }
 
 function NativeResizeHandle({
@@ -4416,32 +4383,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     [],
   );
 
-  function toggledPaneRecord(current: Record<string, boolean>, paneId: string) {
-    const next = { ...current };
-    if (next[paneId]) {
-      delete next[paneId];
-    } else {
-      next[paneId] = true;
-    }
-    return next;
-  }
-
-  function paneRecordWithFlag(
-    current: Record<string, boolean>,
-    paneId: string,
-    expanded: boolean,
-  ) {
-    if (expanded) {
-      return current[paneId] ? current : { ...current, [paneId]: true };
-    }
-    if (!current[paneId]) {
-      return current;
-    }
-    const next = { ...current };
-    delete next[paneId];
-    return next;
-  }
-
   function setTranscriptExpandedForPane(
     paneId: string,
     expanded: boolean,
@@ -5295,25 +5236,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       return rawPath;
     }
     return `…/${segments.slice(-2).join("/")}`;
-  }
-
-  // Shorten a display path to fit the narrow sidebar button, preserving the final
-  // folder name (the most useful part) and the leading anchor while collapsing the
-  // middle to "…". CSS ellipsis is a last-resort safety net; this keeps the tail
-  // visible, which left-side CSS truncation would hide.
-  function middleTruncatePath(label: string, maxChars = 32): string {
-    if (label.length <= maxChars) {
-      return label;
-    }
-    const segments = label.split("/");
-    const tail = segments.pop() || segments.pop() || label;
-    const head = segments.shift() ?? "";
-    const candidate = head ? `${head}/…/${tail}` : `…/${tail}`;
-    if (candidate.length <= maxChars) {
-      return candidate;
-    }
-    // Even the final segment alone overflows: clip it from the left so its end shows.
-    return `…${tail.slice(-Math.max(4, maxChars - 1))}`;
   }
 
   // The directory a group's default title reflects: its root terminal (the first,
@@ -10322,15 +10244,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     return null;
   }
 
-  function pointInRect(rect: DOMRect, clientX: number, clientY: number) {
-    return (
-      clientX >= rect.left &&
-      clientX <= rect.right &&
-      clientY >= rect.top &&
-      clientY <= rect.bottom
-    );
-  }
-
   function computeGroupDragDropTarget(
     clientX: number,
     clientY: number,
@@ -10737,17 +10650,6 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           })
           .catch(() => undefined);
       });
-  }
-
-  function sameLayout(a: PaneLayoutItem[], b: PaneLayoutItem[]) {
-    return (
-      a.length === b.length &&
-      a.every((item, index) => item.paneId === b[index].paneId)
-    );
-  }
-
-  function sameStringList(a: string[], b: string[]) {
-    return a.length === b.length && a.every((item, index) => item === b[index]);
   }
 
   function openPaneContextMenu(event: ReactMouseEvent, pane: PaneInfo) {
