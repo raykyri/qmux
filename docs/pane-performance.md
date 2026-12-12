@@ -53,7 +53,41 @@ On macOS with a graphical session, run `bash scripts/bench-pane-webkit.sh`. The 
 | 200 | 64 ms | 2 ms | 17 ms | 3 ms | 31 ms | 0 |
 | 1,000 | 125 ms | 4 ms | 17 ms | 11 ms | 108 ms | 0 |
 
-These figures come from one local run. Each size uses 15 timed synchronous appends, alternating prompts and short Markdown responses. The frame interval ends at the next animation callback. Mount, resize and return timings include synchronous React or DOM work and exclude physical presentation. Tab switching reuses the loaded store. Cold hydration and graph fetch latency are additional costs. The 1,000-turn run had 15,242 descendant elements after the stream. Mounting the full history remains the largest measured WebKit cost. Any windowing experiment needs to preserve DOM search, range selection, sticky messages and scroll restoration.
+These figures come from one local run. Each size uses 15 timed synchronous appends, alternating prompts and short Markdown responses. The frame interval ends at the next animation callback. Mount, resize and return timings include synchronous React or DOM work and exclude physical presentation. Tab switching reuses the loaded store. Cold hydration and graph fetch latency are additional costs. The 1,000-turn run had 15,242 descendant elements after the stream. These are the original full-history measurements from before windowing.
+
+## Transcript windowing
+
+The default WebKit run executes 12 cases. For a subset or repeated measurements, supply space-separated renderer, turn count and workload triples. Each case gets a fresh Swift process and a nonpersistent WKWebView. The two panes share a synthetic store within each case. The harness uses DOM events and Selection APIs inside that process.
+
+```sh
+bash scripts/bench-pane-webkit.sh full:200:text auto:200:text auto:398:text auto:400:text
+bash scripts/bench-pane-webkit.sh window:5000:text full:5000:text
+bash scripts/bench-pane-webkit.sh full:5000:mixed window:5000:mixed window:10000:text
+```
+
+The automatic path uses the number of projected items, including previous conversations. A 200-turn fallback history stays on the full path, while the 1,000-turn mixed fixture projects to 750 items and qualifies for windowing. The 400-item cutoff leaves room above the fallback size. The standalone assistant reader keeps the full renderer.
+
+These local samples include the active transcript and its neighbor at 580 × 740 px. Each row is a single case from the comparison run. The DOM and card counts describe the active transcript at initial mount. The append column is the median of 15 synchronous updates. Every case recorded zero neighboring renders during those updates.
+
+| Turns | Content | Renderer | Initial cards | Initial DOM descendants | Mount | Tab return | Append |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 200 | Text | Auto | 200 | 3,002 | 67 ms | 30 ms | 2 ms |
+| 1,000 | Text | Auto | 23 | 375 | 30 ms | 10 ms | 3 ms |
+| 1,000 | Mixed | Full | 500 | 8,177 | 163 ms | 87 ms | 4 ms |
+| 1,000 | Mixed | Window | 19 | 342 | 31 ms | 13 ms | 5 ms |
+| 5,000 | Text | Full | 5,000 | 75,002 | 641 ms | 506 ms | 15 ms |
+| 5,000 | Text | Window | 23 | 375 | 36 ms | 11 ms | 4 ms |
+| 5,000 | Mixed | Full | 2,500 | 40,877 | 649 ms | 381 ms | 12 ms |
+| 5,000 | Mixed | Window | 19 | 342 | 40 ms | 18 ms | 4 ms |
+| 10,000 | Text | Window | 23 | 375 | 40 ms | 16 ms | 6 ms |
+
+Across three alternating runs per renderer at 5,000 text turns, median mount went from 617 to 36 ms and median return went from 506 to 11 ms. The windowed mount samples ranged from 36 to 38 ms. At 400 text turns, separate runs measured 85 ms to mount the full timeline and 29 ms in automatic mode.
+
+The text cases sampled at most 36 mounted rows across scroll jumps at 1,000, 5,000 and 10,000 turns. This excludes interaction exceptions. Find for a single offscreen message took 171 ms on the full 5,000-turn pane and 967 ms on the windowed pane, including 120 ms of debounce. The longest sampled animation interval during that windowed search was 34 ms. At 10,000 turns Find took 1,750 ms. Broad queries can retain many matching rows. Select All and keyboard traversal can mount the full document until selection or focus leaves.
+
+Behavioral checks cover delayed hydration, simultaneous prepend and append, scroll restoration near the start and in the middle, live following, resizing, ordered scrolling, arrow navigation, reverse selection, Select All, a selection-based branch with full parent history, Tab traversal mode, late height changes above the anchor, offscreen Find, regex stepping, focus retention and release, tool expansion, prompt and tag expansion, same-ID replacement, a tall reply, sticky positioning, a table, the floating composer and the split queue. See [the scenario code](../scripts/check-pane-interactions.ts) for workload-specific checks. Failures exit nonzero. Timings vary with system load and are informational.
+
+The host samples specific scroll positions and frame intervals. It does not establish continuous frame delivery, physical trackpad behavior, system clipboard or accessibility routing, real image and diagram loads, process memory or native terminal behavior. The [design plan](transcript-virtualization.md) lists additional coverage goals.
 
 ## Development traces and verification boundaries
 

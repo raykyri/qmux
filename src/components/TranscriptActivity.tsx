@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDisclosure } from "../domains/transcript/model/disclosures";
 import { ChevronRight } from "lucide-react";
 import {
   thinkingProseText,
@@ -132,8 +132,11 @@ function ActivityGroupView({
   deferPayloads: boolean;
   showResultTokenCount: boolean;
 }) {
+  const [expanded, setExpanded] = useDisclosure(group.key, group.children[0]?.key);
   return (
     <details
+      open={expanded}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
       className={`activity-group-block${showChevron ? "" : " is-root-activity"}${timelineStatusClass(
         group.status,
       )}`}
@@ -277,9 +280,10 @@ function ToolEntryView({
   const summaryArgument = toolSummaryArgument(entry);
   const toolNameLabel = showChevron ? entry.name : `Called ${entry.name}`;
   const summaryLabel = summaryArgument ? `${toolNameLabel} ${summaryArgument}` : toolNameLabel;
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useDisclosure(entry.key, entry.input);
   return (
     <details
+      open={expanded}
       className={`tool-block tool-pair${entry.isError ? " is-error" : ""}${
         showChevron ? "" : " is-root-activity"
       }${timelineStatusClass(entry.status)}`}
@@ -376,15 +380,14 @@ function ThinkingView({
   maxPayloadCharacters?: number;
   deferPayloads: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useDisclosure(item.key, item.values);
   return (
     <details
+      open={expanded}
       className={`thinking-block${showChevron ? "" : " is-root-activity"}${timelineStatusClass(
         item.status,
       )}`}
-      onToggle={
-        deferPayloads ? (event) => setExpanded(event.currentTarget.open) : undefined
-      }
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary>
         {showChevron ? <DisclosureChevron /> : null}
@@ -427,11 +430,12 @@ export function RawTranscriptDisclosure({
   maxPayloadCharacters?: number;
   deferPayload?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useDisclosure("raw", value);
   return (
     <details
+      open={expanded}
       className="tool-block"
-      onToggle={deferPayload ? (event) => setExpanded(event.currentTarget.open) : undefined}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary>
         <DisclosureChevron />

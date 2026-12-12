@@ -9,9 +9,14 @@ final class Results: NSObject, WKScriptMessageHandler {
     }
 }
 
+let scenario = CommandLine.arguments[2]
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let config = WKWebViewConfiguration()
+let arguments = try JSONEncoder().encode(scenario)
+config.userContentController.addUserScript(WKUserScript(
+    source: "window.name = " + String(decoding: arguments, as: UTF8.self),
+    injectionTime: .atDocumentStart, forMainFrameOnly: true))
 config.websiteDataStore = .nonPersistent()
 config.userContentController.add(Results(), name: "result")
 let rect = NSRect(x: 0, y: 0, width: 1160, height: 740)
@@ -23,7 +28,7 @@ window.orderBack(nil)
 let url = URL(fileURLWithPath: CommandLine.arguments[1])
 web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
 DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
-    print("ERROR WebKit benchmark timed out")
+    print("ERROR WebKit benchmark timed out: \(scenario)")
     exit(1)
 }
 app.run()

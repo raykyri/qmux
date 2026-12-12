@@ -1,9 +1,13 @@
+import type { RowAnchor } from "../domains/transcript/model/timelineWindow";
+
 export interface TranscriptScrollCaptureSlot {
   capture: () => void;
   register: (capture: () => void) => () => void;
 }
 
 export interface TranscriptScrollPosition {
+  anchor?: RowAnchor;
+  transcriptPath?: string | null;
   scrollTop: number;
   /** Whether newly arriving visible content should continue following the tail. */
   stuck: boolean;

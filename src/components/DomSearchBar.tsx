@@ -17,6 +17,11 @@ interface DomSearchBarProps {
   viewportRef?: RefObject<HTMLElement | null>;
   hotkeyScopeRef?: RefObject<HTMLElement | null>;
   resetKey?: unknown;
+  prepareSearch?: (
+    term: string,
+    options: { caseSensitive: boolean; regex: boolean },
+    ready: () => void,
+  ) => (() => void) | undefined;
 }
 
 // Shared Cmd-F search for React-rendered panes. The host supplies the rendered
@@ -29,6 +34,7 @@ export default function DomSearchBar({
   viewportRef = rootRef,
   hotkeyScopeRef = rootRef,
   resetKey,
+  prepareSearch,
 }: DomSearchBarProps) {
   const [open, setOpen] = useState(false);
   const [term, setTerm] = useState("");
@@ -44,6 +50,8 @@ export default function DomSearchBar({
   const contentRescanTimerRef = useRef<number | null>(null);
   const rescanRef = useRef((_contentDriven: boolean) => {});
   debouncedTermRef.current = debouncedTerm;
+
+  const preparing = useRef(false);
 
   const close = () => {
     inputRef.current?.blur();
@@ -74,9 +82,7 @@ export default function DomSearchBar({
       return;
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      const findCombo = IS_MAC
-        ? event.metaKey && !event.ctrlKey
-        : event.ctrlKey && !event.metaKey;
+      const findCombo = IS_MAC ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (
         event.defaultPrevented ||
         !findCombo ||
@@ -165,7 +171,7 @@ export default function DomSearchBar({
   rescanRef.current = (contentDriven: boolean) => {
     const root = rootRef.current;
     const viewport = viewportRef.current;
-    if (!root || !viewport) {
+    if (!root || !viewport || preparing.current) {
       return;
     }
     const ranges =
@@ -183,10 +189,26 @@ export default function DomSearchBar({
   // Term and option changes are user-driven, so update immediately after the
   // input debounce and allow the nearest result to scroll into view.
   useEffect(() => {
-    if (open) {
-      rescanRef.current(false);
+    rangesRef.current = [];
+    if (!open || !active) return;
+    if (prepareSearch && debouncedTerm) {
+      preparing.current = true;
+      clearSearchHighlights(ownerRef.current);
+      setResults({ index: -1, count: 0 });
+      const cancel = prepareSearch(debouncedTerm, { caseSensitive, regex: useRegex }, () => {
+        const initial = preparing.current;
+        preparing.current = false;
+        rescanRef.current(!initial);
+      });
+      if (cancel)
+        return () => {
+          preparing.current = false;
+          cancel();
+        };
+      preparing.current = false;
     }
-  }, [open, debouncedTerm, caseSensitive, useRegex]);
+    rescanRef.current(false);
+  }, [open, active, prepareSearch, debouncedTerm, caseSensitive, useRegex]);
 
   // Rendered markdown can change without a React prop the search controller
   // knows about (streaming text, diagrams, expanded details). Observe the DOM
@@ -275,7 +297,7 @@ export default function DomSearchBar({
       term={term}
       onTermChange={setTerm}
       matchIndex={results.index}
-      matchCount={results.count}
+      matchCount={preparing.current ? null : results.count}
       caseSensitive={caseSensitive}
       onCaseSensitiveChange={setCaseSensitive}
       useRegex={useRegex}

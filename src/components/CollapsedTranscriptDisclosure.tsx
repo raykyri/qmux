@@ -1,8 +1,9 @@
-import { useId, useState } from "react";
+import { useDisclosure } from "../domains/transcript/model/disclosures";
+import { useId } from "react";
 import { Button } from "./ui";
 
 export default function CollapsedTranscriptDisclosure({ label, text }: { label: string; text: string }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useDisclosure("tag", text);
   const contentId = useId();
   const title = expanded ? `Collapse ${label}` : `Show ${label}`;
 
@@ -13,7 +14,7 @@ export default function CollapsedTranscriptDisclosure({ label, text }: { label: 
         aria-expanded={expanded}
         aria-controls={expanded ? contentId : undefined}
         title={title}
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => setExpanded(!expanded)}
         onKeyDown={(event) => {
           if (event.key === "Escape" && expanded) {
             event.stopPropagation();

@@ -39,6 +39,8 @@ export type { TranscriptScrollPosition } from "../lib/transcriptScroll";
 export interface TurnOverlayProps {
   turns: Turn[];
   historyPending?: boolean;
+  /** Force a rendering mode in the standalone comparison fixture. */
+  windowed?: boolean;
   conversationHistory?: ConversationHistorySegment[];
   hasPreviousConversation?: boolean;
   previousConversationLoading?: boolean;
@@ -149,11 +151,13 @@ const DEFAULT_COMPOSER_RESERVE = 132;
 // A pinned last-user-message taller than this share of the pane would blanket
 // the reply scrolling beneath it, so sticking is disabled for tall bubbles.
 const STICKY_USER_MAX_HEIGHT_RATIO = 0.4;
+const WINDOW_THRESHOLD = 400;
 const EMPTY_HISTORY: ConversationHistorySegment[] = [];
 
 export default function TurnOverlay({
   turns,
   historyPending = false,
+  windowed,
   conversationHistory = EMPTY_HISTORY,
   hasPreviousConversation = false,
   previousConversationLoading = false,
@@ -270,6 +274,17 @@ export default function TurnOverlay({
     conversationHistory,
     stickyUserMessages,
   });
+  const binding = JSON.stringify([agentId, transcriptPath]);
+  const long = timelineItems.length >= WINDOW_THRESHOLD;
+  // Decide before the first full history commit. If a short conversation grows
+  // past the threshold, switch only at a quiet tail. Never remount a reader's
+  // selection or open controls just because the projection changed size.
+  const [renderMode, setRenderMode] = useState(() =>
+    historyPending || !timelineItems.length ? undefined : { binding, windowed: long },
+  );
+  const decided = renderMode?.binding === binding ? renderMode.windowed : undefined;
+  const useWindow = !readerMode && (windowed ?? decided ?? long);
+  const saved = useWindow && agentId ? getTranscriptScroll?.(agentId) : undefined;
   const actions = useTranscriptActions({
     turns,
     assistantLabel,
@@ -283,6 +298,8 @@ export default function TurnOverlay({
   });
 
   const {
+    windowController,
+    prepareSearch,
     onHistoryPrepend,
     jumpToLatestVisible,
     jumpToLatest,
@@ -295,6 +312,7 @@ export default function TurnOverlay({
     handleTimelinePointerEnd,
   } = useTranscriptViewport({
     agentId,
+    transcriptPath,
     historyPending,
     getTranscriptScroll,
     saveTranscriptScroll,
@@ -313,6 +331,20 @@ export default function TurnOverlay({
     turns,
     scheduleStickyUserStuckUpdate: () => scheduleStickyUserStuckUpdate(),
   });
+
+  useLayoutEffect(() => {
+    if (windowed !== undefined || readerMode || historyPending || !timelineItems.length) return;
+    if (decided === undefined) {
+      setRenderMode({ binding, windowed: long });
+    } else if (!decided && long) {
+      const host = timelineRef.current;
+      if (
+        host && host.scrollHeight - host.clientHeight - host.scrollTop <= 2 &&
+        !host.contains(document.activeElement) && window.getSelection()?.isCollapsed &&
+        !host.querySelector('details[open], [aria-expanded="true"]')
+      ) setRenderMode({ binding, windowed: true });
+    }
+  }, [binding, decided, long, timelineItems, windowed, readerMode, historyPending]);
 
   const queueSplitRegionRef = useNativeWebOverlayRegion<HTMLDivElement>(
     IS_MAC && queueSplit && !readerMode,
@@ -492,7 +524,7 @@ export default function TurnOverlay({
       observer.observe(inputWrap);
     }
     return () => observer.disconnect();
-  }, [stickyUserKey, agentId, queueSplit]);
+  }, [stickyUserKey, binding, queueSplit, useWindow, readerMode]);
 
   // Re-evaluate pinning outside scroll events too: content growing below the
   // bubble or a transcript swap moves it without firing onScroll. Direct call
@@ -585,7 +617,8 @@ export default function TurnOverlay({
         placeholder="Find in transcript"
         rootRef={timelineRef}
         hotkeyScopeRef={sidebarRef}
-        resetKey={agentId}
+        prepareSearch={useWindow ? prepareSearch : undefined}
+        resetKey={binding}
       />
       {!readerMode && queueSplit ? (
         <div
@@ -611,6 +644,7 @@ export default function TurnOverlay({
         <div
           ref={timelineRef}
           tabIndex={0}
+          data-item-count={displayedTimelineItems.length}
           aria-label="Conversation transcript"
           className={`turn-timeline${displayedTimelineItems.length === 0 && !thinking ? " is-empty" : ""}${
             stickyUserEnabled && !readerMode ? " has-sticky-user" : ""
@@ -626,7 +660,7 @@ export default function TurnOverlay({
         >
           <PreserveHistoryPosition
             timeline={timelineRef}
-            count={conversationHistory.length}
+            count={useWindow ? 0 : conversationHistory.length}
             onPrepend={onHistoryPrepend}
             agentId={agentId}
           >
@@ -693,6 +727,10 @@ export default function TurnOverlay({
               </div>
             ) : (
               <TranscriptTimeline
+                key={binding}
+                controller={useWindow ? windowController : undefined}
+                saved={saved?.transcriptPath === undefined || saved.transcriptPath === transcriptPath
+                  ? saved : undefined}
                 {...actions}
                 agentId={agentId}
                 assistantLabel={assistantLabel}

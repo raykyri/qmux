@@ -1,3 +1,4 @@
+import { BlockIndex, useDisclosure } from "../model/disclosures";
 import { memo, useMemo, useState } from "react";
 import type { SideBranch } from "../../../lib/sideBranches";
 import SideBranchBadgeDock from "../../../components/side-branches/SideBranchBadgeDock";
@@ -321,7 +322,9 @@ function MessageItemView({
       <div className="turn-blocks">
         {item.blocks.map((block, index) => (
           <div key={`${item.key}-${index}`} className="turn-message-block">
-            <MessageBlockView block={block} role={item.role} />
+            <BlockIndex.Provider value={index}>
+              <MessageBlockView block={block} role={item.role} />
+            </BlockIndex.Provider>
           </div>
         ))}
       </div>
@@ -401,7 +404,7 @@ function UserTextWithImages({ segments }: { segments: ImageMarkerSegment[] }) {
 }
 
 function CollapsedUserText({ text }: { text: string }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useDisclosure("long", text);
   const preview = useMemo(() => collapsedUserTextPreview(text), [text]);
   const sizeLabel = useMemo(() => formatEstimatedTokenCount(text), [text]);
 
@@ -411,7 +414,7 @@ function CollapsedUserText({ text }: { text: string }) {
         type="button"
         className="control-button long-user-message-toggle"
         aria-expanded={expanded}
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => setExpanded(!expanded)}
       >
         <DisclosureChevron />
         <span>{expanded ? "Collapse long message" : "Expand long message"}</span>

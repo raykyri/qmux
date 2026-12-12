@@ -20,6 +20,25 @@
   line-height: calc(1.5 + var(--transcript-line-height-delta, 0));
 }
 
+/* Keep cards, activities and timestamps in the scroller's flex formatting
+   context. A box around the sticky card would limit it to a single row. */
+.turn-window,
+.turn-window-row {
+  display: contents;
+}
+
+.turn-window-origin,
+.turn-window-spacer {
+  flex: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+.turn-window-origin {
+  height: 0;
+  margin-bottom: -5px;
+}
+
 .turn-timeline.is-empty {
   justify-content: safe center;
   padding: 24px;
@@ -433,7 +452,8 @@
    DRIFT GUARD: Table-only bleed depends on this cap. The bleed's split-pane
    rule hard-codes 700px and 1020px → 320px extra (1020-700) and -160px margins
    ((700-1020)/2). If you change the reading column, update the table bleed. */
-.turn-pane.is-expanded .turn-timeline > * {
+.turn-pane.is-expanded .turn-timeline > *,
+.turn-pane.is-expanded .turn-window-row > * {
   width: min(700px, 100%);
 }
 
@@ -728,6 +748,8 @@ html:has(.assistant-reader) body {
   display: none;
 }
 
+.turn-window-row:has(> .is-tagged-instruction-message:last-child)
+  + .turn-window-row > .is-tagged-instruction-message:first-child,
 .turn-card.is-tagged-instruction-message
   + .turn-card.is-tagged-instruction-message {
   margin-top: -3px;
@@ -735,6 +757,8 @@ html:has(.assistant-reader) body {
 
 /* Give a collapsed tagged instruction (e.g. a task notification) breathing room
    before whatever the agent does next — text or straight into tool activity. */
+.turn-window-row:has(> .is-tagged-instruction-message:last-child)
+  + .turn-window-row > :is(.turn-card.role-assistant, .activity-group-block, .tool-block, .thinking-block):first-child,
 .turn-card.is-tagged-instruction-message + .turn-card.role-assistant,
 .turn-card.is-tagged-instruction-message + .activity-group-block,
 .turn-card.is-tagged-instruction-message + .tool-block,

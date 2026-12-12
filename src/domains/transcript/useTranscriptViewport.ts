@@ -1,3 +1,4 @@
+import type { WindowController, WindowGeometry } from "./components/TimelineWindow";
 import { followsLatest, transitionViewport, type ViewportMode } from "./model/viewport";
 import { useCommittedCallback } from "../../hooks/useCommittedCallback";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -33,6 +34,7 @@ const TRANSCRIPT_USER_SCROLL_INTENT_MS = 800;
 
 export function useTranscriptViewport({
   agentId,
+  transcriptPath,
   historyPending,
   getTranscriptScroll,
   saveTranscriptScroll,
@@ -54,6 +56,7 @@ export function useTranscriptViewport({
 }: Pick<
   TurnOverlayProps,
   | "agentId"
+  | "transcriptPath"
   | "historyPending"
   | "getTranscriptScroll"
   | "saveTranscriptScroll"
@@ -83,8 +86,42 @@ export function useTranscriptViewport({
   const userScrollIntentUntilRef = useRef(0);
   const pointerScrollIntentRef = useRef(false);
   const lastFollowTop = useRef(0);
-  const readSaved = useCommittedCallback((id: string) => getTranscriptScroll?.(id));
+  const geometry = useRef<WindowGeometry | null>(null);
+  const readSaved = useCommittedCallback((id: string) => {
+    const saved = getTranscriptScroll?.(id);
+    return saved?.transcriptPath === undefined || saved.transcriptPath === transcriptPath
+      ? saved
+      : undefined;
+  });
   const restoreTarget = useRef<TranscriptScrollPosition | undefined>(undefined);
+
+  function restoreTop(saved: TranscriptScrollPosition | null | undefined, timeline: HTMLElement) {
+    const window = geometry.current;
+    if (window && saved?.anchor && !saved.atEnd) {
+      return window.origin + window.layout.resolve(saved.anchor);
+    }
+    return transcriptScrollRestoreTop(saved, timeline.scrollHeight);
+  }
+
+  // Both measurements and structural edits can move the same logical row.
+  // There is just one scroll correction per geometry change, even on prepend.
+  const prepareSearch = useCommittedCallback(
+    (...args: Parameters<WindowGeometry["prepareSearch"]>) =>
+      geometry.current?.prepareSearch(...args),
+  );
+  const windowController: WindowController = {
+    geometry,
+    correct(timeline, top, atEnd) {
+      if (mode.current === "restoring") {
+        timeline.scrollTop = restoreTop(restoreTarget.current, timeline);
+      } else if (atEnd && followsLatest(mode.current)) {
+        timeline.scrollTop = timeline.scrollHeight;
+        lastFollowTop.current = timeline.scrollTop;
+      } else if (Math.abs(timeline.scrollTop - top) > 0.5) {
+        timeline.scrollTop = top;
+      }
+    },
+  };
 
   // A prepend can commit before WebKit has settled. Subsequent restore
   // frames must use the same coordinates as the newly anchored row.
@@ -120,12 +157,19 @@ export function useTranscriptViewport({
     }
   };
 
-  const currentTimelineScrollPosition = (timeline: HTMLDivElement): TranscriptScrollPosition =>
-    captureTranscriptScrollPosition(
+  const currentTimelineScrollPosition = (timeline: HTMLDivElement): TranscriptScrollPosition => {
+    const position = captureTranscriptScrollPosition(
       timeline,
       mode.current === "jumping",
       STICK_TO_BOTTOM_THRESHOLD,
     );
+    const window = geometry.current;
+    return {
+      ...position,
+      transcriptPath,
+      anchor: window?.layout.anchor(timeline.scrollTop - window.origin),
+    };
+  };
 
   const handleTimelineScroll = () => {
     const timeline = timelineRef.current;
@@ -180,7 +224,14 @@ export function useTranscriptViewport({
         saveTranscriptScroll?.(agentId, currentTimelineScrollPosition(timeline));
       }
     });
-  }, [agentId, historyPending, readerModeRequested, registerScrollCapture, saveTranscriptScroll]);
+  }, [
+    agentId,
+    transcriptPath,
+    historyPending,
+    readerModeRequested,
+    registerScrollCapture,
+    saveTranscriptScroll,
+  ]);
 
   const jumpToLatest = () => {
     const timeline = timelineRef.current;
@@ -259,6 +310,32 @@ export function useTranscriptViewport({
   const navigateUserMessage = (direction: -1 | 1) => {
     const timeline = timelineRef.current;
     if (!timeline) return;
+    const window = geometry.current;
+    if (window) {
+      const { layout, origin } = window;
+      const { users } = layout;
+      if (!users.length) return;
+      const cursor = userMessageCursorRef.current;
+      const current =
+        cursor?.agentId === agentId && cursor
+          ? users.indexOf(layout.byKey.get(cursor.key) ?? -1)
+          : -1;
+      if (direction === 1 && current === users.length - 1) {
+        jumpToLatest();
+        return;
+      }
+      noteTimelineUserScrollIntent();
+      const index = transcriptUserMessageIndex(
+        layout.userTops,
+        timeline.scrollTop - origin,
+        current,
+        direction,
+      );
+      userMessageCursorRef.current = { agentId, key: layout.rows[users[index]].key };
+      timeline.scrollTop = layout.userTops[index] + origin;
+      handleTimelineScroll();
+      return;
+    }
     const cards = Array.from(timeline.querySelectorAll<HTMLElement>(".turn-card.role-user"));
     if (cards.length === 0) return;
     noteTimelineUserScrollIntent();
@@ -333,13 +410,14 @@ export function useTranscriptViewport({
     if (readerMode) return;
     if (readerActive.current && readerScroll.current?.agentId === agentId && readerScroll.current)
       return;
+    userMessageCursorRef.current = null;
     restoreTarget.current = agentId ? readSaved(agentId) : undefined;
     mode.current = transitionViewport(mode.current, { type: "restore" });
     lastFollowTop.current = 0;
     userScrollIntentUntilRef.current = 0;
     pointerScrollIntentRef.current = false;
     setJumpToLatestVisible(false);
-  }, [agentId, readerMode, readSaved]);
+  }, [agentId, transcriptPath, readerMode, readSaved]);
 
   // Start the bounded layout-settling window only once the history is
   // available. A gesture while waiting cancels this restore permanently.
@@ -361,7 +439,7 @@ export function useTranscriptViewport({
       const displaced =
         lastRestoredTop !== null &&
         Math.abs(timeline.scrollTop - lastRestoredTop) > TRANSCRIPT_RESTORE_TOP_EPSILON;
-      timeline.scrollTop = transcriptScrollRestoreTop(restoreTarget.current, timeline.scrollHeight);
+      timeline.scrollTop = restoreTop(restoreTarget.current, timeline);
       const restoredTop = timeline.scrollTop;
       const geometry = `${timeline.scrollHeight}:${timeline.clientHeight}:${restoredTop}`;
       stableFrames = !displaced && geometry === lastGeometry ? stableFrames + 1 : 0;
@@ -411,7 +489,7 @@ export function useTranscriptViewport({
         cancelAnimationFrame(frame);
       }
     };
-  }, [agentId, readerMode, historyPending]);
+  }, [agentId, transcriptPath, readerMode, historyPending]);
 
   const focusAssistantTurn = useCommittedCallback((itemKey: string) => {
     const timeline = timelineRef.current;
@@ -433,7 +511,7 @@ export function useTranscriptViewport({
       readerScroll.current = null;
       const timeline = timelineRef.current;
       if (timeline && saved) {
-        timeline.scrollTop = transcriptScrollRestoreTop(saved, timeline.scrollHeight);
+        timeline.scrollTop = restoreTop(saved, timeline);
         handleTimelineScroll();
       }
     }
@@ -511,6 +589,8 @@ export function useTranscriptViewport({
   }, []);
 
   return {
+    windowController,
+    prepareSearch,
     onHistoryPrepend,
     jumpToLatestVisible,
     jumpToLatest,

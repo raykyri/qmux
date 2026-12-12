@@ -13,4 +13,12 @@ cat > "$scratch/index.html" <<'HTML'
 <script>window.onerror = msg => window.webkit.messageHandlers.result.postMessage("ERROR " + msg)</script>
 <script src="bench.js"></script>
 HTML
-swift scripts/bench-pane-webkit.swift "$scratch/index.html"
+swiftc scripts/bench-pane-webkit.swift -o "$scratch/host"
+if [[ $# -eq 0 ]]; then
+  set -- full:200:text auto:200:text full:1000:text window:1000:text auto:1000:text \
+    full:1000:mixed window:1000:mixed window:5000:text full:5000:text \
+    full:5000:mixed window:5000:mixed window:10000:text
+fi
+for scenario in "$@"; do
+  "$scratch/host" "$scratch/index.html" "$scenario"
+done

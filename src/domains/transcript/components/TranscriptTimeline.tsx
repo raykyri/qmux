@@ -1,3 +1,7 @@
+import { TimelineWindow, type RenderWindow, type WindowController } from "./TimelineWindow";
+import { DisclosureContext } from "../model/disclosures";
+import { ROW_GAP } from "../model/timelineWindow";
+import type { TranscriptScrollPosition } from "../../../lib/transcriptScroll";
 import { Fragment, memo, useEffect, useMemo, useState, createContext, useContext } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { useCommittedCallback } from "../../../hooks/useCommittedCallback";
@@ -74,6 +78,7 @@ type SectionProps = Pick<
     historical?: boolean;
     readerMode: boolean;
     offset: number;
+    window?: RenderWindow;
     sectionLabel?: string;
     showAssistantTimestamps: boolean;
     thinking: boolean;
@@ -90,6 +95,7 @@ const Section = memo(function Section({
   historical = false,
   readerMode,
   offset,
+  window,
   sectionLabel,
   showAssistantTimestamps,
   thinking,
@@ -114,7 +120,7 @@ const Section = memo(function Section({
   const copyAssistant = useCommittedCallback(
     (key: string) => assistantRunCopyText.get(key)?.() ?? "",
   );
-  return items.map((item, localIndex) => {
+  const renderRow = (item: MessageItem, localIndex: number) => {
     const index = offset + localIndex;
     // A continued agent turn — agent text, then a tool-call group, then
     // more agent text — is still the same speaker, so drop the repeated
@@ -204,7 +210,42 @@ const Section = memo(function Section({
         )}
       </Fragment>
     );
-  });
+  };
+  if (!window) return items.map(renderRow);
+  const { layout, disclosures, intervals } = window;
+  const output: React.ReactNode[] = [];
+  const end = offset + items.length;
+  let cursor = offset;
+  const skipTo = (next: number) => {
+    const height = layout.offsets[next] - layout.offsets[cursor];
+    if (height > 0) {
+      output.push(
+        <div
+          key={"gap-" + cursor}
+          className="turn-window-spacer"
+          aria-hidden="true"
+          style={{ height: Math.max(0, height - ROW_GAP) }}
+        />,
+      );
+    }
+    cursor = next;
+  };
+  for (const range of intervals) {
+    if (range.end <= cursor || range.start >= end) continue;
+    skipTo(Math.max(cursor, range.start));
+    for (; cursor < Math.min(range.end, end); cursor++) {
+      const { key, item } = layout.rows[cursor];
+      output.push(
+        <div key={key} className="turn-window-row" data-window-index={cursor}>
+          <DisclosureContext.Provider value={{ store: disclosures, row: key }}>
+            {renderRow(item, cursor - offset)}
+          </DisclosureContext.Provider>
+        </div>,
+      );
+    }
+  }
+  skipTo(end);
+  return output;
 });
 
 // Clock ticks update time labels via context without walking the message list.
@@ -221,37 +262,62 @@ function TimestampClock({ enabled, children }: { enabled: boolean; children: Rea
 
 export function TranscriptTimeline({
   history,
+  controller,
+  saved,
   ...props
-}: Omit<SectionProps, "offset"> & {
+}: Omit<SectionProps, "offset" | "window"> & {
+  controller?: WindowController;
+  saved?: TranscriptScrollPosition;
   history: { snapshotId: string; items: MessageItem[] }[];
 }) {
-  let offset = 0;
+  function sections(window?: RenderWindow) {
+    let offset = 0;
+    return (
+      <>
+        {!props.readerMode &&
+          history.map((section) => {
+            const start = offset;
+            offset += section.items.length;
+            return (
+              <Section
+                {...props}
+                window={window}
+                key={"history:" + section.snapshotId}
+                historical
+                items={section.items}
+                sourceItems={section.items}
+                offset={start}
+                sectionLabel="Previous conversation"
+                stickyUserKey={null}
+                stickyUserStuck={false}
+              />
+            );
+          })}
+        <Section
+          {...props}
+          window={window}
+          key="current"
+          offset={offset}
+          sectionLabel={!props.readerMode && history.length ? "Current conversation" : undefined}
+        />
+      </>
+    );
+  }
   return (
     <TimestampClock enabled={props.showAssistantTimestamps}>
-      {!props.readerMode &&
-        history.map((section) => {
-          const start = offset;
-          offset += section.items.length;
-          return (
-            <Section
-              {...props}
-              key={section.snapshotId}
-              historical
-              items={section.items}
-              sourceItems={section.items}
-              offset={start}
-              sectionLabel="Previous conversation"
-              stickyUserKey={null}
-              stickyUserStuck={false}
-            />
-          );
-        })}
-      <Section
-        {...props}
-        key="current"
-        offset={offset}
-        sectionLabel={!props.readerMode && history.length ? "Current conversation" : undefined}
-      />
+      {controller ? (
+        <TimelineWindow
+          controller={controller}
+          history={history}
+          items={props.items}
+          stickyKey={props.stickyUserKey}
+          saved={saved}
+        >
+          {sections}
+        </TimelineWindow>
+      ) : (
+        sections()
+      )}
     </TimestampClock>
   );
 }
