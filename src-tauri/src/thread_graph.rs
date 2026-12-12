@@ -1845,6 +1845,33 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual pane benchmark, run alone with --ignored --nocapture"]
+    fn bench_panes_graph() {
+        TEST_GRAPH_CACHE_ENABLED.with(|enabled| enabled.set(true));
+        for size in [200, 2000, 10000] {
+            let root = temp_worktree("qmux-bench");
+            let agent = sample_agent(root.display().to_string());
+            let store = ThreadStore::new(root.clone());
+            let turns: Vec<_> = (0..size)
+                .map(|i| sample_turn(&agent.id, &format!("t{i}"), "assistant", i))
+                .collect();
+            let graph = store.replace_agent_branch_turns(&agent, &turns).unwrap();
+            let start = Instant::now();
+            let bytes = serde_json::to_vec(&graph).unwrap().len();
+            let serialization = start.elapsed();
+            let start = Instant::now();
+            for i in size..size + 10 {
+                let turn = sample_turn(&agent.id, &format!("t{i}"), "assistant", i);
+                store.append_turn_node(&agent, &turn).unwrap();
+            }
+            eprintln!("{size} nodes: serialize {bytes} bytes {serialization:?}, mean append {:?}", start.elapsed() / 10);
+            flush_dirty_thread_graphs();
+            fs::remove_dir_all(root).unwrap();
+        }
+        TEST_GRAPH_CACHE_ENABLED.with(|enabled| enabled.set(false));
+    }
+
+    #[test]
     fn conversation_history_captures_cutoff_and_persists_snapshot_reference() {
         let worktree = temp_worktree("qmux-thread-conversation-history");
         let parent = sample_agent(worktree.display().to_string());

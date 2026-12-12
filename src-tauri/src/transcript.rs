@@ -2753,6 +2753,28 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "manual pane benchmark"]
+    fn bench_panes_reader() {
+        use std::time::Instant;
+        let dir = temp_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.jsonl");
+        let line = "{\"message\":\"example\"}\n";
+        fs::write(&path, line.repeat(10000)).unwrap();
+        let mut reader = TranscriptReader::default();
+        let start = Instant::now();
+        let first = reader.poll(&path, 0).unwrap();
+        assert_eq!(complete_lines(&first.data).len(), 10000);
+        let initial = start.elapsed();
+        append_transcript_lines(&path, &[line.trim().into()]).unwrap();
+        let start = Instant::now();
+        let delta = reader.poll(&path, first.consumed_bytes).unwrap();
+        assert_eq!(complete_lines(&delta.data).len(), 1);
+        eprintln!("initial read {initial:?}, delta {:?}", start.elapsed());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn live_reader_detects_equal_length_rewrites_and_rotations() {
         let dir = temp_dir();
         fs::create_dir_all(&dir).unwrap();
