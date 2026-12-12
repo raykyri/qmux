@@ -1,3 +1,4 @@
+import { useTerminalGeometry } from "../domains/terminal/useTerminalGeometry";
 import {
   remoteConnectionLabel,
   remoteConnectionCanRetry,
@@ -21,13 +22,11 @@ import {
   focusNativeTerminal,
   pasteApprovedNativeTerminalText,
   performNativeTerminalAction,
-  setNativeTerminalLayout,
   updateNativeTerminalSettings,
 } from "../lib/api";
 import { TERMINAL_PANE_CLASS } from "../lib/appHelpers";
 import { readClipboardText } from "../lib/clipboard";
 import {
-  nativeTerminalLayoutRect,
   type NativeTerminalRect,
 } from "../lib/nativeTerminalLayout";
 import { inspectPaste } from "../lib/paste";
@@ -143,7 +142,6 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   const terminalInputBlocked = inputBlocked || remoteUnavailable;
   const [expandedRect, setExpandedRect] = useState<NativeTerminalRect | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const lastVisibleRectRef = useRef<NativeTerminalRect | null>(null);
   const activeRef = useRef(active);
   const visibleRef = useRef(visible);
   const inputBlockedRef = useRef(terminalInputBlocked);
@@ -207,13 +205,6 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
   const searchOpenRef = useRef(searchOpen);
   const searchFocusPendingRef = useRef(false);
   const terminalFocusPendingRef = useRef(false);
-  // The last visibility reported to the native surface, and whether the one-frame
-  // reveal hold has already been spent for the current covered→visible transition.
-  // Together these keep the surface's hidden→visible AppKit reveal from beating
-  // WebKit's paint of the opaque expanded-transcript overlay above it — otherwise
-  // the raw terminal flashes for a frame when control-tabbing to a covered pane.
-  const nativeSurfaceVisibleRef = useRef(false);
-  const coveredRevealHeldRef = useRef(false);
   const confirmOpenRef = useRef(confirmOpen);
   searchOpenRef.current = searchOpen;
   const expandButtonVisible = expandable && !expanded && !terminalInputBlocked;
@@ -397,145 +388,12 @@ const TerminalPane = forwardRef<TerminalPaneHandle, TerminalPaneProps>(function 
     setExpandedRect(null);
   }, [expanded]);
 
-  useLayoutEffect(() => {
-    const host = hostRef.current;
-    if (!host) {
-      return;
-    }
-    let frame: number | null = null;
-    let cancelled = false;
-    let sequence = 0;
-    const syncLayout = () => {
-      frame = null;
-      const syncSequence = ++sequence;
-      const measuredRect = host.getBoundingClientRect();
-      const wantSurfaceVisible =
-        visible && measuredRect.width > 0 && measuredRect.height > 0;
-      const rect = nativeTerminalLayoutRect(
-        measuredRect,
-        wantSurfaceVisible,
-        lastVisibleRectRef.current,
-      );
-      if (wantSurfaceVisible) {
-        lastVisibleRectRef.current = rect;
-      }
-      let surfaceVisible = wantSurfaceVisible;
-      // When a pane that is fully covered by the opaque expanded-transcript overlay
-      // becomes visible, its native surface's hidden→visible transition can reach
-      // AppKit before WebKit paints the covering overlay, flashing the raw terminal
-      // for a frame on a control-tab switch. Hold that first reveal one frame so the
-      // overlay paints first; the surface then shows behind it and stays visible, so
-      // collapsing the transcript still reveals the terminal instantly. Only the
-      // hidden→visible transition is held: a surface already visible when the
-      // transcript expands is never hidden (that would SIGWINCH the TUI).
-      if (
-        wantSurfaceVisible &&
-        coveredByOverlay &&
-        !nativeSurfaceVisibleRef.current &&
-        !coveredRevealHeldRef.current
-      ) {
-        // Release the hold only from the rAF callback, never synchronously: a
-        // second layout pass in the same pre-paint commit must keep holding
-        // rather than reveal early (which would defeat the hold and flash again).
-        surfaceVisible = false;
-        if (frame !== null) {
-          cancelAnimationFrame(frame);
-        }
-        frame = requestAnimationFrame(() => {
-          coveredRevealHeldRef.current = true;
-          syncLayout();
-        });
-      } else if (!wantSurfaceVisible) {
-        coveredRevealHeldRef.current = false;
-      }
-      nativeSurfaceVisibleRef.current = surfaceVisible;
-      const ownsKeyboard =
-        surfaceVisible &&
-        active &&
-        !terminalInputBlocked &&
-        !readOnly &&
-        !searchOpen &&
-        !confirmOpen &&
-        !webEditableFocused;
-      const settleSearchFocus = () => {
-        if (!searchOpen || !searchOpenRef.current || !searchFocusPendingRef.current) {
-          return;
-        }
-        searchFocusPendingRef.current = false;
-        focusSearchInput();
-      };
-      const settleTerminalFocus = () => {
-        if (!ownsKeyboard || !terminalFocusPendingRef.current) {
-          return;
-        }
-        terminalFocusPendingRef.current = false;
-        // setNativeTerminalLayout has now re-enabled keyboard input in Swift;
-        // explicitly focus once more so Escape/X always complete the handoff.
-        focus();
-      };
-      // Wait until AppKit has synchronously released the native surface as
-      // first responder. Focusing the DOM input on an unrelated animation
-      // frame can race this bridge call and leave the find field unfocused.
-      void setNativeTerminalLayout({
-        paneId: pane.id,
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-        visible: surfaceVisible,
-        acceptsPointerInput: !terminalInputBlocked && !searchOpen && !confirmOpen,
-        // Unlike ownsKeyboard this ignores transient web focus states: a click
-        // may still claim the keyboard away from a composer, but never into a
-        // pane whose input is blocked by policy (read-only research panes).
-        acceptsKeyboardClaim: !terminalInputBlocked && !readOnly,
-        deferGeometry: expanded ? false : deferGeometryUpdates,
-      }).then(
-        () => {
-          if (cancelled || syncSequence !== sequence) return;
-          if (expanded) setExpandedRect({ left: rect.left, top: rect.top, width: rect.width, height: rect.height });
-          settleSearchFocus();
-          settleTerminalFocus();
-        },
-        settleSearchFocus,
-      );
-    };
-    const scheduleLayout = () => {
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-      }
-      frame = requestAnimationFrame(syncLayout);
-    };
-    const observer = new ResizeObserver(scheduleLayout);
-    observer.observe(host);
-    window.addEventListener("resize", scheduleLayout);
-    // Ownership changes must reach AppKit in the same React layout phase. A
-    // second animation-frame delay leaves a window where a newly focused web
-    // editor can have its first key stolen by the native surface.
-    syncLayout();
-    return () => {
-      cancelled = true;
-      observer.disconnect();
-      window.removeEventListener("resize", scheduleLayout);
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-      }
-    };
-  }, [
-    active,
-    expanded,
-    confirmOpen,
-    coveredByOverlay,
-    deferGeometryUpdates,
-    focus,
-    focusSearchInput,
-    terminalInputBlocked,
-    readOnly,
-    pane.id,
-    searchOpen,
-    style,
-    visible,
-    webEditableFocused,
-  ]);
+  useTerminalGeometry({
+    paneId: pane.id, hostRef, active, visible, expanded, coveredByOverlay, style,
+    terminalInputBlocked, readOnly, searchOpen, confirmOpen, webEditableFocused,
+    deferGeometryUpdates, searchOpenRef, searchFocusPendingRef, terminalFocusPendingRef,
+    focus, focusSearchInput, setExpandedRect,
+  });
 
   const findNext = () => {
     void performNativeTerminalAction(pane.id, "navigate_search:next").catch(() => undefined);

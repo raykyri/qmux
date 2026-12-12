@@ -1,3 +1,4 @@
+import { TerminalAttachments } from "./domains/terminal/terminalAttachment";
 import { TranscriptStore } from "./domains/transcript/model/transcriptStore";
 import { useAgentTurnInfo, type AgentTurnInfo } from "./domains/transcript/useAgentTurnInfo";
 import { useResearchNavigation } from "./domains/research/useResearchNavigation";
@@ -766,12 +767,6 @@ function TerminalSplitResizer({
   );
 }
 
-// Bounded retry for releasing a pane's output backlog (attachPane). A failure would
-// otherwise leave the terminal blank forever, so retry with backoff to ride out a
-// transient race (e.g. the pane not yet visible to the backend) before giving up.
-const ATTACH_MAX_RETRIES = 4;
-const ATTACH_INITIAL_RETRY_MS = 150;
-const ATTACH_MAX_RETRY_MS = 2000;
 const BROWSER_OVERLAY_LEFT_MARGIN = 64;
 const EXPAND_TOGGLE_SHORTCUT_LABEL = "⌘⇧E / Ctrl+Shift+E";
 const LEFT_SIDEBAR_TOGGLE_SHORTCUT_LABEL = "⇧⌘G";
@@ -936,12 +931,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // final focus handoff after that layout commit scoped to the active pane,
   // especially in a split where a sibling surface is also visible.
   const paneChromeFocusFrameRef = useRef<number | null>(null);
-  // Becomes true once the single backend event subscription is live. Until then,
-  // panes that want to attach are parked here so their pre-attach backlog is only
-  // released after the listener can actually deliver it.
-  const eventsReadyRef = useRef(false);
   const [eventsReady, setEventsReady] = useState(false);
-  const pendingAttachRef = useRef<Set<string>>(new Set());
   const panesRef = useRef<PaneInfo[]>([]);
   const agentsRef = useRef<AgentInfo[]>([]);
   const {
@@ -5091,48 +5081,15 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     };
   }, []);
 
-  // Flushes a pane's pre-attach output backlog, retrying on failure. attachPane is
-  // idempotent (a repeat call is a no-op once the pane is already flushed), so retrying
-  // can't double-deliver output. A silently-swallowed failure here used to leave the
-  // terminal blank with no backlog and no recovery; instead we retry with backoff to
-  // ride out a transient race, and surface a persistent failure — but only when the pane
-  // is still open, since a pane that closed in the meantime failing to attach is expected.
-  const attachPaneWithRetry = useCallback((paneId: string) => {
-    const attempt = (remaining: number, delayMs: number) => {
-      void attachPane(paneId).catch((err) => {
-        if (remaining <= 0) {
-          const stillOpen = panesRef.current.some((pane) => pane.id === paneId);
-          console.error(
-            `qmux: failed to attach pane ${paneId}${stillOpen ? "" : " (pane already closed)"}:`,
-            err,
-          );
-          if (stillOpen) {
-            setError("A terminal couldn't finish loading its output — reselect the tab to retry.");
-          }
-          return;
-        }
-        window.setTimeout(
-          () => attempt(remaining - 1, Math.min(delayMs * 2, ATTACH_MAX_RETRY_MS)),
-          delayMs,
-        );
-      });
-    };
-    attempt(ATTACH_MAX_RETRIES, ATTACH_INITIAL_RETRY_MS);
-  }, []);
-
-  // Releases a pane's pre-attach output backlog. While the backend subscription is
-  // still being set up, the request is parked and flushed by handleEventsReady, so
-  // no cold-start output is delivered before a listener exists to receive it.
-  const requestPaneAttach = useCallback(
-    (paneId: string) => {
-      if (eventsReadyRef.current) {
-        attachPaneWithRetry(paneId);
-      } else {
-        pendingAttachRef.current.add(paneId);
-      }
-    },
-    [attachPaneWithRetry],
-  );
+  const [attachments] = useState(() => new TerminalAttachments(attachPane, (id, error) => {
+    if (!panesRef.current.some(pane => pane.id === id)) return;
+    console.error(`qmux: failed to attach pane ${id}`, error);
+    setError("A terminal couldn't finish loading its output — reselect the tab to retry.");
+  }));
+  useEffect(() => {
+    attachments.retain(new Set(panes.map(pane => pane.id)));
+  }, [attachments, panes]);
+  useEffect(() => () => attachments.retain(new Set()), [attachments]);
 
   const hydrateShellAgentJobs = useCallback(async () => {
     // Subscribe first, then hydrate. If a foreground/background transition lands
@@ -5150,15 +5107,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, []);
 
   const handleEventsReady = useCallback(() => {
-    eventsReadyRef.current = true;
     setEventsReady(true);
-    const pending = pendingAttachRef.current;
-    pendingAttachRef.current = new Set();
-    for (const paneId of pending) {
-      attachPaneWithRetry(paneId);
-    }
+    attachments.ready();
     void hydrateShellAgentJobs().catch(() => undefined);
-  }, [attachPaneWithRetry, hydrateShellAgentJobs]);
+  }, [attachments, hydrateShellAgentJobs]);
 
   useEffect(() => {
     normalizeSplits(panes);
@@ -12172,7 +12124,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                 visibleTerminalPaneIdSet.has(pane.id) &&
                 (webEditableFocused || webSelectionActive || webTranscriptFocused)
               }
-              requestAttach={requestPaneAttach}
+              requestAttach={attachments.request}
               onCloseRemote={() => void closePane(pane)}
               onRetryRemote={async () => {
                 try {
