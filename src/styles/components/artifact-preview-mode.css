@@ -3,28 +3,35 @@
   flex-direction: column;
   gap: 14px;
   padding: 16px;
+  font-size: var(--fs-base);
+}
+.confirm-dialog.artifact-preview-mode {
+  width: min(560px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+}
+.artifact-preview-mode h2 {
+  font-size: inherit;
 }
 .artifact-preview-mode p {
   margin: 0;
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: inherit;
   line-height: 1.5;
 }
 .artifact-preview-mode-folder {
   overflow-wrap: anywhere;
   color: var(--text-strong);
 }
-.artifact-preview-mode-option,
-.artifact-preview-mode-actions {
+.artifact-preview-mode-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  overflow-wrap: anywhere;
 }
-.artifact-preview-mode-actions { justify-content: flex-end; }
 .artifact-preview-mode-root {
   display: grid;
   gap: 6px;
   grid-template-columns: minmax(0, 1fr);
 }
-.artifact-preview-mode-option { overflow-wrap: anywhere; }

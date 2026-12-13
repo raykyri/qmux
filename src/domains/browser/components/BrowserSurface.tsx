@@ -50,9 +50,8 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
     useBrowserPopoutResize(props);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
   const [previewInfo, setPreviewInfo] = useState<ArtifactPreviewInfo | null>(null);
-  const [previewModeOpen, setPreviewModeOpen] = useState(false);
-  const bannerTrigger = useRef<HTMLButtonElement>(null);
-  const [suggestStaticSite, setSuggestStaticSite] = useState(false);
+  const [previewEntry, setPreviewEntry] = useState<"toolbar" | "banner" | null>(null);
+  const previewModeOpen = previewEntry !== null;
   const previewOrigin = (() => {
     if (!url) return null;
     try { return new URL(url).origin; } catch { return url; }
@@ -72,8 +71,7 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let sequence = 0;
     setPreviewInfo(null);
-    setSuggestStaticSite(false);
-    setPreviewModeOpen(false);
+    setPreviewEntry(null);
     setPreviewModeBusy(false);
     setPreviewModeError(null);
     if (!sandbox || !previewOrigin || sourceLabel) return;
@@ -109,7 +107,7 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
     try {
       const next = await configureArtifactPreview(source, settings, remember);
       if (!isCurrent()) return;
-      setPreviewModeOpen(false);
+      setPreviewEntry(null);
       addressInputRef.current?.focus();
       onNavigate(next);
     } catch (error) {
@@ -158,10 +156,9 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
             key={previewOrigin ?? undefined}
             info={previewInfo}
             open={previewModeOpen}
-            suggestStaticSite={suggestStaticSite}
-            bannerTrigger={bannerTrigger}
+            suggestStaticSite={previewEntry === "banner"}
             onEscapeHandlerChange={onEscapeHandlerChange}
-            onOpenChange={(open) => { setSuggestStaticSite(false); setPreviewModeOpen(open); }}
+            onOpenChange={(open) => setPreviewEntry(open ? "toolbar" : null)}
             onApply={(settings, remember) => void applyPreviewMode(settings, remember)}
             busy={previewModeBusy}
             error={previewModeError}
@@ -173,11 +170,12 @@ export default function BrowserSurface(props: BrowserSurfaceProps) {
         <div className="browser-preview-blocked" role="status">
           <TriangleAlert size={17} aria-hidden="true" />
           <BlockedPreviewMessage info={previewInfo} />
-          <Button ref={bannerTrigger} size="sm" aria-haspopup="dialog" aria-expanded={suggestStaticSite && previewModeOpen}
-            onClick={() => {
-              const next = !(suggestStaticSite && previewModeOpen);
-              setSuggestStaticSite(next);
-              setPreviewModeOpen(next);
+          <Button size="sm" aria-haspopup="dialog" aria-expanded={previewEntry === "banner"}
+            onClick={(event) => {
+              // WebKit doesn't always focus clicked buttons. Give DialogRoot
+              // the correct return target before it makes the app inert.
+              event.currentTarget.focus();
+              setPreviewEntry("banner");
             }}>View as site...</Button>
         </div>}
       <BrowserContent

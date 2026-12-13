@@ -256,6 +256,13 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
     ["assets/", "site/", "ui/", "project"]);
   assert.equal(banner.querySelector("code"), null);
   await act(() => action.click());
+  const modal = document.querySelector('[role="dialog"][aria-modal="true"]')!;
+  assert.equal(modal.querySelector("input[type=radio]"), null);
+  assert.equal(document.activeElement, modal.querySelector("select"));
+  await act(() => [...modal.querySelectorAll("button")].find(button => button.textContent === "Cancel")!.click());
+  assert.equal(document.activeElement, action);
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+  await act(() => action.click());
   assert.equal(document.querySelector<HTMLSelectElement>('[role="dialog"] select')!.value, "/project");
   assert.equal(document.querySelector('[role="dialog"]')!.textContent!.includes("WebSockets"), false);
   assert.equal(applying, false);

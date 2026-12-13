@@ -65,15 +65,26 @@ test("single file can opt out of remembering and keeps its network choice", asyn
   assert.deepEqual(applied, { settings: { staticSite: false, allowJson: false, allowNetwork: true }, remember: false });
 });
 
-test("Escape dismisses and restores focus; blocked-asset entry preselects View as site", async () => {
+test("the banner opens a site-only modal that traps Tab and dismisses on Escape", async () => {
   await act(() => root.render(h(Harness, { suggest: true })));
-  assert.equal(document.querySelector<HTMLInputElement>('input[value="site"]')!.checked, true);
-  await act(async () => {
-    window.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    await new Promise(resolve => setTimeout(resolve, 10));
+  const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')!;
+  assert.equal(dialog.querySelector("h2")?.textContent, "View as site");
+  assert.equal(dialog.querySelector("input[type=radio]"), null);
+  assert.equal(dialog.querySelector('[id$="-network"]'), null);
+  assert.equal(container.querySelector("button")!.getAttribute("aria-expanded"), "false");
+  const remember = dialog.querySelector('[id$="-remember"]')!;
+  assert.equal(document.activeElement, remember);
+  const apply = [...dialog.querySelectorAll("button")].at(-1)!;
+  await act(() => {
+    apply.focus();
+    apply.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+  });
+  assert.equal(document.activeElement, remember);
+  await act(() => {
+    remember.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   });
   assert.equal(document.querySelector('[role="dialog"]'), null);
-  assert.equal(document.activeElement, container.querySelector("button"));
+  assert.equal(applied, null);
 });
 
 test("applying disables all permission changes and submission", async () => {
@@ -99,7 +110,8 @@ test("app-level Escape dismisses only the mode popover and unregisters its handl
 });
 
 test("Tab at the end dismisses the popover and restores the trigger", async () => {
-  await act(() => root.render(h(Harness, { suggest: true })));
+  await act(() => root.render(h(Harness)));
+  await click(container.querySelector("button")!);
   const apply = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Apply & reload")!;
   await act(() => {
     apply.focus();
