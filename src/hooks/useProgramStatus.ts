@@ -83,5 +83,19 @@ export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
       return { ...current, [paneId]: { ...pane, dismissed: true } };
     });
   }, []);
-  return { recordsByPane, onProgramStatus, dismissProgramStatus };
+  // Long-lived native focus listeners must read the latest reports. Dismiss
+  // only the root badge, leaving program details and queue blocking intact.
+  const dismissDonePrograms = useCallback((paneIds: string[]) => {
+    setRecords((current) => {
+      let next = current;
+      for (const id of paneIds) {
+        const pane = current[id];
+        if (!pane || pane.dismissed || !pane.records.some((r) => !r.id && r.state === "done")) continue;
+        if (next === current) next = { ...current };
+        next[id] = { ...pane, dismissed: true };
+      }
+      return next;
+    });
+  }, []);
+  return { recordsByPane, onProgramStatus, dismissProgramStatus, dismissDonePrograms };
 }

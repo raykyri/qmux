@@ -1015,7 +1015,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const paneContextMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const [panes, setPanes] = useState<PaneInfo[]>([]);
-  const { recordsByPane, onProgramStatus, dismissProgramStatus } = useProgramStatus(panes, eventsReady);
+  const { recordsByPane, onProgramStatus, dismissProgramStatus, dismissDonePrograms } =
+    useProgramStatus(panes, eventsReady);
   const rootProgramStatus = (paneId: string) => tabProgramStatus(recordsByPane[paneId]);
   const applyRecoveredDismissals = useCallback((paneList: PaneInfo[]) => {
     const dismissed = dismissedRecoveredPaneIdsRef.current;
@@ -3364,7 +3365,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       () => undefined,
     );
   }, [browserCapturesStage, activeBrowserOverlay?.open]);
+  const nativeKeyboardOwnerRef = useRef(desiredNativeKeyboardOwner);
   useLayoutEffect(() => {
+    nativeKeyboardOwnerRef.current = desiredNativeKeyboardOwner;
     if (!IS_MAC) {
       return;
     }
@@ -4092,17 +4095,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
   }
 
-  function acknowledgePaneIfDone(
-    paneId: string | null,
-    checkBackend = false,
-    // True for user-driven activation (tab click, keyboard cycle, menu-bar
-    // select, terminal pointer-down). Native Ghostty owns first responder then,
-    // so document.hasFocus() is false even though the user just chose this pane.
-    intentional = false,
-  ) {
-    if (!paneId) {
-      return;
-    }
+  function paneHasAttention(paneId: string, intentional: boolean) {
     const attentionBase = {
       activeSurface: activeSurfaceRef.current,
       activePaneId: activePaneIdRef.current,
@@ -4114,12 +4107,25 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // inside the focused qmux window. document.hasFocus() alone misses the
     // latter, which is exactly how keyboard tab switches arrive.
     const appFocused = document.hasFocus() || nativeWindowFocusedRef.current;
-    const allowed = intentional
+    return intentional
       ? terminalPaneWasIntentionallyActivated(attentionBase)
       : terminalPaneHasUserAttention({ ...attentionBase, appFocused });
-    if (!allowed) {
+  }
+
+  function acknowledgePaneIfDone(
+    paneId: string | null,
+    checkBackend = false,
+    // True for user-driven activation (tab click, keyboard cycle, menu-bar
+    // select, terminal pointer-down). Native Ghostty owns first responder then,
+    // so document.hasFocus() is false even though the user just chose this pane.
+    intentional = false,
+  ) {
+    if (!paneId || !paneHasAttention(paneId, intentional)) {
       return;
     }
+    // Program reports take precedence over agent state, even on shell-only
+    // tabs. Local dismissal must not be throttled with backend probes.
+    dismissDonePrograms(paneIdsForSplitStatusGroup(paneId));
     if (checkBackend) {
       const now = performance.now();
       const lastProbeAt = terminalAttentionProbeAtRef.current.get(paneId);
@@ -4742,6 +4748,16 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     acknowledgePaneIfDone(activePaneId);
   }, [activePaneId, activeSurface, agents, paneSplits]);
 
+  // Program reports arrive independently of agent events. A late Done on
+  // the visible split needs no additional backend acknowledgement.
+  useEffect(() => {
+    if (!activePaneId || !paneHasAttention(activePaneId, false)) return;
+    const ids = paneIdsForSplitStatusGroup(activePaneId);
+    if (ids.some((id) => rootProgramStatus(id)?.state === "done")) {
+      dismissDonePrograms(ids);
+    }
+  }, [activePaneId, activeSurface, paneSplits, recordsByPane, dismissDonePrograms]);
+
   // Selecting a pane clears its one-time "Restored" badge automatically — the same
   // dismiss-on-select behavior as a done agent's review status — so it's never a
   // manual click. Guarded so it only fires for a pane that still carries the badge.
@@ -4838,6 +4854,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     void appWindow
       .onFocusChanged(({ payload: focused }) => {
+        // Record activation before checking attention. The keyboard listener
+        // can run later, and Ghostty may keep document.hasFocus() false.
+        nativeWindowFocusedRef.current = focused;
         if (focused) {
           handleFocus();
           // Tauri can report native focus just before WebKit updates
@@ -8155,8 +8174,29 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           isWebKeyboardTarget(target) &&
           !target.matches(":disabled"),
       );
+    // Ghostty can own first responder while WKWebView retains its last
+    // textarea. Either native activation or DOM focus can arrive first, and
+    // WebKit can replay focusin after both. Guard only the activation frame.
+    let returningTerminal: string | null = null;
+    const discardRestoredComposer = () => {
+      const active = document.activeElement;
+      if (
+        returningTerminal !== null &&
+        returningTerminal === activePaneIdRef.current &&
+        active instanceof HTMLElement &&
+        active.matches(".native-input-composer textarea")
+      ) {
+        active.blur();
+        return true;
+      }
+      return false;
+    };
     const sample = () => {
       frame = null;
+      if (nativeWindowFocusedRef.current) {
+        discardRestoredComposer();
+        returningTerminal = null;
+      }
       const editable = document.hasFocus() && isWebKeyboardTarget(document.activeElement);
       webEditableFocusedRef.current = editable;
       setWebEditableFocused(editable);
@@ -8167,7 +8207,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
     };
     const handleFocusIn = (event: FocusEvent) => {
-      const editable = document.hasFocus() && isWebKeyboardTarget(event.target);
+      const editable =
+        !discardRestoredComposer() && document.hasFocus() && isWebKeyboardTarget(event.target);
       if (editable && event.target instanceof HTMLElement) {
         lastFocusedWebEditableRef.current = event.target;
       }
@@ -8175,6 +8216,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       setWebEditableFocused(editable);
     };
     const restoreWindowEditable = (returningToApp: boolean) => {
+      discardRestoredComposer();
       const active =
         document.activeElement instanceof HTMLElement &&
         isWebKeyboardTarget(document.activeElement)
@@ -8265,6 +8307,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     // Also stamps the input-vs-window-focus ordering used to tell user-driven
     // focus from WebKit's own restoration churn (see the refs' declaration).
     const noteUserIntent = () => {
+      returningTerminal = null;
       lastUserInputSeqRef.current = ++focusOrderSeqRef.current;
       schedule();
     };
@@ -8306,8 +8349,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     const appWindow = getCurrentWindow();
     void appWindow
       .onFocusChanged(({ payload: focused }) => {
-        nativeWindowFocusedRef.current = focused;
         if (!focused) {
+          returningTerminal = webEditableFocusedRef.current ? null : nativeKeyboardOwnerRef.current;
           appBlurWebEditableRef.current = webEditableFocusedRef.current
             ? lastFocusedWebEditableRef.current
             : null;
