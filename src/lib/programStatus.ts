@@ -1,4 +1,5 @@
-import type { AgentInfo, ProgramStatusRecord } from "../types";
+import type { AgentInfo, ProgramStatusRecord, ProgramStatusSnapshot } from "../types";
+import { agentTabStatusPill } from "./composerActions";
 
 export function programActivity(record: ProgramStatusRecord): AgentInfo["status"] {
   switch (record.state) {
@@ -27,23 +28,24 @@ export function programStatusDetail(record: ProgramStatusRecord): string {
     .filter(Boolean).join(" · ").replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/gu, "");
 }
 
-export interface PaneProgramStatus {
-  records: ProgramStatusRecord[];
-  dismissed?: ProgramStatusRecord;
+export interface PaneProgramStatus extends ProgramStatusSnapshot {
+  dismissed?: boolean;
 }
 
 export function updateProgramStatus(
   previous: PaneProgramStatus | undefined,
-  records: ProgramStatusRecord[],
+  snapshot: ProgramStatusSnapshot,
 ): PaneProgramStatus {
-  // A child update refreshes the entire pane. Keep dismissal only while
-  // the root report is unchanged.
-  const dismissed = previous?.dismissed;
-  const root = records.find((record) => !record.id);
-  if (dismissed && root && JSON.stringify(dismissed) === JSON.stringify(root)) {
-    return { records, dismissed: root };
+  // A child update refreshes the entire pane. Only a new root revision
+  // should bring back a dismissed badge, even if the text is identical.
+  if (
+    previous?.dismissed &&
+    previous.rootRevision === snapshot.rootRevision &&
+    snapshot.records.some((record) => !record.id)
+  ) {
+    return { ...snapshot, dismissed: true };
   }
-  return { records };
+  return snapshot;
 }
 
 export function tabProgramStatus(pane?: PaneProgramStatus): ProgramStatusRecord | undefined {
@@ -51,6 +53,12 @@ export function tabProgramStatus(pane?: PaneProgramStatus): ProgramStatusRecord 
   return pane?.dismissed ? { id: "", state: "idle" } : pane?.records.find((record) => !record.id);
 }
 
-export function programStatusPill(record: ProgramStatusRecord): string | null {
-  return record.state === "idle" ? null : programStatusLabel(record);
+export function programStatusPill(
+  record: ProgramStatusRecord,
+  queueCount = 0,
+  waitsOnOtherPane = false,
+): string | null {
+  return record.state === "idle"
+    ? agentTabStatusPill("idle", queueCount, waitsOnOtherPane)
+    : programStatusLabel(record);
 }

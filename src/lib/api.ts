@@ -42,7 +42,7 @@ import type {
   MoveQueuedAgentTurnResult,
   PaneActivity,
   PaneInfo,
-  ProgramStatusRecord,
+  ProgramStatusSnapshot,
   PaneSplitInfo,
   QmuxEvent,
   PromptLibrary,
@@ -81,7 +81,7 @@ export function getPaneProgramResume(paneId: string) {
 }
 
 export function getPaneProgramStatus(paneId: string) {
-  return invoke<ProgramStatusRecord[]>("pane_program_status", { paneId });
+  return invoke<ProgramStatusSnapshot>("pane_program_status", { paneId });
 }
 
 export function getRuntimeConfig() {

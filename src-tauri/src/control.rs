@@ -151,7 +151,10 @@ fn dispatch(
         "pane.programStatus" => {
             let args: IdArgs = parse(arguments, operation)?;
             ensure_pane_read(state, context, &args.id)?;
-            let records = state.program_status_records(&args.id).map_err(internal)?;
+            let records = state
+                .program_status_snapshot(&args.id)
+                .map_err(internal)?
+                .records;
             Ok(json!({ "paneId": args.id, "records": records }))
         }
         "pane.programResumeRecords" => {
@@ -429,8 +432,8 @@ fn pane_get_by_id(state: &AppState, context: &ControlContext, pane_id: &str) -> 
 pub(crate) fn pane_program_status(
     state: tauri::State<'_, AppState>,
     pane_id: String,
-) -> Result<Vec<crate::pty::program_protocol::StatusRecord>, String> {
-    state.program_status_records(&pane_id)
+) -> Result<crate::pty::program_protocol::StatusSnapshot, String> {
+    state.program_status_snapshot(&pane_id)
 }
 
 fn pane_read(state: &AppState, context: &ControlContext, arguments: Value) -> ControlResult {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPaneProgramStatus } from "../lib/api";
 import { updateProgramStatus, type PaneProgramStatus } from "../lib/programStatus";
-import type { PaneInfo, ProgramStatusRecord } from "../types";
+import type { PaneInfo, ProgramStatusRecord, ProgramStatusSnapshot } from "../types";
 
 interface StatusRead {
   dirty: boolean;
@@ -11,9 +11,11 @@ interface StatusRead {
 export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
   const [recordsByPane, setRecords] = useState<Record<string, PaneProgramStatus>>({});
   const reads = useRef(new Map<string, StatusRead>());
-  const adopt = useCallback((paneId: string, records: ProgramStatusRecord[]) => {
+  const adopt = useCallback((paneId: string, snapshot: ProgramStatusSnapshot | null) => {
     setRecords((current) => {
-      if (records.length) return { ...current, [paneId]: updateProgramStatus(current[paneId], records) };
+      if (snapshot?.records.length) {
+        return { ...current, [paneId]: updateProgramStatus(current[paneId], snapshot) };
+      }
       if (!current[paneId]) return current;
       const next = { ...current };
       delete next[paneId];
@@ -29,14 +31,31 @@ export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
     read.dirty = true;
     if (read.pending) return;
     read.pending = true;
+    let retries = 0;
     try {
       while (read.dirty && reads.current.get(paneId) === read) {
         read.dirty = false;
-        const records = await getPaneProgramStatus(paneId);
-        if (!read.dirty && reads.current.get(paneId) === read) adopt(paneId, records);
+        let snapshot: ProgramStatusSnapshot;
+        try {
+          snapshot = await getPaneProgramStatus(paneId);
+        } catch {
+          if (reads.current.get(paneId) !== read) return;
+          // A newer event already requested a fresh snapshot. Never lose
+          // that request just because the superseded read failed.
+          if (read.dirty) continue;
+          if (retries >= 3) {
+            reads.current.delete(paneId);
+            return;
+          }
+          read.dirty = true;
+          const delay = 100 * 2 ** retries;
+          retries += 1;
+          await new Promise((resolve) => setTimeout(resolve, delay));
+          continue;
+        }
+        retries = 0;
+        if (!read.dirty && reads.current.get(paneId) === read) adopt(paneId, snapshot);
       }
-    } catch {
-      if (reads.current.get(paneId) === read) reads.current.delete(paneId);
     } finally {
       read.pending = false;
     }
@@ -45,7 +64,7 @@ export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
   const onProgramStatus = useCallback((paneId: string, removed = false) => {
     if (removed) {
       reads.current.delete(paneId);
-      adopt(paneId, []);
+      adopt(paneId, null);
     } else {
       void refresh(paneId);
     }
@@ -61,7 +80,7 @@ export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
     setRecords((current) => {
       const pane = current[paneId];
       if (!pane?.records.includes(report) || report.id) return current;
-      return { ...current, [paneId]: { ...pane, dismissed: report } };
+      return { ...current, [paneId]: { ...pane, dismissed: true } };
     });
   }, []);
   return { recordsByPane, onProgramStatus, dismissProgramStatus };

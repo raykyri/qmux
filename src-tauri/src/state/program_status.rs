@@ -1,7 +1,7 @@
 //! Live program activity belongs to a local PTY generation. Keep queue claims
 //! and the root blocked check under the same model lock.
 use super::*;
-use crate::pty::program_protocol::{StatusAction, StatusRecord, StatusStore};
+use crate::pty::program_protocol::{StatusAction, StatusSnapshot, StatusStore};
 
 #[derive(Default)]
 pub(super) struct PaneProgramStatus {
@@ -111,7 +111,7 @@ impl AppState {
         true
     }
 
-    pub(crate) fn program_status_records(&self, id: &str) -> Result<Vec<StatusRecord>, String> {
+    pub(crate) fn program_status_snapshot(&self, id: &str) -> Result<StatusSnapshot, String> {
         let model = self
             .inner
             .model
@@ -120,7 +120,7 @@ impl AppState {
         Ok(model
             .program_status
             .get(id)
-            .map(|status| status.store.records())
+            .map(|status| status.store.snapshot())
             .unwrap_or_default())
     }
 }

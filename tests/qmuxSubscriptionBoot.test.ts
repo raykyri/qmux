@@ -71,6 +71,7 @@ function install(override: (command: string, args: any) => any = () => undefined
       case "list_agents": return [agent("idle")];
       case "list_groups": return [{ id: "g", name: "Group", scope: "terminal", cwd: "/tmp", collapsed: false }];
       case "active_tab_get": return "b";
+      case "pane_program_status": return { records: [], rootRevision: 0 };
       case "pane_splits_get": return [split];
       case "pane_splits_set": return args.splits;
       case "list_research_folders": return { folders: [], membership: {}, starred: [], collapsed: [] };

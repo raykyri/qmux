@@ -2412,7 +2412,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
   function paneTabStatusLabel(pane: PaneInfo, agent: AgentInfo | undefined): string | null {
     const root = rootProgramStatus(pane.id);
-    if (root) return programStatusPill(root);
+    if (root) {
+      return programStatusPill(root, queuedTurnsForAgent(agent).length, paneWaitsOnOtherPane(agent));
+    }
     if (agent) {
       return agentTabStatusPill(
         agent.status,

@@ -74,7 +74,7 @@ export function PaneTabRow({
   } = actions;
   const paneAgent = agentByPaneId.get(pane.id);
   const displayStatus = rootStatus ? programActivity(rootStatus) : paneAgent?.status;
-  const dismissProgram = allowDrag && rootStatus && paneStatus
+  const dismissProgram = allowDrag && rootStatus && rootStatus.state !== "idle" && paneStatus
     ? () => dismissProgramStatus(pane.id, rootStatus)
     : undefined;
   const clearIndicator = dismissProgram ?? (
@@ -94,7 +94,7 @@ export function PaneTabRow({
   const showBrowserBadge = !showRestoredBadge && browserOpen;
   const paneStatusQueueClass =
     paneAgent &&
-    !rootStatus && (displayStatus === "running" || displayStatus === "idle") &&
+    ((!rootStatus && displayStatus === "running") || displayStatus === "idle") &&
     hasQueuedTurns
       ? paneTopQueueWaitsOnOtherPane
         ? " pane-tab-status-waiting"

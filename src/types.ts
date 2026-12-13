@@ -267,6 +267,11 @@ export interface GroupInfo {
   agents: string[];
 }
 
+export interface ProgramStatusSnapshot {
+  rootRevision: number;
+  records: ProgramStatusRecord[];
+}
+
 export interface ProgramStatusRecord {
   id: string;
   state: "idle" | "working" | "done" | "blocked" | "error";

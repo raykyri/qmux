@@ -5,6 +5,7 @@ use base64::{
 };
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(super) const STATUS_REPLY: &[u8] =
     b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
@@ -27,8 +28,19 @@ pub(crate) enum StatusAction {
     Reset,
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StatusSnapshot {
+    pub(crate) records: Vec<StatusRecord>,
+    pub(crate) root_revision: u64,
+}
+
+// Unique across replacement PTYs, even when they reuse the same pane ID.
+static NEXT_ROOT_REVISION: AtomicU64 = AtomicU64::new(1);
+
 #[derive(Default)]
 pub(crate) struct StatusStore {
+    root_revision: u64,
     // Oldest first. Replacing a record always moves it to the tail.
     entries: Vec<StatusRecord>,
 }
@@ -38,6 +50,13 @@ impl StatusStore {
         let before = self.entries.len();
         match action {
             StatusAction::Set(record) => {
+                // Readers may see only the final state of a burst. A clear or
+                // transition followed by an identical prompt is a new request.
+                if record.id.is_empty()
+                    && self.entries.iter().find(|r| r.id.is_empty()) != Some(&record)
+                {
+                    self.root_revision = NEXT_ROOT_REVISION.fetch_add(1, Ordering::Relaxed);
+                }
                 self.entries.retain(|r| r.id != record.id);
                 if self.entries.len() == 256 {
                     self.entries.remove(0);
@@ -65,6 +84,13 @@ impl StatusStore {
         self.entries
             .iter()
             .any(|r| r.id.is_empty() && r.state == "blocked")
+    }
+
+    pub(crate) fn snapshot(&self) -> StatusSnapshot {
+        StatusSnapshot {
+            records: self.records(),
+            root_revision: self.root_revision,
+        }
     }
 
     pub(crate) fn records(&self) -> Vec<StatusRecord> {
@@ -339,6 +365,29 @@ impl Framer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_revision_tracks_transitions_even_between_snapshots() {
+        let mut store = StatusStore::default();
+        let permission = || parse_status(b"state=blocked:kind=permission").unwrap();
+        store.apply(permission());
+        let first = store.snapshot().root_revision;
+        store.apply(parse_status(b"id=child:state=working").unwrap());
+        store.apply(permission());
+        assert_eq!(store.snapshot().root_revision, first);
+
+        store.apply(parse_status(b"state=working").unwrap());
+        store.apply(permission());
+        let second = store.snapshot().root_revision;
+        assert_ne!(second, first);
+        store.apply(StatusAction::Clear(String::new()));
+        store.apply(permission());
+        assert_ne!(store.snapshot().root_revision, second);
+
+        let mut replacement = StatusStore::default();
+        replacement.apply(permission());
+        assert_ne!(replacement.snapshot().root_revision, first);
+    }
 
     #[test]
     fn split_frames_preserve_renderer_bytes_and_opaque_strings() {
