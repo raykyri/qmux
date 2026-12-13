@@ -59,7 +59,7 @@ import {
 import { resumeDecisionLabel, type ProgramResumeSnapshot } from "./lib/programResume";
 import { useAdapterReadiness } from "./hooks/useAdapterReadiness";
 import { useProgramStatus } from "./hooks/useProgramStatus";
-import { programActivity, programStatusDetail, programStatusLabel } from "./lib/programStatus";
+import { programActivity, programStatusDetail, programStatusLabel, programStatusPill, tabProgramStatus } from "./lib/programStatus";
 import {
   canExpandNativeTerminal,
   nativeTerminalBackstopRect,
@@ -1015,8 +1015,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const paneContextMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
   const [panes, setPanes] = useState<PaneInfo[]>([]);
-  const { recordsByPane, onProgramStatus } = useProgramStatus(panes, eventsReady);
-  const rootProgramStatus = (paneId: string) => recordsByPane[paneId]?.find((record) => !record.id);
+  const { recordsByPane, onProgramStatus, dismissProgramStatus } = useProgramStatus(panes, eventsReady);
+  const rootProgramStatus = (paneId: string) => tabProgramStatus(recordsByPane[paneId]);
   const applyRecoveredDismissals = useCallback((paneList: PaneInfo[]) => {
     const dismissed = dismissedRecoveredPaneIdsRef.current;
     if (dismissed.size === 0) {
@@ -2412,7 +2412,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
   function paneTabStatusLabel(pane: PaneInfo, agent: AgentInfo | undefined): string | null {
     const root = rootProgramStatus(pane.id);
-    if (root) return programStatusLabel(root);
+    if (root) return programStatusPill(root);
     if (agent) {
       return agentTabStatusPill(
         agent.status,
@@ -9482,7 +9482,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }
 
   const paneTabActions = {
-    acknowledgeAgentStatus, clearAgentWorkingIndicator, handlePaneTabPointerDown,
+    acknowledgeAgentStatus, clearAgentWorkingIndicator, dismissProgramStatus, handlePaneTabPointerDown,
     handlePaneTabPointerMove, handlePaneTabPointerUp, handlePaneTabPointerCancel,
     handlePaneTabClick, handlePaneTabDoubleClick, openPaneContextMenu, requestClosePane,
     handlePaneTabClosePointerDown, handlePaneTabCloseClick,
@@ -10961,7 +10961,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           onContextMenu={(event) => event.preventDefault()}
         >
           <dl className="pane-context-details">
-            {(recordsByPane[contextMenuPane.id] ?? []).map((record) => (
+            {(recordsByPane[contextMenuPane.id]?.records ?? []).map((record) => (
               <div key={record.id} className={`pane-context-status-row status-${agentStatusTone(programActivity(record))}`}>
                 <dt>{record.id || record.app || "Program"}</dt>
                 <dd>{programStatusDetail(record)}</dd>

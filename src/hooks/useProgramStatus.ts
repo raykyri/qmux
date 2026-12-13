@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPaneProgramStatus } from "../lib/api";
+import { updateProgramStatus, type PaneProgramStatus } from "../lib/programStatus";
 import type { PaneInfo, ProgramStatusRecord } from "../types";
 
 interface StatusRead {
@@ -8,11 +9,11 @@ interface StatusRead {
 }
 
 export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
-  const [recordsByPane, setRecords] = useState<Record<string, ProgramStatusRecord[]>>({});
+  const [recordsByPane, setRecords] = useState<Record<string, PaneProgramStatus>>({});
   const reads = useRef(new Map<string, StatusRead>());
   const adopt = useCallback((paneId: string, records: ProgramStatusRecord[]) => {
     setRecords((current) => {
-      if (records.length) return { ...current, [paneId]: records };
+      if (records.length) return { ...current, [paneId]: updateProgramStatus(current[paneId], records) };
       if (!current[paneId]) return current;
       const next = { ...current };
       delete next[paneId];
@@ -56,5 +57,12 @@ export function useProgramStatus(panes: PaneInfo[], eventsReady: boolean) {
       if (!reads.current.has(pane.id)) void refresh(pane.id);
     }
   }, [panes, eventsReady, refresh]);
-  return { recordsByPane, onProgramStatus };
+  const dismissProgramStatus = useCallback((paneId: string, report: ProgramStatusRecord) => {
+    setRecords((current) => {
+      const pane = current[paneId];
+      if (!pane?.records.includes(report) || report.id) return current;
+      return { ...current, [paneId]: { ...pane, dismissed: report } };
+    });
+  }, []);
+  return { recordsByPane, onProgramStatus, dismissProgramStatus };
 }

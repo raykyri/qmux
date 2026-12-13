@@ -1,3 +1,4 @@
+import { Button } from "../../../components/ui";
 import { programActivity } from "../../../lib/programStatus";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { FolderGit2, PictureInPicture2, X } from "lucide-react";
@@ -16,6 +17,7 @@ import type { AgentInfo, GroupInfo, PaneInfo, PaneSplitInfo, ProgramStatusRecord
 
 type PaneTabActions = {
   acknowledgeAgentStatus: (agentId: string, includeFailed?: boolean) => Promise<void>;
+  dismissProgramStatus: (paneId: string, report: ProgramStatusRecord) => void;
   clearAgentWorkingIndicator: (agentId: string) => Promise<void>;
   handlePaneTabPointerDown: (event: ReactPointerEvent<HTMLDivElement>, paneId: string) => void;
   handlePaneTabPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -65,15 +67,28 @@ export function PaneTabRow({
 }: PaneTabRowProps) {
   const groupId = paneGroup.id;
   const {
-    acknowledgeAgentStatus, clearAgentWorkingIndicator, handlePaneTabPointerDown,
+    acknowledgeAgentStatus, clearAgentWorkingIndicator, dismissProgramStatus, handlePaneTabPointerDown,
     handlePaneTabPointerMove, handlePaneTabPointerUp, handlePaneTabPointerCancel,
     handlePaneTabClick, handlePaneTabDoubleClick, openPaneContextMenu, requestClosePane,
     handlePaneTabClosePointerDown, handlePaneTabCloseClick,
   } = actions;
   const paneAgent = agentByPaneId.get(pane.id);
   const displayStatus = rootStatus ? programActivity(rootStatus) : paneAgent?.status;
-  const canClearWorkingStatus =
-    allowDrag && !rootStatus && (paneAgent?.status === "running" || paneAgent?.status === "starting");
+  const dismissProgram = allowDrag && rootStatus && paneStatus
+    ? () => dismissProgramStatus(pane.id, rootStatus)
+    : undefined;
+  const clearIndicator = dismissProgram ?? (
+    allowDrag && !rootStatus && (paneAgent?.status === "running" || paneAgent?.status === "starting")
+      ? () => void clearAgentWorkingIndicator(paneAgent.id)
+      : undefined
+  );
+  const dismissBadge = dismissProgram ?? (
+    !rootStatus && paneAgent?.status === "failed"
+      ? () => void acknowledgeAgentStatus(paneAgent.id, true)
+      : undefined
+  );
+  const dismissLabel = dismissProgram ? `Dismiss ${paneStatus}` : "Dismiss failed status";
+  const clearLabel = dismissProgram ? dismissLabel : "Clear working status";
   const paneDotClass = agentTabStatusDotClass(displayStatus, paneTopQueueWaitsOnOtherPane);
   const showRestoredBadge = pane.recovered && !pane.remoteSession;
   const showBrowserBadge = !showRestoredBadge && browserOpen;
@@ -161,7 +176,7 @@ export function PaneTabRow({
     isSplitFirst ? "is-split-first" : "",
     isSplitLast ? "is-split-last" : "",
     paneAgent?.id === waitTargetHoverAgentId ? "is-wait-target-preview" : "",
-    canClearWorkingStatus ? "has-clearable-status" : "",
+    clearIndicator ? "has-clearable-status" : "",
     isDraggingRow ? "is-dragging" : "",
     dropGap === index ? "is-drop-before" : "",
     dropGap === groupPanes.length && index === groupPanes.length - 1 ? "is-drop-after" : "",
@@ -205,7 +220,7 @@ export function PaneTabRow({
         }
       >
         <span
-          className={`${paneDotClass}${canClearWorkingStatus ? " is-clearable-placeholder" : ""}`}
+          className={`${paneDotClass}${clearIndicator ? " is-clearable-placeholder" : ""}`}
           aria-hidden="true"
         />
         <span className="pane-tab-content">
@@ -248,22 +263,25 @@ export function PaneTabRow({
               </small>
             ) : null}
             {paneStatus ? (
-              !rootStatus && paneAgent?.status === "failed" ? (
+              dismissBadge ? (
                 <small
                   className="pane-tab-status pane-tab-status-clickable"
                   role="button"
                   tabIndex={0}
-                  title="Dismiss failed status"
-                  aria-label="Dismiss failed status"
+                  title={dismissLabel}
+                  aria-label={dismissLabel}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.stopPropagation();
-                    void acknowledgeAgentStatus(paneAgent.id, true);
+                    dismissBadge();
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
                       event.stopPropagation();
-                      void acknowledgeAgentStatus(paneAgent.id, true);
+                      event.currentTarget.closest("button")?.focus();
+                      dismissBadge();
                     }
                   }}
                 >
@@ -278,12 +296,11 @@ export function PaneTabRow({
           </span>
         ) : null}
       </button>
-      {canClearWorkingStatus && paneAgent ? (
-        <button
-          type="button"
-          className="control-button pane-tab-clear-status pane-tab-dot-button"
-          aria-label={`Clear working status for ${paneDisplayTitle}`}
-          title="Clear working status"
+      {clearIndicator ? (
+        <Button
+          className="pane-tab-clear-status pane-tab-dot-button"
+          aria-label={`${clearLabel} for ${paneDisplayTitle}`}
+          title={clearLabel}
           onPointerDown={(event) => {
             event.stopPropagation();
           }}
@@ -292,14 +309,17 @@ export function PaneTabRow({
           }}
           onClick={(event) => {
             event.stopPropagation();
-            void clearAgentWorkingIndicator(paneAgent.id);
+            if (event.detail === 0) {
+              event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".pane-tab")?.focus();
+            }
+            clearIndicator();
           }}
         >
           <span
             className={paneDotClass}
             aria-hidden="true"
           />
-        </button>
+        </Button>
       ) : null}
       <a
         className="pane-tab-close"
