@@ -11,6 +11,7 @@ const SUCCESS_SOUND_BYTES: &[u8] = include_bytes!("../../src/assets/sounds/compl
 const CONFIRMATION_SOUND_BYTES: &[u8] =
     include_bytes!("../../src/assets/sounds/completion/confirmation.mp3");
 const CHIME_SOUND_BYTES: &[u8] = include_bytes!("../../src/assets/sounds/completion/chime.wav");
+const BOOP_SOUND_BYTES: &[u8] = include_bytes!("../../src/assets/sounds/completion/boop.caf");
 const NOKIA_SOUND_BYTES: &[u8] = include_bytes!("../../src/assets/sounds/completion/nokia.wav");
 const METAL_GEAR_SOUND_BYTES: &[u8] =
     include_bytes!("../../src/assets/sounds/completion/metal-gear.mp3");
@@ -36,6 +37,7 @@ fn bundled_sound(name: &str) -> Option<CompletionSound> {
         "success" => ("success", SUCCESS_SOUND_BYTES),
         "confirmation" => ("confirmation", CONFIRMATION_SOUND_BYTES),
         "chime" => ("chime", CHIME_SOUND_BYTES),
+        "boop" => ("boop", BOOP_SOUND_BYTES),
         "nokia" => ("nokia", NOKIA_SOUND_BYTES),
         "metal-gear" => ("metal-gear", METAL_GEAR_SOUND_BYTES),
         "minecraft" => ("minecraft", MINECRAFT_SOUND_BYTES),
@@ -285,6 +287,10 @@ mod tests {
         assert!(matches!(
             sound_for_id("chime"),
             Ok(Some(CompletionSound::Bundled { name: "chime", .. }))
+        ));
+        assert!(matches!(
+            sound_for_id("boop"),
+            Ok(Some(CompletionSound::Bundled { name: "boop", .. }))
         ));
         assert_eq!(
             sound_for_id("messages"),

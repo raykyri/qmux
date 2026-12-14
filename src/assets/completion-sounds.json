@@ -3,6 +3,7 @@
   { "id": "default", "label": "Default", "bundledName": "success", "systemName": null },
   { "id": "confirmation", "label": "Confirmation", "bundledName": "confirmation", "systemName": null },
   { "id": "chime", "label": "Chime", "bundledName": "chime", "systemName": null },
+  { "id": "boop", "label": "Boop", "bundledName": "boop", "systemName": null },
   { "id": "messages", "label": "Messages", "systemName": null, "systemPath": "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/SentMessage.caf" },
   { "id": "apple-pay", "label": "Apple Pay", "systemName": null, "systemPath": "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/payment_success.aif" },
   { "id": "nokia", "label": "Nokia", "bundledName": "nokia", "systemName": null },

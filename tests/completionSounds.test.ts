@@ -30,6 +30,7 @@ test("the shared completion sound catalog is curated and Default is the default"
       ["default", "Default", "success", null, null],
       ["confirmation", "Confirmation", "confirmation", null, null],
       ["chime", "Chime", "chime", null, null],
+      ["boop", "Boop", "boop", null, null],
       [
         "messages",
         "Messages",
