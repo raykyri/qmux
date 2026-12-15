@@ -2406,6 +2406,19 @@ fn parse_worktree_inventory(output: &[u8], main: &str) -> Result<Vec<RepositoryW
     Ok(worktrees)
 }
 
+pub(crate) fn local_worktrees(cwd: &Path) -> Option<Vec<RepositoryWorktree>> {
+    let output = git_output(
+        &Host::Local,
+        &["-C", cwd.to_str()?, "worktree", "list", "--porcelain", "-z"],
+        "list repository worktrees",
+    )
+    .ok()?;
+    // Git lists the main checkout first. Avoid resolving all branches and refs on a link click.
+    let mut trees = parse_worktree_inventory(&output, "").ok()?;
+    trees.first_mut()?.is_main = true;
+    Some(trees)
+}
+
 pub fn repository_inventory(host: &Host, seed_cwd: &str) -> Result<RepositoryInventory, String> {
     let main = git_main_checkout(host, seed_cwd)?;
     let main = main
@@ -4579,6 +4592,7 @@ mod tests {
                 context_status: None,
                 native_id: None,
                 parent_native_id: None,
+                message_cwd: None,
                 native_message_id: None,
             }],
         )
@@ -5010,6 +5024,7 @@ mod tests {
                 context_status: None,
                 native_id: None,
                 parent_native_id: None,
+                message_cwd: None,
                 native_message_id: None,
             }],
         )

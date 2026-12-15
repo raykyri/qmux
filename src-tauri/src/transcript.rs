@@ -65,6 +65,9 @@ pub struct Turn {
     pub parent_native_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_message_id: Option<String>,
+    /// Directory recorded with this message, independent of later pane changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_cwd: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -374,6 +374,7 @@ function MessageBlockView({ block, role }: { block: MessageBlock; role: string }
     return (
       <TranscriptMarkdown
         text={block.text}
+        messageCwd={block.messageCwd}
         oversizedContent={OVERSIZED_ASSISTANT_MARKDOWN}
         imageBehavior="transcript"
         artifactLinks

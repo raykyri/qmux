@@ -15,7 +15,7 @@ import {
 } from "./taggedInstructions";
 import { transcriptDisclosureLabel } from "./transcriptDisclosures";
 
-export type TextBlock = Extract<TurnBlock, { type: "text" }>;
+export type TextBlock = Extract<TurnBlock, { type: "text" }> & { messageCwd?: string };
 export type ToolUseBlock = Extract<TurnBlock, { type: "toolUse" }>;
 export type ToolResultBlock = Extract<TurnBlock, { type: "toolResult" }>;
 export type RawBlock = Extract<TurnBlock, { type: "raw" }>;
@@ -579,7 +579,7 @@ function createTimelineFold(showActivityDetail: boolean, dirty?: Set<number>) {
           pushMessageBlock(
             turn.role,
             turn.id,
-            block,
+            turn.messageCwd && turn.role === "assistant" ? { ...block, messageCwd: turn.messageCwd } : block,
             status,
             contextStatus,
             participant,

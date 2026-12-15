@@ -2,7 +2,7 @@ import { createClaudeActivityTracker } from "../lib/claudeActivity";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TauriEvent } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import FileMatchMenu from "./FileMatchMenu";
+import FileMatchMenu, { type FileMatchState, messageDirectory } from "./FileMatchMenu";
 import LinkContextMenu from "./LinkContextMenu";
 import TurnOverlay from "./TurnOverlay";
 import type { LinkActions } from "./TranscriptMarkdown";
@@ -125,13 +125,6 @@ interface ReaderLinkMenu {
   trigger?: HTMLElement;
 }
 
-interface FileMatchState {
-  name: string;
-  paths: string[];
-  incomplete: boolean;
-  trigger: HTMLElement;
-}
-
 export default function AssistantReader({ onReady }: { onReady?: () => void }) {
   const [settings, setSettings] = useState(loadSettings);
   const [target, setTarget] = useState<AssistantReaderTarget | null>(null);
@@ -142,7 +135,6 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [thinking, setThinking] = useState(false);
   const [handoff, setHandoff] = useState<HandoffContext>({});
-  const [paneCwd, setPaneCwd] = useState("");
   const [linkMenu, setLinkMenu] = useState<ReaderLinkMenu | null>(null);
   const [fileMatch, setFileMatch] = useState<FileMatchState | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -220,7 +212,6 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
         setTurns(next);
         setHandoff((current) => (sameHandoff(current, nextHandoff) ? current : nextHandoff));
         setThinking(nextThinking);
-        setPaneCwd(pane?.cwd ?? "");
         setLoadedAgentId(agentId);
         setLoaded(true);
         setLoadError(null);
@@ -390,14 +381,16 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
             void browserOpenLocalPathExternal(paneId, localPath).catch(reportActionError);
             return;
           }
-          void browserOpenLocalPath(paneId, localPath)
+          const messageCwd = messageDirectory(trigger);
+          void browserOpenLocalPath(paneId, localPath, undefined, messageCwd)
             .then((result) => {
               if (result.disposition !== "choices") return;
               if (trigger?.isConnected) {
                 setFileMatch({
                   name: localPath,
-                  paths: result.paths,
-                  incomplete: result.incomplete,
+                  paneId,
+                  choices: result.choices,
+                  messageCwd,
                   trigger,
                 });
               } else {
@@ -534,15 +527,13 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
       ) : null}
       {fileMatch ? (
         <FileMatchMenu
-          name={fileMatch.name}
-          paths={fileMatch.paths}
-          incomplete={fileMatch.incomplete}
-          cwd={paneCwd}
-          trigger={fileMatch.trigger}
+          key={fileMatch.paneId + ":" + fileMatch.name}
+          match={fileMatch}
           onSelect={(path) => {
-            const paneId = paneIdRef.current;
+            const { paneId, trigger } = fileMatch;
             setFileMatch(null);
-            if (!paneId) return;
+            trigger.focus();
+            if (paneId !== paneIdRef.current) return;
             void browserOpenLocalPath(paneId, path).catch(reportActionError);
           }}
           onClose={() => setFileMatch(null)}

@@ -301,3 +301,8 @@
 
 .browser-preview-path { color: var(--text-strong); }
 .browser-preview-blocked > button { margin-left: auto; }
+
+.file-match-menu .menu-section-label {
+  text-transform: none;
+  overflow-wrap: anywhere;
+}

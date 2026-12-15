@@ -840,6 +840,7 @@ fn turn_from_atif_step(
         context_status: None,
         native_id: step_id,
         parent_native_id: None,
+        message_cwd: None,
         native_message_id: None,
     })
 }

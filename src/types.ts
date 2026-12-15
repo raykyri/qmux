@@ -650,6 +650,7 @@ export type TurnBlock =
   | { type: "raw"; value: unknown };
 
 export interface Turn {
+  messageCwd?: string;
   id: string;
   agentId: string;
   sessionId?: string | null;

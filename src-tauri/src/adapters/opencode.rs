@@ -1242,6 +1242,7 @@ fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn
         context_status: None,
         native_id: string_field(payload, "id"),
         parent_native_id: None,
+        message_cwd: None,
         native_message_id: string_field(payload, "id"),
     })
 }

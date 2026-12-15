@@ -2406,6 +2406,7 @@ fn parse_turn(agent_id: &str, source_index: usize, value: &Value) -> Option<Turn
         context_status: None,
         native_id: codex_payload_turn_id(payload),
         parent_native_id: None,
+        message_cwd: None,
         native_message_id: string_field(payload, "id"),
     })
 }
@@ -2654,6 +2655,7 @@ fn codex_compacted_record_turns(agent_id: &str, source_index: usize, value: &Val
             context_status: None,
             native_id: codex_payload_turn_id(item),
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: string_field(item, "id"),
         });
     }

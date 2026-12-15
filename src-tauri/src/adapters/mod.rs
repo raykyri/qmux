@@ -503,6 +503,7 @@ pub(crate) fn parse_claude_native_transcript_value(
         native_id: string_field(value, "uuid"),
         parent_native_id: string_field(value, "parentUuid")
             .or_else(|| string_field(value, "parent_uuid")),
+        message_cwd: string_field(value, "cwd"),
         native_message_id: string_field(message, "id"),
     })
 }

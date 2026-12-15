@@ -877,3 +877,15 @@ test("formatMessageTimestamp falls back to absolute after 24 hours", () => {
     formatAbsoluteMessageTimestamp(earlierThisYear, now, locale),
   );
 });
+
+test("merged Claude messages retain each link's original working directory", () => {
+  const turns = ["/project/main", "/project/feature"].map((messageCwd) =>
+    turn("assistant", [{ type: "text", text: "See `preview.html`" }], { messageCwd }),
+  );
+  const items = buildTimelineItems(turns);
+  assert.equal(items.length, 1);
+  assert.deepEqual(
+    items[0].blocks.map((block) => block.type === "text" && block.messageCwd),
+    turns.map((item) => item.messageCwd),
+  );
+});

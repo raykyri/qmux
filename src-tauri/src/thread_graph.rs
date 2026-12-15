@@ -1988,6 +1988,7 @@ mod tests {
             context_status: None,
             native_id: Some(format!("native-{id}")),
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         }
     }

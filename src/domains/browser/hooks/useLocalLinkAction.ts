@@ -10,7 +10,7 @@ import {
 export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | null>>) {
   const latest = useRef(0);
   const lastError = useRef<string | null>(null);
-  return useCallback(async (paneId: string, path: string, action: "preview" | "defaultApp" | "reveal") => {
+  return useCallback(async (paneId: string, path: string, action: "preview" | "defaultApp" | "reveal", messageCwd?: string) => {
     const request = ++latest.current;
     const previous = lastError.current;
     if (previous !== null) {
@@ -20,7 +20,7 @@ export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | nu
     try {
       if (action === "defaultApp") return await browserOpenLocalPathExternal(paneId, path);
       if (action === "reveal") return await browserRevealLocalPath(paneId, path);
-      const result = await browserOpenLocalPath(paneId, path);
+      const result = await browserOpenLocalPath(paneId, path, undefined, messageCwd);
       if (request === latest.current) return result;
     } catch (err) {
       if (request !== latest.current) return;

@@ -9,6 +9,7 @@ mod connection_limit;
 mod control;
 mod control_socket;
 mod events;
+mod file_search;
 mod file_server;
 mod gemini_sidecar;
 mod global_task_launcher;
@@ -1125,6 +1126,8 @@ fn browser_open_local_path(
     pane_id: String,
     path: String,
     artifact_id: Option<String>,
+    message_cwd: Option<String>,
+    all_worktrees: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if let Some(artifact_id) = artifact_id.as_deref()
         && remote_files::resolve_staged_file(
@@ -1135,32 +1138,50 @@ fn browser_open_local_path(
     {
         grant_staged_artifact_to_pane(&state, &pane_id, artifact_id, &path)?;
     }
-    let resolved = match resolve_local_link_target(&state, &pane_id, &path) {
+    let relative = artifact_id.is_none() && std::path::Path::new(&path).is_relative();
+    let all = all_worktrees.unwrap_or(false);
+    let roots = if relative {
+        state.pane_file_search_roots(&pane_id)
+    } else {
+        Vec::new()
+    };
+    let exact = file_search::message_target(&path, message_cwd.as_deref(), &roots);
+    let missing = format!("'{path}' was not found");
+    let direct = if all {
+        Err(missing.clone())
+    } else {
+        resolve_local_link_target(
+            &state,
+            &pane_id,
+            exact.as_deref().and_then(|p| p.to_str()).unwrap_or(&path),
+        )
+    };
+    let resolved = match direct {
         Ok(resolved) => resolved,
         Err(err)
-            if artifact_id.is_none()
+            if relative
                 && std::path::Path::new(&path).components().count() == 1
-                && err == format!("'{path}' was not found") =>
+                && err == missing =>
         {
-            let matches = file_server::find_filename_under_roots(
-                &path,
-                &state.pane_file_search_roots(&pane_id),
-            );
-            if matches.paths.is_empty() {
-                return Err(if matches.incomplete {
-                    format!("'{path}' was not found within the filename search limit")
-                } else {
-                    err
-                });
+            let live = state.inheritable_pane_cwd(&pane_id);
+            let cwd = message_cwd
+                .as_deref()
+                .map(std::path::Path::new)
+                .filter(|p| {
+                    p.is_absolute() && file_server::resolve_under_roots(p, &roots).is_some()
+                })
+                .or(live.as_deref());
+            match file_search::lookup(&path, &roots, cwd, all) {
+                file_search::Lookup::Missing => return Err(err),
+                file_search::Lookup::Choose(choices) => {
+                    return Ok(serde_json::json!({
+                        "disposition": "choices", "choices": choices,
+                    }));
+                }
+                file_search::Lookup::Open(file) => {
+                    resolve_local_link_target(&state, &pane_id, &file.to_string_lossy())?
+                }
             }
-            if matches.paths.len() != 1 || matches.incomplete {
-                return Ok(serde_json::json!({
-                    "disposition": "choices",
-                    "paths": matches.paths,
-                    "incomplete": matches.incomplete,
-                }));
-            }
-            resolve_local_link_target(&state, &pane_id, &matches.paths[0].to_string_lossy())?
         }
         Err(err) => return Err(err),
     };

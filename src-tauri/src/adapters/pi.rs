@@ -1211,6 +1211,7 @@ fn pi_entry_turn(
         context_status: None,
         native_id: Some(entry.id.clone()),
         parent_native_id: entry.parent_id.clone(),
+        message_cwd: None,
         native_message_id: entry
             .value
             .get("message")

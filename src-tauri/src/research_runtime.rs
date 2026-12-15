@@ -1500,6 +1500,7 @@ impl TurnMapper {
             context_status: None,
             native_id: None,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         }
     }
@@ -1555,6 +1556,7 @@ impl TurnMapper {
             context_status: None,
             native_id,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         };
         self.last_committed = Some(turn);
@@ -1619,6 +1621,7 @@ impl TurnMapper {
             context_status: None,
             native_id: None,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         };
         self.source_index += 1;

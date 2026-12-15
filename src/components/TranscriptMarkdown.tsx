@@ -277,7 +277,7 @@ function TranscriptArtifactOpenButton({
   onOpen,
 }: {
   label: string;
-  onOpen: (external: boolean) => void;
+  onOpen: (external: boolean, trigger: HTMLElement) => void;
 }) {
   const command = useCommandClick();
   return (
@@ -292,7 +292,7 @@ function TranscriptArtifactOpenButton({
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        onOpen(command.isExternal(event));
+        onOpen(command.isExternal(event), event.currentTarget);
       }}
     >
       <ExternalLink aria-hidden="true" />
@@ -351,7 +351,7 @@ function MarkdownLink({
       {link}
       <TranscriptArtifactOpenButton
         label="Open local HTML in browser"
-        onOpen={(external) => openLink(localHtmlUrl, undefined, external)}
+        onOpen={(external, trigger) => openLink(localHtmlUrl, trigger, external)}
       />
     </span>
   ) : (
@@ -381,7 +381,7 @@ function MarkdownCode({
       {code}
       <TranscriptArtifactOpenButton
         label="Open local HTML in browser"
-        onOpen={(external) => openLink(localHtmlUrl, undefined, external)}
+        onOpen={(external, trigger) => openLink(localHtmlUrl, trigger, external)}
       />
     </span>
   ) : (
@@ -760,6 +760,7 @@ export interface OversizedMarkdownPolicy {
 }
 
 interface TranscriptMarkdownProps {
+  messageCwd?: string;
   text: string;
   className?: string;
   imageBehavior?: "render" | "open" | "transcript";
@@ -787,6 +788,7 @@ export default memo(function TranscriptMarkdown({
   imageBehavior = "render",
   oversizedContent,
   inline = false,
+  messageCwd,
   artifactLinks = false,
 }: TranscriptMarkdownProps) {
   const { fileLinks } = useContext(LinkActionsContext);
@@ -804,7 +806,7 @@ export default memo(function TranscriptMarkdown({
   }
   return (
     <TranscriptArtifactLinksContext.Provider value={artifactLinks}>
-      <div className={`turn-markdown${className ? ` ${className}` : ""}`}>
+      <div data-message-cwd={messageCwd} className={`turn-markdown${className ? ` ${className}` : ""}`}>
         <ReactMarkdown
           urlTransform={(url, key, node) => {
             if ((artifactLinks || fileLinks) && key === "href") return safeTranscriptHref(url) ?? "";

@@ -2398,6 +2398,7 @@ pub fn document_turn(node_id: &str, markdown: &str) -> crate::transcript::Turn {
         context_status: None,
         native_id: None,
         parent_native_id: None,
+        message_cwd: None,
         native_message_id: None,
     }
 }
@@ -2432,6 +2433,7 @@ fn conversation_tool_activity_turn(
         context_status: None,
         native_id: None,
         parent_native_id: None,
+        message_cwd: None,
         native_message_id: None,
     }
 }
@@ -2603,6 +2605,7 @@ pub fn conversation_export_turns(
                 context_status: turn.context_status,
                 native_id: None,
                 parent_native_id: None,
+                message_cwd: None,
                 native_message_id: None,
             });
             if role == "user" {
@@ -2829,6 +2832,7 @@ mod tests {
             context_status: None,
             native_id: None,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         }
     }
@@ -3334,6 +3338,7 @@ mod tests {
             context_status: None,
             native_id: Some(format!("native-{id}")),
             parent_native_id: Some("native-parent".to_string()),
+            message_cwd: None,
             native_message_id: Some(format!("message-{id}")),
         }
     }
@@ -4130,6 +4135,7 @@ mod tests {
             context_status: None,
             native_id: None,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         };
         let mut tool_result = turn("tool-result", "user", "Tool output");
@@ -4220,6 +4226,7 @@ mod tests {
             context_status: None,
             native_id: None,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         };
         // A forked session replays the ancestor exchange, then the adapter
@@ -4268,6 +4275,7 @@ mod tests {
             context_status: None,
             native_id: None,
             parent_native_id: None,
+            message_cwd: None,
             native_message_id: None,
         };
         // While a follow-up's answer is being generated, the forked session's

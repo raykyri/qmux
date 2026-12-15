@@ -4843,6 +4843,7 @@ fn sample_user_turn(agent_id: &str, text: &str) -> Turn {
         context_status: None,
         native_id: None,
         parent_native_id: None,
+        message_cwd: None,
         native_message_id: None,
     }
 }

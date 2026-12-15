@@ -257,7 +257,11 @@ pub struct FilenameMatches {
 /// Find a bare filename beneath a pane's project roots. Do not traverse
 /// symlinked directories; canonicalize and recheck each match against the
 /// preview roots before it can be offered to the user.
-pub fn find_filename_under_roots(name: &str, roots: &[PathBuf]) -> FilenameMatches {
+pub fn find_filename_under_roots(
+    name: &str,
+    roots: &[PathBuf],
+    nested_checkouts: &[&Path],
+) -> FilenameMatches {
     const MAX_DIRECTORIES: usize = 2_000;
     const MAX_ENTRIES: usize = 50_000;
     const MAX_MATCHES: usize = 24;
@@ -303,6 +307,7 @@ pub fn find_filename_under_roots(name: &str, roots: &[PathBuf]) -> FilenameMatch
                 && (file_type.is_file() || file_type.is_symlink())
                 && let Some(canonical) = resolve_under_roots(&entry_path, roots)
                 && canonical.is_file()
+                && !nested_checkouts.iter().any(|root| canonical.starts_with(root))
                 && seen_files.insert(canonical.clone())
             {
                 paths.push(canonical);
@@ -315,6 +320,8 @@ pub fn find_filename_under_roots(name: &str, roots: &[PathBuf]) -> FilenameMatch
                 && file_name != ".git"
                 && file_name != "node_modules"
                 && file_name != "target"
+                // A nested linked checkout gets its own budget on explicit request.
+                && !nested_checkouts.contains(&entry_path.as_path())
                 && let Ok(canonical) = fs::canonicalize(&entry_path)
                 && seen_directories.insert(canonical.clone())
             {
@@ -1891,12 +1898,12 @@ mod tests {
         std::fs::write(&first, "first").unwrap();
         let roots = [project.clone()];
 
-        let unique = find_filename_under_roots("vault-recovery-step.html", &roots);
+        let unique = find_filename_under_roots("vault-recovery-step.html", &roots, &[]);
         assert_eq!(unique.paths, vec![first.canonicalize().unwrap()]);
         assert!(!unique.incomplete);
 
         std::fs::write(&second, "second").unwrap();
-        let multiple = find_filename_under_roots("vault-recovery-step.html", &roots);
+        let multiple = find_filename_under_roots("vault-recovery-step.html", &roots, &[]);
         assert_eq!(
             multiple.paths,
             vec![
@@ -1906,7 +1913,7 @@ mod tests {
         );
         assert!(!multiple.incomplete);
         assert!(
-            find_filename_under_roots("../vault-recovery-step.html", &roots)
+            find_filename_under_roots("../vault-recovery-step.html", &roots, &[])
                 .paths
                 .is_empty()
         );
@@ -1926,7 +1933,7 @@ mod tests {
         std::os::unix::fs::symlink(&outside, project.join("linked-dir")).unwrap();
         std::os::unix::fs::symlink(outside.join("preview.html"), project.join("preview.html"))
             .unwrap();
-        let matches = find_filename_under_roots("preview.html", &[project]);
+        let matches = find_filename_under_roots("preview.html", &[project], &[]);
         assert!(matches.paths.is_empty());
         assert!(!matches.incomplete);
         let _ = std::fs::remove_dir_all(base);

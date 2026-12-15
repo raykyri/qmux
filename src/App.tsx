@@ -192,7 +192,7 @@ import {
 import type { SettingsSectionId } from "./components/settings/SettingsNav";
 import AppTitlebar from "./components/AppTitlebar";
 import LinkContextMenu from "./components/LinkContextMenu";
-import FileMatchMenu from "./components/FileMatchMenu";
+import FileMatchMenu, { type FileMatchState, messageDirectory } from "./components/FileMatchMenu";
 import PublishDialog, { type PublishDialogTarget } from "./components/PublishDialog";
 import TerminalPane from "./components/TerminalPane";
 import type { TerminalPaneHandle } from "./components/TerminalPane";
@@ -1891,13 +1891,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     transcript?: string | null;
     researchNodeId?: string;
   } | null>(null);
-  const [fileMatchMenu, setFileMatchMenu] = useState<{
-    paneId: string;
-    name: string;
-    paths: string[];
-    incomplete: boolean;
-    trigger: HTMLElement;
-  } | null>(null);
+  const [fileMatchMenu, setFileMatchMenu] = useState<FileMatchState | null>(null);
   // Pane and research-document selection are independent. Switching modes restores
   // the previous selection instead of erasing the other mode's navigation context.
   const researchSurfaceActive = activeSurface === "research";
@@ -2657,7 +2651,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           return;
         }
         const paneCwd = panesRef.current.find((pane) => pane.id === paneId)?.cwd;
-        const resolvedPath = resolveLocalLinkPath(localPath, paneCwd);
+        const messageCwd = messageDirectory(trigger);
+        const resolvedPath = resolveLocalLinkPath(localPath, messageCwd ?? paneCwd);
         if (
           browserOverlayShowsLink(
             getBrowser(paneId),
@@ -2670,7 +2665,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         }
         // Pane-scoped local links mint token-scoped file-server URLs. A bare
         // filename may instead return several project matches to choose from.
-        void runLocalLinkAction(paneId, localPath, "preview").then((result) => {
+        void runLocalLinkAction(paneId, localPath, "preview", messageCwd).then((result) => {
           if (result?.disposition === "choices") {
             const activeElement = document.activeElement;
             const menuTrigger = trigger?.isConnected
@@ -2682,8 +2677,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               setFileMatchMenu({
                 paneId,
                 name: localPath,
-                paths: result.paths,
-                incomplete: result.incomplete,
+                choices: result.choices,
+                messageCwd,
                 trigger: menuTrigger,
               });
             }
@@ -12219,11 +12214,8 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       ) : null}
       {fileMatchMenu ? (
         <FileMatchMenu
-          name={fileMatchMenu.name}
-          paths={fileMatchMenu.paths}
-          incomplete={fileMatchMenu.incomplete}
-          cwd={panes.find((pane) => pane.id === fileMatchMenu.paneId)?.cwd}
-          trigger={fileMatchMenu.trigger}
+          key={fileMatchMenu.paneId + ":" + fileMatchMenu.name}
+          match={fileMatchMenu}
           onSelect={(path) => {
             setFileMatchMenu(null);
             fileMatchMenu.trigger.focus();
