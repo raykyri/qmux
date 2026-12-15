@@ -1,3 +1,5 @@
+mod claude_activity;
+pub(crate) use claude_activity::{ClaudeBackground, mismatched_session as claude_session_mismatch};
 mod credentials;
 mod journal_state;
 mod pane_lifecycle;
@@ -619,16 +621,8 @@ struct Model {
     /// A parent Stop ends only its foreground turn while this is non-zero.
     /// Transient: hooks rebuild it for each running process.
     agent_active_subagents: HashMap<String, ActiveSubagents>,
-    /// Agents whose most recent Stop reported still-running background tasks
-    /// (Claude 2.1.145+ sends its live task registry on Stop). Unlike the
-    /// hook-tracked subagent counter above, this snapshot is the only signal
-    /// for background work that never emits Subagent hooks, and it must also
-    /// hold the agent open at the idle-prompt boundary — otherwise the ~60s
-    /// idle notification would settle Done and silently cancel the wait the
-    /// Stop handler just established. Refreshed by every Stop that carries the
-    /// field; cleared when a Stop reports no running tasks, on SessionEnd, and
-    /// with the agent's other transient state. Transient (not persisted).
-    agents_with_reported_background_tasks: HashSet<String>,
+    claude_activity: HashMap<String, claude_activity::ClaudeActivity>,
+    claude_hook_gates: HashMap<String, Arc<Mutex<()>>>,
     /// Agents with an Esc-interrupt grace watch already in flight. Holding Esc (key
     /// repeat) fires `watch_agent_after_escape` per keystroke; this dedupes so a burst
     /// spawns one watcher thread, not dozens. Cleared when that thread resolves.
@@ -932,6 +926,10 @@ pub struct AgentDeliveryDebugInfo {
     pub pending_pause: bool,
     pub activity_revision: u64,
     pub status_revision: u64,
+    pub active_subagents: usize,
+    pub reported_children: usize,
+    pub background_shells: usize,
+    pub foreground_idle_reason: Option<&'static str>,
     pub queued_turns: Vec<AgentDeliveryDebugTurn>,
     pub inflight: Option<AgentDeliveryDebugTurn>,
     pub outstanding_sends: Vec<AgentOutstandingSend>,
@@ -1171,6 +1169,10 @@ fn park_agent_locked(model: &mut Model, agent_id: &str, home_pane_id: &str) -> O
         agent.paused = true;
     }
     let agent = agent.clone();
+    if agent.adapter == "claude" {
+        model.claude_activity.remove(agent_id);
+        model.agent_active_subagents.remove(agent_id);
+    }
     bump_agent_activity_locked(model, agent_id);
     Some(agent)
 }
@@ -3512,7 +3514,8 @@ impl AppState {
         format!("{prefix}-{millis}-{seq}")
     }
 
-    pub fn emit(&self, event: QmuxEvent) {
+    pub fn emit(&self, mut event: QmuxEvent) {
+        self.project_claude_event(&mut event);
         let completion_sound_id = self
             .inner
             .completion_sound
@@ -5131,8 +5134,25 @@ impl AppState {
                 .map_err(|_| "model lock poisoned".to_string())?;
             match model.agents.get_mut(agent_id) {
                 Some(agent) => {
+                    let prior = agent.session_id.clone();
+                    let attached = agent.pane_id.is_some();
                     f(agent);
                     let updated = agent.clone();
+                    if updated.adapter == "claude" && prior.is_some() && prior != updated.session_id
+                    {
+                        model.claude_activity.remove(agent_id);
+                        model.agent_active_subagents.remove(agent_id);
+                    }
+                    if updated.adapter == "claude"
+                        && updated.pane_id.is_some()
+                        && (!attached || !model.claude_activity.contains_key(agent_id))
+                    {
+                        model
+                            .claude_activity
+                            .entry(agent_id.to_owned())
+                            .or_default()
+                            .last_activity_ms = now_millis();
+                    }
                     bump_agent_activity_locked(&mut model, agent_id);
                     Some(updated)
                 }
@@ -5350,14 +5370,30 @@ impl AppState {
         agent_id: &str,
         status: AgentStatus,
     ) -> Result<Option<AgentInfo>, String> {
+        self.set_agent_status_if(agent_id, status, |_, _| true)
+    }
+
+    pub(crate) fn set_agent_status_if(
+        &self,
+        agent_id: &str,
+        status: AgentStatus,
+        accept: impl FnOnce(AgentStatus, bool) -> bool,
+    ) -> Result<Option<AgentInfo>, String> {
         let (updated, status_changed) = {
             let mut model = self
                 .inner
                 .model
                 .lock()
                 .map_err(|_| "model lock poisoned".to_string())?;
+            let quiet = model
+                .claude_activity
+                .get(agent_id)
+                .is_some_and(|a| a.quiet.is_some());
             match model.agents.get_mut(agent_id) {
                 Some(agent) => {
+                    if !accept(agent.status, quiet) {
+                        return Ok(None);
+                    }
                     // Hooks re-assert the current status several times a second
                     // for a busy agent (PreToolUse/PostToolUse both map to
                     // Running). Only a real transition — or a material
@@ -5369,6 +5405,14 @@ impl AppState {
                     let status_changed = agent.status != status;
                     agent.status = status;
                     let updated = agent.clone();
+                    if updated.adapter == "claude" {
+                        let activity = model
+                            .claude_activity
+                            .entry(agent_id.to_owned())
+                            .or_default();
+                        activity.last_activity_ms = now_millis();
+                        activity.quiet = None;
+                    }
                     bump_agent_activity_locked(&mut model, agent_id);
                     bump_agent_status_activity_locked(&mut model, agent_id);
                     (Some(updated), status_changed)
@@ -5376,7 +5420,15 @@ impl AppState {
                 None => (None, false),
             }
         };
-        let (research_changed, session_changed) = match updated.as_ref() {
+        self.sync_status_update(updated.as_ref(), status_changed)?;
+        Ok(updated)
+    }
+    fn sync_status_update(
+        &self,
+        updated: Option<&AgentInfo>,
+        status_changed: bool,
+    ) -> Result<(), String> {
+        let (research_changed, session_changed) = match updated {
             Some(agent) => {
                 let research_changed = self.sync_research_node_from_agent(agent)?;
                 let session_changed =
@@ -5388,7 +5440,7 @@ impl AppState {
         if status_changed || session_changed || research_changed {
             self.persist();
         }
-        Ok(updated)
+        Ok(())
     }
 
     pub(crate) fn hook_delivery_receipts(&self) -> &Mutex<crate::remote_hook_delivery::Receipts> {
@@ -5403,10 +5455,10 @@ impl AppState {
         agent_id: &str,
         session: Option<&str>,
         observation: Option<qmux_proto::HookObservation>,
-        background_tasks: Option<bool>,
+        background_tasks: Option<ClaudeBackground>,
         // Pure classification only: called under the model lock so SessionEnd
         // and background-work policy use the same state as the cleanup below.
-        status: impl FnOnce(AgentStatus, bool) -> Option<AgentStatus>,
+        status: impl FnOnce(AgentStatus, bool, bool) -> Option<AgentStatus>,
     ) -> Result<Option<AgentInfo>, String> {
         use qmux_proto::HookObservation;
         let updated = {
@@ -5429,27 +5481,55 @@ impl AppState {
             let is_claude = agent.adapter == "claude";
             let clears_background = observation == Some(HookObservation::SessionEnd)
                 && matches!(agent.adapter.as_str(), "claude" | "grok");
-            if clears_background || background_tasks == Some(false) {
+            let new_session = is_claude
+                && session.is_some()
+                && agent.session_id.is_some()
+                && session != agent.session_id.as_deref();
+            // Replay is observational. Only SessionStart can replace a
+            // bound Claude session, even when the backlog ends in a Stop.
+            if is_claude
+                && observation != Some(HookObservation::SessionStart)
+                && claude_session_mismatch(agent, session)
+            {
+                return Ok(None);
+            }
+            if new_session {
+                model.claude_activity.remove(agent_id);
+            }
+            if new_session
+                || clears_background
+                || background_tasks.as_ref().is_some_and(|b| b.unknown == 0)
+            {
                 model.agent_active_subagents.remove(agent_id);
             }
-            if is_claude {
-                if clears_background || background_tasks == Some(false) {
-                    model.agents_with_reported_background_tasks.remove(agent_id);
-                } else if background_tasks == Some(true) {
-                    model
-                        .agents_with_reported_background_tasks
-                        .insert(agent_id.to_string());
-                }
+            if clears_background {
+                model.claude_activity.remove(agent_id);
+            } else if let Some(background) = background_tasks {
+                model
+                    .claude_activity
+                    .entry(agent_id.to_owned())
+                    .or_default()
+                    .background = background;
             }
-            let waiting_on_background = is_claude
-                && (model
-                    .agents_with_reported_background_tasks
-                    .contains(agent_id)
-                    || model
-                        .agent_active_subagents
-                        .get(agent_id)
-                        .is_some_and(|active| !active.is_empty()));
-            let status = status(current, waiting_on_background);
+            let waiting_on_background = is_claude && claude_activity::waiting(&model, agent_id);
+            let quiet = model
+                .claude_activity
+                .get(agent_id)
+                .is_some_and(|a| a.quiet.is_some());
+            let status = status(current, waiting_on_background, quiet);
+            if is_claude && !clears_background && status.is_some() {
+                let activity = model
+                    .claude_activity
+                    .entry(agent_id.to_owned())
+                    .or_default();
+                activity.last_activity_ms = now_millis();
+                activity.quiet = (waiting_on_background
+                    && matches!(
+                        observation,
+                        Some(HookObservation::Stop | HookObservation::IdlePrompt)
+                    ))
+                .then_some("parent stopped");
+            }
             let failed = observation == Some(HookObservation::StopFailure)
                 || (observation == Some(HookObservation::SessionEnd)
                     && status == Some(AgentStatus::Done));
@@ -5588,40 +5668,6 @@ impl AppState {
         if let Ok(mut model) = self.inner.model.lock() {
             model.agent_active_subagents.remove(agent_id);
         }
-    }
-
-    /// Records whether the agent's most recent Stop reported still-running
-    /// background tasks, so the idle-prompt boundary can honor the same wait
-    /// the Stop handler established (see the field's doc for lifecycle).
-    pub fn set_agent_background_tasks_reported(
-        &self,
-        agent_id: &str,
-        reported: bool,
-    ) -> Result<(), String> {
-        let mut model = self
-            .inner
-            .model
-            .lock()
-            .map_err(|_| "model lock poisoned".to_string())?;
-        if reported {
-            model
-                .agents_with_reported_background_tasks
-                .insert(agent_id.to_string());
-        } else {
-            model.agents_with_reported_background_tasks.remove(agent_id);
-        }
-        Ok(())
-    }
-
-    pub fn agent_has_reported_background_tasks(&self, agent_id: &str) -> Result<bool, String> {
-        let model = self
-            .inner
-            .model
-            .lock()
-            .map_err(|_| "model lock poisoned".to_string())?;
-        Ok(model
-            .agents_with_reported_background_tasks
-            .contains(agent_id))
     }
 
     /// Unconditional append, kept for tests: production tails go through
@@ -6139,7 +6185,9 @@ impl AppState {
                 return Ok(AgentTurnClaim::Draining);
             }
             if model.agent_fork_barriers.contains_key(agent_id)
-                || (automatic && program_status::blocks_agent(&model, agent_id))
+                || (automatic
+                    && (program_status::blocks_agent(&model, agent_id)
+                        || claude_activity::blocks_automatic_send(&model, agent_id)))
             {
                 return Ok(AgentTurnClaim::Idle);
             }
@@ -6291,7 +6339,9 @@ impl AppState {
             .model
             .lock()
             .map_err(|_| "model lock poisoned".to_string())?;
-        if (automatic && program_status::blocks_agent(&model, agent_id))
+        if (automatic
+            && (program_status::blocks_agent(&model, agent_id)
+                || claude_activity::blocks_automatic_send(&model, agent_id)))
             || model.agent_draining.contains(agent_id)
             || model.agent_fork_barriers.contains_key(agent_id)
         {
@@ -6941,7 +6991,16 @@ impl AppState {
             .filter_map(|(id, send_id)| (id == agent_id).then_some(*send_id))
             .collect::<Vec<_>>();
         submit_watch_send_ids.sort_unstable();
+        let activity = model.claude_activity.get(agent_id);
         Ok(AgentDeliveryDebugInfo {
+            active_subagents: model
+                .agent_active_subagents
+                .get(agent_id)
+                .map_or(0, ActiveSubagents::count),
+            reported_children: activity
+                .map_or(0, |a| a.background.children.len() + a.background.unknown),
+            background_shells: activity.map_or(0, |a| a.background.shells),
+            foreground_idle_reason: activity.and_then(|a| a.quiet),
             typing: model.agent_typing.contains(agent_id),
             draining: model.agent_draining.contains(agent_id),
             pending_pause: model.agent_pending_pause.contains(agent_id),
@@ -8641,7 +8700,8 @@ fn prune_agent_locked(model: &mut Model, agent_id: &str) {
     model.agent_turn_queues.remove(agent_id);
     model.agent_inflight.remove(agent_id);
     model.agent_queue_claims.remove(agent_id);
-    model.agents_with_reported_background_tasks.remove(agent_id);
+    model.claude_activity.remove(agent_id);
+    model.claude_hook_gates.remove(agent_id);
     model.agent_drafts.remove(agent_id);
     model.agent_typing.remove(agent_id);
     model.agent_typing_updates.remove(agent_id);

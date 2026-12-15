@@ -1,3 +1,4 @@
+import { createClaudeActivityTracker } from "../lib/claudeActivity";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TauriEvent } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -63,6 +64,7 @@ function thinkingFromAgentEvent(event: QmuxEvent, agentId: string): boolean | nu
   const updated = event.payload.agent;
   if (!isAgentInfo(updated) || updated.id !== agentId) return null;
   return (
+    event.payload.claudeQuiet !== true &&
     event.type !== "agent.recovered" &&
     (updated.status === "running" || updated.status === "starting")
   );
@@ -165,6 +167,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
     void getCurrentWindow().hide().catch(() => undefined);
   }, []);
 
+  const activity = useRef(createClaudeActivityTracker());
   const refreshSession = useCallback(() => {
     const agentId = agentIdRef.current;
     const paneId = paneIdRef.current;
@@ -198,14 +201,18 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
         }
         let nextHandoff = handoffFromAgent(agent, pane, assistantLabel);
         let nextThinking =
-          agent?.status === "running" || agent?.status === "starting";
+          !activity.current.quiet(agentId) && (agent?.status === "running" || agent?.status === "starting");
         const queued = pendingRef.current;
         pendingRef.current = [];
         for (const event of queued) {
           next = applyAssistantReaderTurnEvent(next, event, agentId);
-          const eventThinking = thinkingFromAgentEvent(event, agentId);
-          if (eventThinking !== null) nextThinking = eventThinking;
-          nextHandoff = applyHandoffEvent(nextHandoff, event, agentId);
+          if (event.agentId !== agentId) continue;
+          const fresh = activity.current.accept(event);
+          if (fresh.indicator) {
+            const eventThinking = thinkingFromAgentEvent(event, agentId);
+            if (eventThinking !== null) nextThinking = eventThinking;
+          }
+          if (fresh.snapshot) nextHandoff = applyHandoffEvent(nextHandoff, event, agentId);
         }
         fetchingRef.current = false;
         turnsRef.current = next;
@@ -319,7 +326,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
     void listenToEvents((event) => {
       if (disposed) return;
       const agentId = agentIdRef.current;
-      if (!agentId) return;
+      if (!agentId || event.agentId !== agentId) return;
       if (fetchingRef.current) {
         pendingRef.current.push(event);
         return;
@@ -330,9 +337,12 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
         return next;
       });
       if (!event.type.startsWith("agent.")) return;
-      const eventThinking = thinkingFromAgentEvent(event, agentId);
-      if (eventThinking !== null) setThinking(eventThinking);
-      setHandoff((current) => applyHandoffEvent(current, event, agentId));
+      const fresh = activity.current.accept(event);
+      if (fresh.indicator) {
+        const eventThinking = thinkingFromAgentEvent(event, agentId);
+        if (eventThinking !== null) setThinking(eventThinking);
+      }
+      if (fresh.snapshot) setHandoff((current) => applyHandoffEvent(current, event, agentId));
     })
       .then((stop) => {
         if (disposed) stop();

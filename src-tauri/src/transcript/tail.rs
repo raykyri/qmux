@@ -53,6 +53,7 @@ pub(super) struct AppendBatch {
     pub(super) replay: bool,
     pub(super) workspace: Option<WorkspaceObservation>,
     pub(super) line_count: usize,
+    pub(super) claude_end: Option<(String, u128)>,
 }
 
 pub(super) fn decode_append(
@@ -69,9 +70,30 @@ pub(super) fn decode_append(
         let index = first_index + batch.line_count;
         batch.line_count += 1;
         record_end += raw.len() as u64;
-        let Ok(value) = serde_json::from_str(raw) else {
+        let Ok(value) = serde_json::from_str::<Value>(raw) else {
             continue;
         };
+        if workspace_agent.is_some_and(|a| a.adapter == "claude")
+            && value.get("isSidechain") != Some(&Value::Bool(true))
+        {
+            match value.get("type").and_then(Value::as_str) {
+                Some("assistant" | "user" | "api-request") => batch.claude_end = None,
+                Some("system")
+                    if value.get("subtype").and_then(Value::as_str) == Some("turn_duration") =>
+                {
+                    if let Some(session) = value
+                        .get("session_id")
+                        .or_else(|| value.get("sessionId"))
+                        .and_then(Value::as_str)
+                        && let Some(at) = crate::adapters::native_timestamp_ms(&value)
+                            .and_then(|ms| u128::try_from(ms).ok())
+                    {
+                        batch.claude_end = Some((session.to_owned(), at));
+                    }
+                }
+                _ => {}
+            }
+        }
         if !batch.replay && parser.replay_when.is_some_and(|requires| requires(&value)) {
             batch.replay = true;
             batch
@@ -362,6 +384,16 @@ fn start_transcript_tail_inner(
                     }
                     for action in batch.actions {
                         tail.report(tail.apply(action, historical_end.as_deref()));
+                    }
+                    // A live end-of-turn record can repair a missed hook's
+                    // indicator, never drive dispatch or research completion.
+                    // Remote timestamps cannot be compared to local hook arrival.
+                    if historical_end.is_none()
+                        && let Some((session, at)) = batch.claude_end
+                        && let Some(event) =
+                            state.claude_transcript_end(&agent_id, &transcript_path, &session, at)
+                    {
+                        state.emit(event);
                     }
                     batch.workspace
                 }

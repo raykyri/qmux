@@ -898,6 +898,15 @@ impl ClaudeAdapter {
                     .as_deref()
                     .and_then(|pane_id| state.agent_by_pane(pane_id).ok().flatten())
             });
+        // Local hooks arrive over independent connections. Keep the hold
+        // check, queue claim, and prompt matching ordered for this agent.
+        let gate = agent.as_ref().and_then(|a| state.claude_hook_gate(&a.id));
+        let _lease = gate
+            .as_ref()
+            .map(|g| g.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some(current) = agent.as_ref() {
+            agent = state.agent(&current.id)?;
+        }
         // Heal a forked agent whose SessionStart carried the source session's stale
         // metadata (rejected above in the SessionStart arm): every later hook carries
         // the current session's id/transcript, so the fork's first turn binds the real
@@ -908,7 +917,50 @@ impl ClaudeAdapter {
         {
             adopt_forked_session_identity(state, self.id(), current, &notification.payload)?;
         }
+        let child = qmux_proto::hook_payload_is_subagent(&notification.payload);
+        let reported_session = notification
+            .payload
+            .get("session_id")
+            .or_else(|| notification.payload.get("sessionId"))
+            .and_then(Value::as_str);
+        if notification.event != "SessionStart"
+            && (!child
+                || matches!(
+                    notification.event.as_str(),
+                    "SubagentStart" | "SubagentStop"
+                ))
+            && let Some(current) = agent.as_ref()
+            && crate::state::claude_session_mismatch(current, reported_session)
+        {
+            // A late completion from a session replaced in this same pane
+            // must not consume the replacement's queue.
+            return Ok(AdapterNotificationOutcome::Event(QmuxEvent::new(
+                "agent.stale_hook",
+                pane_id,
+                Some(current.id.clone()),
+                json!({}),
+            )));
+        }
         let event_type = match notification.event.as_str() {
+            // Surface child requests to observers without changing the
+            // parent's readiness or foreground state, including on resolution.
+            "PermissionRequest" if child => "agent.awaiting_permission",
+            "PermissionDenied" if child => "agent.permission_denied",
+            "Elicitation" if child => "agent.awaiting_input",
+            "ElicitationResult" if child => "agent.input_resolved",
+            "PostToolUse" | "PostToolUseFailure" if child => "agent.tool_result",
+            event if child && event.starts_with("Notification") => {
+                match notification_kind(&notification) {
+                    NotificationKind::IdlePrompt => "agent.child_activity",
+                    kind => notification_event_type(kind),
+                }
+            }
+            "Stop" | "StopFailure" | "SessionStart" | "SessionEnd" | "PreCompact"
+            | "PostCompact"
+                if child =>
+            {
+                "agent.child_activity"
+            }
             "SessionStart" => {
                 if let Some(current) = agent.as_ref() {
                     let session_id = super::string_field(&notification.payload, "session_id")
@@ -997,11 +1049,11 @@ impl ClaudeAdapter {
             }
             "UserPromptSubmit" => {
                 if let Some(agent) = agent.as_mut() {
-                    let is_subagent = is_subagent_payload(&notification.payload);
+                    let is_subagent = child;
                     let prompt = (!is_subagent)
                         .then(|| super::string_field(&notification.payload, "prompt"))
                         .flatten();
-                    if !prompt.as_deref().is_some_and(is_shell_escape_turn) {
+                    if !child && !prompt.as_deref().is_some_and(is_shell_escape_turn) {
                         agent.status = AgentStatus::Running;
                         state.set_agent_status(&agent.id, agent.status)?;
                     }
@@ -1017,7 +1069,7 @@ impl ClaudeAdapter {
                 "agent.prompt_submitted"
             }
             "PreToolUse" => {
-                if let Some(agent) = agent.as_mut() {
+                if !child && let Some(agent) = agent.as_mut() {
                     agent.status = AgentStatus::Running;
                     state.set_agent_status(&agent.id, agent.status)?;
                 }
@@ -1025,8 +1077,13 @@ impl ClaudeAdapter {
             }
             "PostToolUse" | "PostToolUseFailure" => {
                 if let Some(agent) = agent.as_mut() {
-                    agent.status = AgentStatus::Running;
-                    state.set_agent_status(&agent.id, agent.status)?;
+                    // Results may arrive after the parent Stop. Only a new
+                    // prompt or tool start can open a fresh turn.
+                    state.set_agent_status_if(
+                        &agent.id,
+                        AgentStatus::Running,
+                        |current, quiet| !quiet && accepts_tool_result(current),
+                    )?;
                 }
                 "agent.tool_result"
             }
@@ -1078,37 +1135,7 @@ impl ClaudeAdapter {
             event if event.starts_with("Notification") => {
                 let notification_kind = notification_kind(&notification);
                 if matches!(notification_kind, NotificationKind::IdlePrompt) {
-                    let waiting_on_subagents = if let Some(agent) = agent.as_mut() {
-                        // Idle prompts fire ~60s into any idle stretch,
-                        // including one a Stop deliberately left open for
-                        // reported background tasks. Honor that recorded wait
-                        // here too, or the idle notification would settle Done
-                        // and silently cancel it. The flag clears when a later
-                        // Stop reports the tasks finished.
-                        if state.agent_has_active_subagents(&agent.id)?
-                            || state.agent_has_reported_background_tasks(&agent.id)?
-                        {
-                            agent.status = AgentStatus::Running;
-                            state.set_agent_status(&agent.id, agent.status)?;
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    };
-                    let drained = if waiting_on_subagents {
-                        false
-                    } else if let Some(agent) = agent.as_mut() {
-                        finish_agent_after_idle(state, agent)?
-                    } else {
-                        false
-                    };
-                    if waiting_on_subagents || drained {
-                        "agent.running"
-                    } else {
-                        "agent.done"
-                    }
+                    claude_boundary(state, agent.as_ref(), None)?
                 } else {
                     if let Some(agent) = agent.as_mut() {
                         agent.status = notification_status(notification_kind);
@@ -1125,84 +1152,36 @@ impl ClaudeAdapter {
                 }
                 "agent.done"
             }
-            "Stop" => {
-                let waiting_on_subagents = if let Some(agent) = agent.as_mut() {
-                    // Claude 2.1.145+ reports its live task registry directly on
-                    // Stop. This closes the race where a background agent is
-                    // launched before qmux observes SubagentStart (and also covers
-                    // background work that is not a subagent). Older versions omit
-                    // the field and continue to rely on the hook-backed tracker.
-                    // Only tasks still marked running count: a registry that
-                    // retains completed entries must not pin the agent Running
-                    // forever with nothing left to wait for. The verdict is
-                    // recorded so the idle-prompt handler honors the same wait
-                    // (a snapshot-less Stop leaves the previous verdict alone).
-                    if let Some(active) = reported_background_tasks_active(&notification.payload) {
-                        state.set_agent_background_tasks_reported(&agent.id, active)?;
-                        if !active {
-                            // The complete registry also reconciles a dropped
-                            // SubagentStop, so preserving child state across
-                            // steered prompts cannot wedge later turns.
-                            state.clear_agent_subagents(&agent.id);
-                        }
-                    }
-                    if state.agent_has_reported_background_tasks(&agent.id)?
-                        || state.agent_has_active_subagents(&agent.id)?
-                    {
-                        agent.status = AgentStatus::Running;
-                        state.set_agent_status(&agent.id, agent.status)?;
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-                let drained = if waiting_on_subagents {
-                    false
-                } else if let Some(agent) = agent.as_mut() {
-                    finish_agent_after_idle(state, agent)?
-                } else {
-                    false
-                };
-                if waiting_on_subagents || drained {
-                    "agent.running"
-                } else {
-                    "agent.done"
-                }
-            }
+            "Stop" => claude_boundary(
+                state,
+                agent.as_ref(),
+                reported_background(&notification.payload),
+            )?,
             "SubagentStart" => {
                 if let Some(agent) = agent.as_mut() {
                     state.agent_subagent_started(
                         &agent.id,
                         super::subagent_id(&notification.payload),
                     )?;
-                    agent.status = AgentStatus::Running;
-                    state.set_agent_status(&agent.id, agent.status)?;
+                    state
+                        .set_agent_status_if(&agent.id, AgentStatus::Running, |_, quiet| !quiet)?;
                 }
                 "agent.subagent_started"
             }
             "SubagentStop" => {
                 if let Some(agent) = agent.as_mut() {
-                    let tracked = state
-                        .agent_subagent_stopped(
-                            &agent.id,
-                            super::subagent_id(&notification.payload),
-                        )?
-                        .is_some();
-                    // A late or duplicate stop with nothing tracked must not
-                    // drag a settled agent back to Running.
-                    if tracked {
-                        agent.status = AgentStatus::Running;
-                        state.set_agent_status(&agent.id, agent.status)?;
-                    }
+                    state.claude_child_stopped(
+                        &agent.id,
+                        pane_id.as_deref(),
+                        reported_session,
+                        super::subagent_id(&notification.payload),
+                    )?;
                 }
                 "agent.subagent_stopped"
             }
             "SessionEnd" => {
                 if let Some(agent) = agent.as_ref() {
-                    state.clear_agent_subagents(&agent.id);
-                    state.set_agent_background_tasks_reported(&agent.id, false)?;
+                    state.clear_claude_activity(&agent.id)?;
                     if matches!(agent.status, AgentStatus::Starting | AgentStatus::Running) {
                         // The session died mid-turn. Hold the queue; a later resume
                         // or idle_prompt must not auto-send follow-ups written for
@@ -1916,6 +1895,20 @@ fn humanize_skill_slug(slug: &str) -> String {
 }
 
 /// Resolves an idle agent: drains the next queued turn, or enters/stays paused.
+fn claude_boundary(
+    state: &AppState,
+    agent: Option<&AgentInfo>,
+    background: Option<crate::state::ClaudeBackground>,
+) -> Result<&'static str, String> {
+    if let Some(agent) = agent
+        && (state.claude_hold_at_boundary(&agent.id, background)?
+            || finish_agent_after_idle(state, agent)?)
+    {
+        return Ok("agent.running");
+    }
+    Ok("agent.done")
+}
+
 /// Returns whether a turn was drained (→ `agent.running`), else not (→ `agent.done`).
 /// Status/paused are written by `advance_after_idle`; nothing is set on the passed
 /// agent (its only later use is its id for the emitted event).
@@ -2006,25 +1999,42 @@ fn payload_contains(value: &Value, needle: &str) -> bool {
     }
 }
 
-/// Reads Claude's `background_tasks` registry snapshot from a Stop payload.
-/// `None` when the field is absent (older Claude versions — callers keep any
-/// previously recorded verdict and the hook-backed subagent tracker applies);
-/// otherwise whether any reported task is still running. Entries without a
-/// status count as running so a schema drift degrades toward waiting one Stop
-/// too long rather than settling Done under live background work; entries with
-/// a terminal status must not pin the agent, or a registry that retains
-/// completed tasks would wedge the session Running forever.
-fn reported_background_tasks_active(payload: &Value) -> Option<bool> {
-    let tasks = payload.get("background_tasks")?.as_array()?;
-    Some(tasks.iter().any(|task| {
-        task.get("status")
-            .and_then(Value::as_str)
-            .is_none_or(|status| status.eq_ignore_ascii_case("running"))
-    }))
+/// Only explicitly identified shell tasks are independent of the conversation.
+/// Preserve unknown live work and missing snapshots conservatively.
+pub(crate) fn reported_background(payload: &Value) -> Option<crate::state::ClaudeBackground> {
+    let mut result = crate::state::ClaudeBackground::default();
+    for task in payload.get("background_tasks")?.as_array()? {
+        if task.get("status").and_then(Value::as_str).is_some_and(|s| {
+            matches!(
+                s.to_ascii_lowercase().as_str(),
+                "completed" | "failed" | "killed" | "stopped" | "cancelled" | "canceled"
+            )
+        }) {
+            continue;
+        }
+        match task.get("type").and_then(Value::as_str) {
+            Some("shell" | "local_shell") => result.shells += 1,
+            Some("subagent" | "local_agent" | "agent") => {
+                if let Some(id) = super::subagent_id(task)
+                    .or_else(|| task.get("id")?.as_str().map(str::trim))
+                    .filter(|id| !id.is_empty())
+                {
+                    result.children.insert(id.to_owned());
+                } else {
+                    result.unknown += 1;
+                }
+            }
+            _ => result.unknown += 1,
+        }
+    }
+    Some(result)
 }
 
-fn is_subagent_payload(value: &Value) -> bool {
-    value.get("agent_id").is_some() || value.get("agentId").is_some()
+pub(crate) fn accepts_tool_result(status: AgentStatus) -> bool {
+    matches!(
+        status,
+        AgentStatus::Starting | AgentStatus::Running | AgentStatus::AwaitingPermission
+    )
 }
 
 /// One-shot correction for a forked agent whose SessionStart delivered the source
@@ -2053,7 +2063,9 @@ fn adopt_forked_session_identity(
     };
     let unbound_or_stale =
         |session_id: Option<&str>| session_id.is_none() || session_id == Some(fork_point.as_str());
-    if !unbound_or_stale(current.session_id.as_deref()) || is_subagent_payload(payload) {
+    if !unbound_or_stale(current.session_id.as_deref())
+        || qmux_proto::hook_payload_is_subagent(payload)
+    {
         return Ok(());
     }
     let Some(session_id) = super::string_field(payload, "session_id")
@@ -3235,6 +3247,9 @@ mod tests {
     }
 
     fn install_agent_pane(state: &AppState) -> Arc<Mutex<Vec<u8>>> {
+        install_test_pane(state, PaneKind::Agent)
+    }
+    fn install_test_pane(state: &AppState, kind: PaneKind) -> Arc<Mutex<Vec<u8>>> {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let pair = native_pty_system()
             .openpty(PtySize {
@@ -3253,8 +3268,8 @@ mod tests {
                     id: "pane-1".to_string(),
                     title: "Claude".to_string(),
                     last_osc_title: None,
-                    kind: PaneKind::Agent,
-                    agent_id: Some("agent-1".to_string()),
+                    agent_id: matches!(kind, PaneKind::Agent).then(|| "agent-1".to_string()),
+                    kind,
                     group_id: "group-1".to_string(),
                     cwd: "/tmp/qmux-hooks-test".to_string(),
                     active_workspace: None,
@@ -4314,53 +4329,352 @@ mod tests {
         assert!(matches!(agent.status, AgentStatus::Done));
     }
 
-    // The ~60s idle notification must honor the wait a Stop established for
-    // reported background tasks, not settle Done and silently cancel it; a
-    // later Stop reporting the registry empty is the terminating signal.
     #[test]
-    fn idle_prompt_keeps_waiting_for_reported_background_tasks() {
-        let state = test_state();
-        install_agent_pane(&state);
+    fn held_stop_blocks_ready_agents_and_child_activity_cannot_resume_the_parent() {
+        for initial in [
+            AgentStatus::Done,
+            AgentStatus::Idle,
+            AgentStatus::AwaitingInput,
+        ] {
+            let state = test_state();
+            let bytes = install_agent_pane(&state);
+            state.set_agent_status("agent-1", initial).unwrap();
+            state.enqueue_agent_turn("agent-1", "next".into()).unwrap();
+            ingest(
+                &state,
+                hook(
+                    "Stop",
+                    json!({"background_tasks":[{"type":"shell","status":"running"},{"type":"subagent","id":"a","status":"pending"}]}),
+                ),
+            );
+            assert_eq!(
+                state.agent("agent-1").unwrap().unwrap().status,
+                AgentStatus::Running
+            );
+            for event in [
+                "SubagentStart",
+                "UserPromptSubmit",
+                "PreToolUse",
+                "PostToolUse",
+                "Stop",
+                "Notification.idle_prompt",
+            ] {
+                ingest(
+                    &state,
+                    hook(event, json!({"agent_id":"a","background_tasks":[]})),
+                );
+            }
+            ingest(&state, hook("PostToolUse", json!({})));
+            assert_eq!(
+                state
+                    .agent_delivery_debug("agent-1")
+                    .unwrap()
+                    .foreground_idle_reason,
+                Some("parent stopped")
+            );
+            assert!(bytes.lock().unwrap().is_empty());
+            ingest(
+                &state,
+                hook(
+                    "SubagentStop",
+                    json!({"agent_id":"a","background_tasks":[]}),
+                ),
+            );
+            assert!(bytes.lock().unwrap().is_empty());
+            ingest(&state, hook("Notification.idle_prompt", json!({})));
+            assert_eq!(written_text(&bytes).matches("next").count(), 1);
+        }
+    }
 
+    #[test]
+    fn shell_pane_without_prompt_hook_observes_terminal_idle() {
+        use crate::pty::program_protocol::{StatusAction, StatusRecord};
+        let state = test_state();
+        install_test_pane(&state, PaneKind::Shell);
+        let writer = state.pane_writer("pane-1").unwrap().unwrap();
+        state.apply_program_status(
+            "pane-1",
+            &writer,
+            StatusAction::Set(StatusRecord {
+                id: String::new(),
+                app: Some("claude-code".into()),
+                state: "idle".into(),
+                kind: None,
+                progress: None,
+                title: None,
+                msg: None,
+            }),
+        );
+        assert_eq!(
+            state
+                .agent_delivery_debug("agent-1")
+                .unwrap()
+                .foreground_idle_reason,
+            Some("terminal idle")
+        );
+    }
+
+    #[test]
+    fn session_replacement_forgets_children_and_rejects_old_stop() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        ingest(&state, hook("SessionStart", json!({"session_id":"old"})));
+        ingest(
+            &state,
+            hook("Stop", json!({"background_tasks":[{"type":"unknown"}]})),
+        );
+        ingest(&state, hook("SessionStart", json!({"session_id":"new"})));
+        state.enqueue_agent_turn("agent-1", "next".into()).unwrap();
+        ingest(
+            &state,
+            hook("Stop", json!({"session_id":"old","background_tasks":[]})),
+        );
+        assert!(bytes.lock().unwrap().is_empty());
+        ingest(&state, hook("Stop", json!({"session_id":"new"})));
+        assert_eq!(written_text(&bytes).matches("next").count(), 1);
+    }
+
+    #[test]
+    fn concurrent_shell_stop_and_idle_do_not_send_two_turns() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        for prompt in ["first", "second"] {
+            state.enqueue_agent_turn("agent-1", prompt.into()).unwrap();
+        }
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                ingest(
+                    &state,
+                    hook(
+                        "Stop",
+                        json!({"background_tasks":[{"type":"shell","status":"running"}]}),
+                    ),
+                )
+            });
+            scope.spawn(|| ingest(&state, hook("Notification.idle_prompt", json!({}))));
+        });
+        assert_eq!(written_text(&bytes).matches("first").count(), 1);
+        assert!(!written_text(&bytes).contains("second"));
+    }
+
+    #[test]
+    fn shell_only_stop_drains_once_and_late_tool_results_stay_settled() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        state.enqueue_agent_turn("agent-1", "next".into()).unwrap();
+        let event = ingest(
+            &state,
+            hook(
+                "Stop",
+                json!({"background_tasks":[{"type":"local_shell","status":"running"}]}),
+            ),
+        );
+        assert_eq!(event.event_type, "agent.running");
+        assert_eq!(written_text(&bytes).matches("next").count(), 1);
+        ingest(&state, hook("UserPromptSubmit", json!({"prompt":"next"})));
+        ingest(&state, hook("Stop", json!({})));
+        for name in ["PostToolUse", "PostToolUseFailure"] {
+            ingest(&state, hook(name, json!({})));
+            assert_eq!(
+                state.agent("agent-1").unwrap().unwrap().status,
+                AgentStatus::Done
+            );
+        }
+    }
+
+    #[test]
+    fn child_attention_preserves_parent_quiet_and_blocks_automatic_dispatch() {
+        use crate::turn_queue::{
+            SubmitAgentTurnRequest, drain_agent_turn_queue_when_ready, submit_agent_turn,
+        };
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
         ingest(
             &state,
             hook(
                 "Stop",
-                json!({
-                    "background_tasks": [{
-                        "id": "task-1",
-                        "type": "local_shell",
-                        "status": "running"
-                    }]
-                }),
+                json!({"background_tasks":[{"type":"subagent","id":"a"}]}),
             ),
         );
-        let event = ingest(
+        for event in [
+            "Elicitation",
+            "Notification.elicitation_dialog",
+            "ElicitationResult",
+            "Notification",
+            "PermissionRequest",
+            "Notification.permission_prompt",
+            "PostToolUse",
+            "PermissionDenied",
+            "PostToolUseFailure",
+            "PreCompact",
+            "PostCompact",
+        ] {
+            ingest(&state, hook(event, json!({"agent_id":"a"})));
+            assert_eq!(
+                state.agent("agent-1").unwrap().unwrap().status,
+                AgentStatus::Running,
+                "{event}"
+            );
+            assert_eq!(
+                state
+                    .agent_delivery_debug("agent-1")
+                    .unwrap()
+                    .foreground_idle_reason,
+                Some("parent stopped"),
+                "{event}"
+            );
+        }
+        // Exercise the reservation checks independently of the hook guard.
+        state
+            .set_agent_status("agent-1", AgentStatus::AwaitingInput)
+            .unwrap();
+        let result = submit_agent_turn(
+            &state,
+            SubmitAgentTurnRequest {
+                agent_id: "agent-1".into(),
+                data: "after child".into(),
+                mode: None,
+            },
+        )
+        .unwrap();
+        assert!(result.queued);
+        assert!(!drain_agent_turn_queue_when_ready(&state, "agent-1").unwrap());
+        assert!(bytes.lock().unwrap().is_empty());
+        ingest(&state, hook("SubagentStop", json!({"agent_id":"a"})));
+        ingest(&state, hook("Notification.idle_prompt", json!({})));
+        assert_eq!(written_text(&bytes).matches("after child").count(), 1);
+    }
+
+    #[test]
+    fn matched_child_after_parent_stop_allows_idle_but_never_sends_itself() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        state.enqueue_agent_turn("agent-1", "next".into()).unwrap();
+        ingest(&state, hook("SubagentStart", json!({"agent_id":"a"})));
+        ingest(
             &state,
             hook(
-                "Notification.idle_prompt",
-                json!({ "hook_event_name": "Notification" }),
+                "Stop",
+                json!({"background_tasks":[{"type":"local_shell","status":"running"},{"type":"local_agent","id":"a","status":"running"},{"type":"subagent","id":"b","status":"running"}]}),
             ),
         );
-        assert_eq!(event.event_type, "agent.running");
-        assert!(matches!(
+        let debug = state.agent_delivery_debug("agent-1").unwrap();
+        assert_eq!(debug.foreground_idle_reason, Some("parent stopped"));
+        assert_eq!(debug.reported_children, 2);
+        for child in ["a", "a", "other"] {
+            ingest(
+                &state,
+                hook(
+                    "SubagentStop",
+                    json!({"agent_id":child,"background_tasks":[]}),
+                ),
+            );
+            assert_eq!(
+                state
+                    .agent_delivery_debug("agent-1")
+                    .unwrap()
+                    .reported_children,
+                1
+            );
+        }
+        ingest(&state, hook("Notification.idle_prompt", json!({})));
+        assert!(bytes.lock().unwrap().is_empty());
+        ingest(&state, hook("SubagentStop", json!({"agent_id":"b"})));
+        assert!(bytes.lock().unwrap().is_empty());
+        ingest(&state, hook("Notification.idle_prompt", json!({})));
+        assert_eq!(written_text(&bytes).matches("next").count(), 1);
+    }
+
+    #[test]
+    fn foreground_hints_never_dispatch_or_settle_and_new_activity_resets_them() {
+        use crate::pty::program_protocol::{StatusAction, StatusRecord};
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        let writer = state.pane_writer("pane-1").unwrap().unwrap();
+        state
+            .mutate_agent("agent-1", |a| {
+                a.session_id = Some("s".into());
+                a.transcript_path = Some("path".into());
+            })
+            .unwrap();
+        ingest(&state, hook("UserPromptSubmit", json!({"prompt":"start"})));
+        state.enqueue_agent_turn("agent-1", "next".into()).unwrap();
+        let report = |id: &str, app: &str, status: &str| {
+            state.apply_program_status(
+                "pane-1",
+                &writer,
+                StatusAction::Set(StatusRecord {
+                    id: id.into(),
+                    app: Some(app.into()),
+                    state: status.into(),
+                    kind: None,
+                    progress: None,
+                    title: None,
+                    msg: None,
+                }),
+            );
+        };
+        let reason = || {
+            state
+                .agent_delivery_debug("agent-1")
+                .unwrap()
+                .foreground_idle_reason
+        };
+        report("child", "claude-code", "done");
+        report("", "other", "idle");
+        assert_eq!(reason(), None);
+        report("", "claude-code", "done");
+        assert_eq!(reason(), Some("terminal idle"));
+        report("", "claude-code", "working");
+        assert_eq!(reason(), None);
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        let now = crate::state::now_millis();
+        assert!(
+            state
+                .claude_transcript_end("agent-1", "path", "other", now)
+                .is_none()
+        );
+        assert!(
+            state
+                .claude_transcript_end("agent-1", "path", "s", 1)
+                .is_none()
+        );
+        assert!(
+            state
+                .claude_transcript_end("agent-1", "path", "s", now)
+                .is_some()
+        );
+        assert_eq!(reason(), Some("transcript completed"));
+        ingest(&state, hook("PreToolUse", json!({})));
+        assert_eq!(reason(), None);
+        assert_eq!(
             state.agent("agent-1").unwrap().unwrap().status,
             AgentStatus::Running
-        ));
+        );
+        assert!(bytes.lock().unwrap().is_empty());
+    }
 
-        ingest(&state, hook("Stop", json!({ "background_tasks": [] })));
+    #[test]
+    fn idle_prompt_ignores_background_shells() {
+        let state = test_state();
+        install_agent_pane(&state);
         let event = ingest(
             &state,
             hook(
-                "Notification.idle_prompt",
-                json!({ "hook_event_name": "Notification" }),
+                "Stop",
+                json!({"background_tasks":[{"type":"local_shell","status":"running"}]}),
             ),
         );
         assert_eq!(event.event_type, "agent.done");
-        assert!(matches!(
-            state.agent("agent-1").unwrap().unwrap().status,
-            AgentStatus::Done
-        ));
+        assert_eq!(
+            state
+                .agent_delivery_debug("agent-1")
+                .unwrap()
+                .background_shells,
+            1
+        );
+        let event = ingest(&state, hook("Notification.idle_prompt", json!({})));
+        assert_eq!(event.event_type, "agent.done");
     }
 
     // A registry that retains finished entries must not pin the agent Running

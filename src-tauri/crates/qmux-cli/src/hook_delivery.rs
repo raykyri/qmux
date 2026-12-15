@@ -624,6 +624,14 @@ fn session_identity(notification: &Value) -> Option<&str> {
     .find_map(|key| payload.get(key).and_then(Value::as_str))
 }
 
+fn claude_child_id(payload: &Value) -> Option<&str> {
+    ["agent_id", "agentId", "subagent_id", "subagentId"]
+        .into_iter()
+        .find_map(|key| payload.get(key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+}
+
 fn notification_is_subagent(
     notification: &Value,
     pinned_session: Option<&str>,
@@ -672,6 +680,42 @@ fn reconcile_snapshot_with_pin(
                 && session_identity(notification).is_some()
                 && session_identity(previous) != session_identity(notification))
     });
+    // A delayed child report must not strip a sibling or a replacement
+    // session's child from the parent's last authoritative registry.
+    if notification["adapterId"] == "claude"
+        && let Some(parent) = previous
+        && parent["event"] == "Stop"
+    {
+        if matches!(
+            notification["event"].as_str(),
+            Some("PostToolUse" | "PostToolUseFailure")
+        ) {
+            return parent.clone();
+        }
+        if notification["event"] == "SubagentStop" {
+            let mut snapshot = parent.clone();
+            if matches!(
+                (session_identity(parent), session_identity(notification)),
+                (Some(bound), Some(reported)) if bound != reported
+            ) {
+                return snapshot;
+            }
+            if let Some(child) = claude_child_id(&notification["payload"])
+                && let Some(tasks) = snapshot
+                    .pointer_mut("/payload/background_tasks")
+                    .and_then(Value::as_array_mut)
+            {
+                tasks.retain(|task| {
+                    !matches!(
+                        task["type"].as_str(),
+                        Some("subagent" | "local_agent" | "agent")
+                    ) || claude_child_id(task).or_else(|| task["id"].as_str().map(str::trim))
+                        != Some(child)
+                });
+            }
+            return snapshot;
+        }
+    }
     let lifecycle = !is_subagent
         && qmux_proto::hook_observation(
             notification
@@ -1171,6 +1215,38 @@ mod tests {
         assert_eq!(events(&dir).unwrap().len(), 1);
         assert!(dir.join("reconciliation.json").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claude_stop_snapshot_survives_late_results_and_retires_one_child() {
+        let parent = json!({"agentId":"a","adapterId":"claude","event":"Stop","payload":{"background_tasks":[{"type":"subagent","id":"a"},{"type":"subagent","id":"b"}]}});
+        let result = json!({"agentId":"a","adapterId":"claude","event":"PostToolUse","payload":{}});
+        assert_eq!(reconcile_snapshot(Some(&parent), &result), parent);
+        let child = json!({"agentId":"a","adapterId":"claude","event":"SubagentStop","payload":{"agent_id":"a"}});
+        let snapshot = reconcile_snapshot(Some(&parent), &child);
+        assert_eq!(snapshot["payload"]["background_tasks"], json!([{"type":"subagent","id":"b"}]));
+    }
+
+    #[test]
+    fn claude_replay_keeps_siblings_and_rejects_old_child_stops() {
+        let parent = json!({
+            "agentId":"a", "adapterId":"claude", "event":"Stop",
+            "payload":{"session_id":"new","background_tasks":[
+                {"type":"subagent","agentId":"same-id","id":"task"},
+                {"type":"subagent","id":"sibling"}
+            ]}
+        });
+        let mut child = json!({
+            "agentId":"a", "adapterId":"claude", "event":"SubagentStop",
+            "payload":{"session_id":"old","agentId":"same-id","background_tasks":[]}
+        });
+        assert_eq!(reconcile_snapshot(Some(&parent), &child), parent);
+        child["payload"]["session_id"] = json!("new");
+        let snapshot = reconcile_snapshot(Some(&parent), &child);
+        assert_eq!(
+            snapshot["payload"]["background_tasks"],
+            json!([{"type":"subagent","id":"sibling"}])
+        );
     }
 
     #[test]

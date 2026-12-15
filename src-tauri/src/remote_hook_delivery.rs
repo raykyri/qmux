@@ -192,6 +192,18 @@ fn reconcile(
         // Never apply an old process's backlog to its replacement in this pane.
         return Ok(());
     }
+    if agent.adapter == "claude" && notification.event == "SubagentStop" {
+        // A replay can retire a known child, but never authorize a send.
+        if let Some(child) = crate::adapters::subagent_id(&notification.payload) {
+            let session = notification
+                .payload
+                .get("session_id")
+                .or_else(|| notification.payload.get("sessionId"))
+                .and_then(Value::as_str);
+            state.claude_child_stopped(&agent.id, Some(pane), session, Some(child))?;
+        }
+        return Ok(());
+    }
     let session = (!hook_payload_is_subagent(&notification.payload))
         .then(|| {
             [
@@ -217,27 +229,24 @@ fn reconcile(
     // any failure cleanup under the same identity-checked model lock below.
     let background_tasks = (agent.adapter == "claude"
         && observation == Some(HookObservation::Stop))
-    .then(|| {
-        notification
-            .payload
-            .get("background_tasks")
-            .and_then(Value::as_array)
-    })
-    .flatten()
-    .map(|tasks| {
-        tasks.iter().any(|task| {
-            task.get("status")
-                .and_then(Value::as_str)
-                .is_none_or(|status| status.eq_ignore_ascii_case("running"))
-        })
-    });
+    .then(|| crate::adapters::claude::reported_background(&notification.payload))
+    .flatten();
     if let Some(updated) = state.reconcile_remote_hook(
         pane,
         &agent.id,
         session,
         observation,
         background_tasks,
-        |current, waiting_on_background| {
+        |current, waiting_on_background, quiet| {
+            if agent.adapter == "claude"
+                && quiet
+                && matches!(
+                    notification.event.as_str(),
+                    "PostToolUse" | "PostToolUseFailure"
+                )
+            {
+                return None;
+            }
             observed_status(
                 &agent.adapter,
                 &notification.event,
@@ -285,6 +294,13 @@ fn observed_status(
         return None;
     }
     match observation? {
+        HookObservation::Running
+            if adapter == "claude"
+                && matches!(event, "PostToolUse" | "PostToolUseFailure")
+                && !crate::adapters::claude::accepts_tool_result(current) =>
+        {
+            None
+        }
         HookObservation::Running => Some(AgentStatus::Running),
         HookObservation::AwaitingPermission => Some(AgentStatus::AwaitingPermission),
         HookObservation::AwaitingInput => Some(AgentStatus::AwaitingInput),

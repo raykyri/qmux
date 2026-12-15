@@ -320,6 +320,22 @@ export default function AgentDebugPanel({
                 {snapshot?.activityRevision ?? "—"} / {snapshot?.statusRevision ?? "—"}
               </dd>
             </div>
+            {snapshot && targetAgent.adapter === "claude" && (
+              <>
+                <div>
+                  <dt>Turn</dt>
+                  <dd>{snapshot.foregroundIdleReason ?? targetAgent.status}</dd>
+                </div>
+                <div>
+                  <dt>Children</dt>
+                  <dd>{snapshot.activeSubagents} tracked · {snapshot.reportedChildren} reported</dd>
+                </div>
+                <div>
+                  <dt>Shells</dt>
+                  <dd>{snapshot.backgroundShells} in last report</dd>
+                </div>
+              </>
+            )}
           </dl>
 
           {snapshot ? (

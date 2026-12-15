@@ -131,9 +131,7 @@ impl AppState {
                 model.agent_activity.remove(&agent_id);
                 model.agent_status_activity.remove(&agent_id);
                 model.agent_active_subagents.remove(&agent_id);
-                model
-                    .agents_with_reported_background_tasks
-                    .remove(&agent_id);
+                model.claude_activity.remove(&agent_id);
                 model.agent_escape_watch.remove(&agent_id);
                 model
                     .agent_submit_watch

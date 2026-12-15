@@ -617,6 +617,10 @@ export interface AgentDeliveryDebugInfo {
   pendingPause: boolean;
   activityRevision: number;
   statusRevision: number;
+  activeSubagents: number;
+  reportedChildren: number;
+  backgroundShells: number;
+  foregroundIdleReason?: string | null;
   queuedTurns: AgentDeliveryDebugTurn[];
   inflight?: AgentDeliveryDebugTurn | null;
   outstandingSends: AgentOutstandingSendDebug[];

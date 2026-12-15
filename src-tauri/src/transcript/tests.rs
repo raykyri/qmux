@@ -162,6 +162,21 @@ fn append_decodes_sparse_records_in_order_and_preserves_byte_boundaries() {
 }
 
 #[test]
+fn claude_foreground_end_requires_a_main_turn_without_newer_work() {
+    let state = test_state();
+    let parser = state.adapters().get("claude").unwrap().transcript_parser();
+    let mut agent = sample_agent(AgentStatus::Running);
+    agent.adapter = "claude".into();
+    let read = |lines: &str| decode_append(parser, "agent-1", 0, 0, lines, Some(&agent)).claude_end;
+    let mut end = json!({"type":"system","subtype":"turn_duration","timestamp":1700000000000_i64,"sessionId":"s"});
+    assert_eq!(read(&format!("{end}\n")), Some(("s".into(), 1700000000000)));
+    let user = json!({"type":"user","message":{"content":"next"}});
+    assert_eq!(read(&format!("{end}\n{user}\n")), None);
+    end["isSidechain"] = json!(true);
+    assert_eq!(read(&format!("{end}\n")), None);
+}
+
+#[test]
 fn rollback_in_a_batch_replaces_appends_but_keeps_live_signals() {
     let state = test_state();
     let parser = state.adapters().get("codex").unwrap().transcript_parser();

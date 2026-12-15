@@ -74,7 +74,17 @@ impl AppState {
         writer: &SharedWriter,
         action: StatusAction,
     ) -> bool {
-        let deferred_ready_agent = {
+        let foreground = match &action {
+            StatusAction::Set(r) if r.id.is_empty() && r.app.as_deref() == Some("claude-code") => {
+                match r.state.as_str() {
+                    "idle" | "done" => Some(Some("terminal idle")),
+                    "working" => Some(None),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let (deferred_ready_agent, foreground_event) = {
             let Ok(mut model) = self.inner.model.lock() else {
                 return false;
             };
@@ -85,12 +95,38 @@ impl AppState {
             if !status.store.apply(action) {
                 return false;
             }
-            if status.store.blocked() {
+            let deferred = if status.store.blocked() {
                 None
             } else {
                 status.deferred_ready_agent.take()
-            }
+            };
+            let event = foreground.and_then(|quiet| {
+                let agent_id = match model.panes.get(id)?.info.agent_id.clone() {
+                    Some(agent_id) => agent_id,
+                    None => {
+                        // A regular shell has no fixed agent. Never guess when
+                        // multiple shell jobs share the same PTY.
+                        let mut bound = model
+                            .agents
+                            .values()
+                            .filter(|a| a.pane_id.as_deref() == Some(id));
+                        let agent_id = bound.next()?.id.clone();
+                        if bound.next().is_some() {
+                            return None;
+                        }
+                        agent_id
+                    }
+                };
+                if model.agents.get(&agent_id)?.pane_id.as_deref() != Some(id) {
+                    return None;
+                }
+                claude_activity::foreground_change(&mut model, &agent_id, quiet)
+            });
+            (deferred, event)
         };
+        if let Some(event) = foreground_event {
+            self.emit(event);
+        }
         if let Some(agent_id) = deferred_ready_agent {
             let state = self.clone();
             let pane_id = id.to_owned();

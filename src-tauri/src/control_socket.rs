@@ -3544,9 +3544,118 @@ mod tests {
     }
 
     #[test]
+    fn replay08_claude_old_session_cannot_replace_current_or_release_children() {
+        let state = replay08_fixture("claude", AgentStatus::Running);
+        replay08_deliver(
+            &state,
+            "start",
+            "claude",
+            "SessionStart",
+            json!({"session_id":"current-session"}),
+            true,
+        );
+        replay08_deliver(
+            &state,
+            "hold",
+            "claude",
+            "Stop",
+            json!({"session_id":"current-session","background_tasks":[{"id":"a","type":"subagent"}]}),
+            true,
+        );
+        state
+            .enqueue_agent_turn("agent-1", "queued".into())
+            .unwrap();
+        for (id, event, payload) in [
+            (
+                "empty",
+                "Stop",
+                json!({"session_id":"old-session","background_tasks":[]}),
+            ),
+            (
+                "unknown",
+                "Stop",
+                json!({"session_id":"old-session","background_tasks":[{"type":"unknown"}]}),
+            ),
+            ("result", "PostToolUse", json!({"session_id":"old-session"})),
+            (
+                "child",
+                "SubagentStop",
+                json!({"session_id":"old-session","agent_id":"a"}),
+            ),
+            ("end", "SessionEnd", json!({"session_id":"old-session"})),
+        ] {
+            replay08_deliver(&state, id, "claude", event, payload, true);
+            let agent = state.agent("agent-1").unwrap().unwrap();
+            assert_eq!(agent.session_id.as_deref(), Some("current-session"));
+            assert_eq!(agent.status, AgentStatus::Running);
+            assert_eq!(
+                state
+                    .agent_delivery_debug("agent-1")
+                    .unwrap()
+                    .reported_children,
+                1
+            );
+        }
+        replay08_deliver(
+            &state,
+            "idle",
+            "claude",
+            "Notification.idle_prompt",
+            json!({"session_id":"current-session"}),
+            false,
+        );
+        assert_eq!(state.agent_queued_turns("agent-1").unwrap().len(), 1);
+        replay08_deliver(
+            &state,
+            "replacement",
+            "claude",
+            "SessionStart",
+            json!({"session_id":"replacement-session"}),
+            true,
+        );
+        assert_eq!(
+            state
+                .agent("agent-1")
+                .unwrap()
+                .unwrap()
+                .session_id
+                .as_deref(),
+            Some("replacement-session")
+        );
+        assert_eq!(
+            state
+                .agent_delivery_debug("agent-1")
+                .unwrap()
+                .reported_children,
+            0
+        );
+    }
+
+    #[test]
     fn replay08_adapter_status_parity_on_supported_hooks() {
         // Empty queues isolate observational status from intentionally live-only dispatch.
         let cases = [
+            (
+                "claude",
+                "PostToolUse",
+                json!({}),
+                AgentStatus::Done,
+                AgentStatus::Done,
+            ),
+            (
+                "claude",
+                "Stop",
+                json!({"background_tasks":[{"type":"shell","status":"running"}]}),
+                AgentStatus::Running,
+                AgentStatus::Done,
+            ),
+            (
+                "claude",
+                "Stop",
+                json!({"background_tasks":[{"type":"subagent","id":"child","status":"running"}]}),
+                AgentStatus::Idle,
+                AgentStatus::Running,
+            ),
             (
                 "antigravity",
                 "PreInvocation",
@@ -3780,14 +3889,23 @@ mod tests {
                 .agent_subagent_started("agent-1", Some("child"))
                 .unwrap();
             state
-                .set_agent_background_tasks_reported("agent-1", true)
+                .claude_hold_at_boundary(
+                    "agent-1",
+                    Some(crate::state::ClaudeBackground {
+                        unknown: 1,
+                        ..Default::default()
+                    }),
+                )
                 .unwrap();
+            state.set_agent_status("agent-1", initial).unwrap();
             replay08_deliver(&state, "end", "claude", "SessionEnd", json!({}), true);
             assert!(!state.agent_has_active_subagents("agent-1").unwrap());
             assert!(
-                !state
-                    .agent_has_reported_background_tasks("agent-1")
+                state
+                    .agent_delivery_debug("agent-1")
                     .unwrap()
+                    .reported_children
+                    == 0
             );
             replay08_deliver(
                 &state,

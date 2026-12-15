@@ -1,3 +1,4 @@
+import { createClaudeActivityTracker } from "../lib/claudeActivity";
 import { measurePaneFrame } from "../domains/panes/panePerformance";
 import type { TranscriptStore } from "../domains/transcript/model/transcriptStore";
 import { recordRemoteStartup, forgetRemoteStartup, forgetRemotePane, rememberRemoteStartupConnection } from "../lib/remoteStartup";
@@ -221,8 +222,36 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
     let disposed = false;
     let unlisten: (() => void) | undefined;
     // Sequences full agent-list refetches so a slow response can't overwrite a
-    // newer snapshot. Only bumped on events that don't already carry the agent.
+    // newer snapshot. Preserve newer per-agent updates during a full refresh.
+    const activity = createClaudeActivityTracker();
     let agentRefreshSeq = 0;
+    let updatedDuringRefresh: Set<string> | undefined;
+    const refreshAgents = async () => {
+      const seq = ++agentRefreshSeq;
+      try {
+        while (!disposed && seq === agentRefreshSeq) {
+          const newer = new Set<string>();
+          updatedDuringRefresh = newer;
+          const list = await listAgents();
+          if (disposed || seq !== agentRefreshSeq) return;
+          // A missing ID may be a new spawn or a removal. Take a fresh
+          // snapshot in that case instead of dropping or reviving the agent.
+          const ids = new Set(list.map((agent) => agent.id));
+          if ([...newer].some((id) => !ids.has(id))) continue;
+          updatedDuringRefresh = undefined;
+          setAgents((current) => {
+            if (!newer.size) return list;
+            const live = new Map(current.map((agent) => [agent.id, agent]));
+            return list.map((agent) =>
+              newer.has(agent.id) ? live.get(agent.id) ?? agent : agent,
+            );
+          });
+          return;
+        }
+      } finally {
+        if (seq === agentRefreshSeq) updatedDuringRefresh = undefined;
+      }
+    };
     // Same idea for pane-list refetches (a fork adds a pane backend-side).
     let panesRefreshSeq = 0;
     let groupsRefreshSeq = 0;
@@ -459,7 +488,11 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
         // agent fall back to a sequenced refetch.
         const updatedAgent = event.payload.agent;
         if (isAgentInfo(updatedAgent)) {
-          setAgents((current) => upsertAgent(current, updatedAgent));
+          const fresh = activity.accept(event);
+          if (fresh.snapshot) {
+            updatedDuringRefresh?.add(updatedAgent.id);
+            setAgents((current) => upsertAgent(current, updatedAgent));
+          }
           if (event.type === "agent.spawned") {
             onAgentSpawned?.(
               updatedAgent,
@@ -477,11 +510,12 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
           // update surgically, but they are not lifecycle activity. In
           // particular, a sibling shell prompt must not make a restored agent
           // with a stale `running` status light up as "Working…".
-          if (agentEventAffectsThinkingState(event.type)) {
+          if (fresh.indicator && agentEventAffectsThinkingState(event.type)) {
             const working =
               updatedAgent.status === "running" || updatedAgent.status === "starting";
             setThinkingAgentIds((prev) => {
-              const shouldThink = working && event.type !== "agent.recovered";
+              const shouldThink =
+                working && event.type !== "agent.recovered" && event.payload.claudeQuiet !== true;
               if (shouldThink === prev.has(updatedAgent.id)) {
                 return prev;
               }
@@ -495,14 +529,7 @@ export function useQmuxEvents(handlers: UseQmuxEventsHandlers) {
             });
           }
         } else {
-          const seq = (agentRefreshSeq += 1);
-          void listAgents()
-            .then((list) => {
-              if (!disposed && seq === agentRefreshSeq) {
-                setAgents(list);
-              }
-            })
-            .catch(() => undefined);
+          void refreshAgents().catch(() => undefined);
         }
       }
       if (event.agentId && event.type === "agent.prompt_submitted") {
