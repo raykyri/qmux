@@ -1,4 +1,5 @@
 import { Button } from "../../../components/ui";
+import { claudeBadgeStatus } from "../../../lib/claudeActivity";
 import { programActivity } from "../../../lib/programStatus";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { FolderGit2, PictureInPicture2, X } from "lucide-react";
@@ -73,12 +74,13 @@ export function PaneTabRow({
     handlePaneTabClosePointerDown, handlePaneTabCloseClick,
   } = actions;
   const paneAgent = agentByPaneId.get(pane.id);
-  const displayStatus = rootStatus ? programActivity(rootStatus) : paneAgent?.status;
-  const dismissProgram = allowDrag && rootStatus && rootStatus.state !== "idle" && paneStatus
+  const badge = claudeBadgeStatus(paneAgent, rootStatus);
+  const displayStatus = badge ?? (rootStatus ? programActivity(rootStatus) : paneAgent?.status);
+  const dismissProgram = allowDrag && !badge && rootStatus && rootStatus.state !== "idle" && paneStatus
     ? () => dismissProgramStatus(pane.id, rootStatus)
     : undefined;
   const clearIndicator = dismissProgram ?? (
-    allowDrag && !rootStatus && (paneAgent?.status === "running" || paneAgent?.status === "starting")
+    allowDrag && !badge && !rootStatus && (paneAgent?.status === "running" || paneAgent?.status === "starting")
       ? () => void clearAgentWorkingIndicator(paneAgent.id)
       : undefined
   );

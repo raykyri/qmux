@@ -193,7 +193,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
         }
         let nextHandoff = handoffFromAgent(agent, pane, assistantLabel);
         let nextThinking =
-          !activity.current.quiet(agentId) && (agent?.status === "running" || agent?.status === "starting");
+          !(agent?.claudeActivity?.quiet ?? activity.current.quiet(agentId)) && (agent?.status === "running" || agent?.status === "starting");
         const queued = pendingRef.current;
         pendingRef.current = [];
         for (const event of queued) {

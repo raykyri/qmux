@@ -3907,6 +3907,15 @@ mod tests {
                     .reported_children
                     == 0
             );
+            let after_end = state.agent("agent-1").unwrap().unwrap().status;
+            assert_eq!(
+                after_end,
+                if initial == AgentStatus::Running {
+                    AgentStatus::Done
+                } else {
+                    initial
+                }
+            );
             replay08_deliver(
                 &state,
                 "idle",
@@ -3915,10 +3924,38 @@ mod tests {
                 json!({}),
                 true,
             );
+            assert_eq!(state.agent("agent-1").unwrap().unwrap().status, after_end);
+        }
+    }
+
+    #[test]
+    fn replay08_reconnect_cannot_settle_a_newer_live_prompt() {
+        let state = replay08_fixture("claude", AgentStatus::Running);
+        replay08_deliver(
+            &state,
+            "live",
+            "claude",
+            "UserPromptSubmit",
+            json!({"prompt":"current","_qmuxHookStartedNs":40}),
+            false,
+        );
+        state
+            .enqueue_agent_turn("agent-1", "keep queued".into())
+            .unwrap();
+        for (id, event, body) in [
+            ("older", "Stop", json!({"_qmuxHookStartedNs":30})),
+            ("legacy", "Stop", json!({})),
+            ("idle", "Notification.idle_prompt", json!({})),
+        ] {
+            replay08_deliver(&state, id, "claude", event, body, true);
             assert_eq!(
                 state.agent("agent-1").unwrap().unwrap().status,
-                AgentStatus::Done
+                AgentStatus::Running
             );
+            assert!(
+                !crate::turn_queue::drain_agent_turn_queue_when_ready(&state, "agent-1").unwrap()
+            );
+            assert_eq!(state.agent_queued_turns("agent-1").unwrap().len(), 1);
         }
     }
 

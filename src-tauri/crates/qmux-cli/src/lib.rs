@@ -137,6 +137,12 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             Ok(true)
         }
         "notify" => {
+            // Capture before reading stdin or waiting for transport. Compare only
+            // against hooks from this same agent, never against the receiving Mac.
+            let started = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|duration| duration.as_nanos() as u64);
             let event = args
                 .next()
                 .ok_or_else(|| "usage: qmux notify <event>".to_string())?;
@@ -145,6 +151,11 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
                 .read_to_string(&mut stdin)
                 .map_err(|err| format!("failed to read stdin: {err}"))?;
             let mut payload = parse_payload(&stdin);
+            if env::var("QMUX_ADAPTER_ID").map_or(true, |adapter| adapter == "claude")
+                && let Some(object) = payload.as_object_mut()
+            {
+                object.insert("_qmuxHookStartedNs".into(), json!(started));
+            }
             #[cfg(target_os = "macos")]
             if event == "SessionStart"
                 && args.next().as_deref() == Some("--emit-claude-program-resume")

@@ -929,6 +929,8 @@ pub struct AgentDeliveryDebugInfo {
     pub active_subagents: usize,
     pub reported_children: usize,
     pub background_shells: usize,
+    pub prompt_generation: u64,
+    pub dispatch_block: Option<&'static str>,
     pub foreground_idle_reason: Option<&'static str>,
     pub queued_turns: Vec<AgentDeliveryDebugTurn>,
     pub inflight: Option<AgentDeliveryDebugTurn>,
@@ -1336,7 +1338,8 @@ fn queued_turn_wait_is_resolved_locked(model: &Model, wait_for: &QueuedTurnWait)
     // its child adopts a distinct session and accepts the launch prompt. Both are
     // unfinished target work: without these transient guards a waiter can observe the
     // misleading empty-queue + Done snapshot in either handoff window.
-    if model.agent_draining.contains(&target.id)
+    if claude_activity::blocks_automatic_send(model, &target.id)
+        || model.agent_draining.contains(&target.id)
         || model.agent_fork_barriers.contains_key(&target.id)
     {
         return false;
@@ -5412,6 +5415,13 @@ impl AppState {
                             .or_default();
                         activity.last_activity_ms = now_millis();
                         activity.quiet = None;
+                        if matches!(
+                            status,
+                            AgentStatus::Done | AgentStatus::Failed | AgentStatus::Idle
+                        ) {
+                            activity.needs_completion = false;
+                            activity.stopped_generation = None;
+                        }
                     }
                     bump_agent_activity_locked(&mut model, agent_id);
                     bump_agent_status_activity_locked(&mut model, agent_id);
@@ -5455,6 +5465,7 @@ impl AppState {
         agent_id: &str,
         session: Option<&str>,
         observation: Option<qmux_proto::HookObservation>,
+        notification: &crate::adapters::AdapterNotification,
         background_tasks: Option<ClaudeBackground>,
         // Pure classification only: called under the model lock so SessionEnd
         // and background-work policy use the same state as the cleanup below.
@@ -5493,6 +5504,27 @@ impl AppState {
             {
                 return Ok(None);
             }
+            if is_claude && observation.is_some() {
+                let activity = model
+                    .claude_activity
+                    .entry(agent_id.to_owned())
+                    .or_default();
+                if !activity.accept_order(
+                    notification
+                        .payload
+                        .get("_qmuxHookStartedNs")
+                        .and_then(serde_json::Value::as_u64),
+                    &notification.event,
+                ) {
+                    return Ok(None);
+                }
+                // Replay cannot certify completion of a live prompt. Keep the
+                // latch through reconnect, including for legacy untagged hooks.
+                if activity.needs_completion && observation == Some(HookObservation::Stop) {
+                    activity.quiet = Some("replayed stop");
+                    return Ok(model.agents.get(agent_id).cloned());
+                }
+            }
             if new_session {
                 model.claude_activity.remove(agent_id);
             }
@@ -5510,6 +5542,34 @@ impl AppState {
                     .entry(agent_id.to_owned())
                     .or_default()
                     .background = background;
+            }
+            if is_claude
+                && notification.event == "UserPromptSubmit"
+                && !notification
+                    .payload
+                    .get("prompt")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(crate::turn_queue::is_shell_escape_turn)
+                && observation == Some(HookObservation::Running)
+            {
+                model
+                    .claude_activity
+                    .entry(agent_id.to_owned())
+                    .or_default()
+                    .begin_prompt();
+            }
+            if is_claude
+                && matches!(
+                    observation,
+                    Some(HookObservation::Stop | HookObservation::StopFailure)
+                )
+            {
+                let activity = model
+                    .claude_activity
+                    .entry(agent_id.to_owned())
+                    .or_default();
+                activity.stopped_generation = None;
+                activity.needs_completion = false;
             }
             let waiting_on_background = is_claude && claude_activity::waiting(&model, agent_id);
             let quiet = model
@@ -6139,7 +6199,15 @@ impl AppState {
     /// with the popped turn. The check-and-claim is atomic under the model lock, which
     /// is what prevents the double-send race.
     pub fn claim_ready_agent_turn(&self, agent_id: &str) -> Result<AgentTurnClaim, String> {
-        self.claim_agent_turn(agent_id, None, false, None)
+        self.claim_agent_turn(agent_id, None, false, None, None)
+    }
+
+    pub(crate) fn claim_uncertain_turn(
+        &self,
+        agent_id: &str,
+        expected_id: &str,
+    ) -> Result<AgentTurnClaim, String> {
+        self.claim_agent_turn(agent_id, None, false, None, Some(expected_id))
     }
 
     /// [`claim_ready_agent_turn`] for automatic drains. With `ready_statuses` set, the
@@ -6154,7 +6222,7 @@ impl AppState {
         ready_statuses: Option<&[AgentStatus]>,
         deferred_writer: Option<&SharedWriter>,
     ) -> Result<AgentTurnClaim, String> {
-        self.claim_agent_turn(agent_id, ready_statuses, true, deferred_writer)
+        self.claim_agent_turn(agent_id, ready_statuses, true, deferred_writer, None)
     }
 
     fn claim_agent_turn(
@@ -6163,6 +6231,7 @@ impl AppState {
         ready_statuses: Option<&[AgentStatus]>,
         automatic: bool,
         deferred_writer: Option<&SharedWriter>,
+        uncertain_turn_id: Option<&str>,
     ) -> Result<AgentTurnClaim, String> {
         let claim = {
             let mut model = self
@@ -6173,6 +6242,18 @@ impl AppState {
             if model.agents.get(agent_id).is_none_or(|agent| {
                 agent.pane_id.is_none() && agent.orphaned_queue_pane_id.is_none()
             }) {
+                return Ok(AgentTurnClaim::Idle);
+            }
+            // Recheck the visible override and the exact queue head under
+            // the claim lock. A Stop or reorder may have won the click race.
+            if let Some(expected) = uncertain_turn_id
+                && (!claude_activity::uncertain(&model, &model.agents[agent_id])
+                    || model
+                        .agent_turn_queues
+                        .get(agent_id)
+                        .and_then(|q| q.front())
+                        .is_none_or(|turn| turn.id != expected || turn.wait_for.is_some()))
+            {
                 return Ok(AgentTurnClaim::Idle);
             }
             if let Some(writer) = deferred_writer
@@ -6248,6 +6329,9 @@ impl AppState {
                 .map_err(|_| "model lock poisoned".to_string())?;
             if !model.agents.contains_key(agent_id) {
                 return Ok(IdleAdvance::Idle);
+            }
+            if claude_activity::blocks_automatic_send(&model, agent_id) {
+                return Ok(IdleAdvance::Busy);
             }
             if model.agent_draining.contains(agent_id) {
                 // Another drain is mid-send; it owns the status transition. Leave the
@@ -7000,6 +7084,8 @@ impl AppState {
             reported_children: activity
                 .map_or(0, |a| a.background.children.len() + a.background.unknown),
             background_shells: activity.map_or(0, |a| a.background.shells),
+            prompt_generation: activity.map_or(0, |a| a.generation),
+            dispatch_block: claude_activity::block_reason(&model, agent_id),
             foreground_idle_reason: activity.and_then(|a| a.quiet),
             typing: model.agent_typing.contains(agent_id),
             draining: model.agent_draining.contains(agent_id),

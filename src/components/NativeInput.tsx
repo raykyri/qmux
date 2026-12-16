@@ -943,7 +943,7 @@ export default function NativeInput({
     }
   }
 
-  async function sendNextQueuedTurn() {
+  async function sendNextQueuedTurn(uncertainTurnId?: string) {
     if (submitting || queuedTurns.length === 0) {
       return;
     }
@@ -951,7 +951,7 @@ export default function NativeInput({
     const nextTurn = queuedTurns[0];
     if (!beginSubmission()) return;
     try {
-      const result = await sendNextQueuedAgentTurn(agent.id);
+      const result = await sendNextQueuedAgentTurn(agent.id, uncertainTurnId);
       onQueueChange(agent.id, result.queuedTurns);
       if (result.sent) {
         recordRecentMessage(nextTurn.text);
@@ -1318,6 +1318,23 @@ export default function NativeInput({
           <span>No turns queued</span>
         </div>
       ) : null}
+      {queuedTurns.length > 0 && agent.claudeActivity?.waitingForCompletion &&
+        !paused && !awaitingPermission && !queuedTurns[0].waitFor && (
+          <div className="queued-completion-hold">
+            <span role="status">{queuedTurns.length} queued · Waiting for completion</span>
+            <Button
+              type="button"
+              variant="link"
+              disabled={submitting}
+              onClick={() => {
+                textareaRef.current?.focus();
+                void sendNextQueuedTurn(queuedTurns[0].id);
+              }}
+            >
+              Send next now
+            </Button>
+          </div>
+        )}
       <div
         ref={composerRef}
         className={`native-input-composer${fileDropActive ? " is-file-drop-target" : ""}`}

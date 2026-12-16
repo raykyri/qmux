@@ -283,6 +283,12 @@ export interface ProgramStatusRecord {
 }
 
 export interface AgentInfo {
+  claudeActivity?: {
+    quiet: boolean;
+    attention?: "awaitingPermission" | "awaitingInput" | null;
+    background: boolean;
+    waitingForCompletion: boolean;
+  };
   id: string;
   groupId: string;
   adapter: string;
@@ -620,6 +626,8 @@ export interface AgentDeliveryDebugInfo {
   activeSubagents: number;
   reportedChildren: number;
   backgroundShells: number;
+  promptGeneration: number;
+  dispatchBlock?: string | null;
   foregroundIdleReason?: string | null;
   queuedTurns: AgentDeliveryDebugTurn[];
   inflight?: AgentDeliveryDebugTurn | null;

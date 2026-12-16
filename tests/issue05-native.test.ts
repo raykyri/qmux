@@ -55,7 +55,9 @@ function Harness() {
         ? { remoteId: 'remote', tmuxServer: 'qmux', tmuxSession: id }
         : null,
     } as any,
-    agent: { id, adapter: 'claude', status: 'idle', sessionId: 'session-' + id } as any,
+    agent: { id, adapter: 'claude', status: id === 'uncertain' ? 'running' : 'idle',
+      claudeActivity: id === 'uncertain' ? { quiet: true, waitingForCompletion: true, background: false } : undefined,
+      sessionId: 'session-' + id } as any,
     agentMayBeBackgrounded: false, draft: drafts[id] ?? '', queuedTurns: queues[id] ?? [], waitTargets: [], queueSplit: splits[id] ?? false,
     onToggleQueueSplit: () => setSplits(current => ({ ...current, [id]: !current[id] })),
     requireCmdEnterToSend: false, pasteProtection: { confirmMultiLinePaste: true, confirmPasteOverChars: 250000 },
@@ -86,7 +88,7 @@ async function mount(initial: Record<string, string>, initialQueues: Record<stri
       clipboardWrites.push(args?.text ?? '');
       return null;
     }
-    if (command === 'agent_submit_turn' || command === 'agent_remove_queued_turn' || command === 'save_pasted_image' || command === 'agent_queue_delivery_turn')
+    if (command === 'agent_send_next_queued_turn' || command === 'agent_submit_turn' || command === 'agent_remove_queued_turn' || command === 'save_pasted_image' || command === 'agent_queue_delivery_turn')
       return new Promise((resolve, reject) => pending.push({ command, args, resolve, reject }));
     if (command === 'prompt_library_list')
       return { prompts: [] };
@@ -468,4 +470,24 @@ test('composer layout toggles are scoped to the selected panel and restore menu 
   assert.equal(pin().getAttribute('aria-checked'), 'true');
   await act(() => pin().dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
   assert.equal(document.querySelector('[role="menu"]'), null);
+});
+
+test('uncertain completion offers a manual single send and keeps the draft', async () => {
+  const first = { id: 'q1', text: 'first', createdAt: 0 };
+  const second = { id: 'q2', text: 'second', createdAt: 1 };
+  await mount({ uncertain: 'draft' }, { A: [first], uncertain: [first, second] });
+  assert.doesNotMatch(document.body.textContent!, /Waiting for completion/);
+  await switchTo('uncertain');
+  assert.match(document.body.textContent!, /2 queued · Waiting for completion/);
+  assert.equal(pending.length, 0);
+  await click('Send next now');
+  assert.equal(pending[0].command, 'agent_send_next_queued_turn');
+  assert.equal(pending[0].args.agentId, 'uncertain');
+  assert.equal(pending[0].args.uncertainTurnId, 'q1');
+  assert.ok(button('Send next now').disabled);
+  await finish(0, { queuedTurns: [second], sent: true });
+  assert.equal(pending.length, 1);
+  assert.equal(textarea().value, 'draft');
+  assert.equal(document.activeElement, textarea());
+  assert.deepEqual(queues.uncertain, [second]);
 });

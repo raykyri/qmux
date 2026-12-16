@@ -1731,8 +1731,8 @@ fn research_workspace_reveal(
 }
 
 #[tauri::command]
-async fn list_agents(state: tauri::State<'_, AppState>) -> Result<Vec<AgentInfo>, String> {
-    state.list_agents()
+async fn list_agents(state: tauri::State<'_, AppState>) -> Result<Vec<serde_json::Value>, String> {
+    state.agent_views()
 }
 
 #[tauri::command]
@@ -3506,7 +3506,11 @@ fn agent_move_queued_turn(
 fn agent_send_next_queued_turn(
     state: tauri::State<'_, AppState>,
     agent_id: String,
+    uncertain_turn_id: Option<String>,
 ) -> Result<SendNextQueuedAgentTurnResult, String> {
+    if let Some(id) = uncertain_turn_id {
+        return turn_queue::send_uncertain_turn(&state, &agent_id, &id);
+    }
     send_next_queued_agent_turn(&state, &agent_id)
 }
 
@@ -3632,8 +3636,9 @@ fn agent_acknowledge(
 fn agent_clear_working_status(
     state: tauri::State<'_, AppState>,
     agent_id: String,
-) -> Result<AgentInfo, String> {
-    clear_agent_working_status(&state, &agent_id)
+) -> Result<serde_json::Value, String> {
+    clear_agent_working_status(&state, &agent_id)?;
+    state.agent_view(&agent_id)
 }
 
 #[tauri::command]

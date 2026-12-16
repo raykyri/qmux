@@ -17,6 +17,17 @@
   pointer-events: none;
 }
 
+.queued-completion-hold {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-block: 4px;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
 .queued-turn-stack {
   display: grid;
   align-content: start;

@@ -327,6 +327,14 @@ export default function AgentDebugPanel({
                   <dd>{snapshot.foregroundIdleReason ?? targetAgent.status}</dd>
                 </div>
                 <div>
+                  <dt>Prompt generation</dt>
+                  <dd>{snapshot.promptGeneration}</dd>
+                </div>
+                <div>
+                  <dt>Dispatch hold</dt>
+                  <dd>{snapshot.dispatchBlock ?? "None"}</dd>
+                </div>
+                <div>
                   <dt>Children</dt>
                   <dd>{snapshot.activeSubagents} tracked · {snapshot.reportedChildren} reported</dd>
                 </div>

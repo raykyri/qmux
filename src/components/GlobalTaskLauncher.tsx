@@ -1,3 +1,4 @@
+import { claudeBadgeStatus } from "../lib/claudeActivity";
 import { ComposerDrafts, remainingComposerDraft } from "../lib/composerDrafts";
 import { TauriEvent } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -882,8 +883,9 @@ export default function GlobalTaskLauncher() {
                   {bucket.targets.map((target) => {
                     const isSelected = target.agent.id === selectedAgentId;
                     const waits = queueWaitsOnOtherAgent(target.agent.id, target.queue);
+                    const badge = claudeBadgeStatus(target.agent) ?? target.agent.status;
                     const pill = agentTabStatusPill(
-                      target.agent.status,
+                      badge,
                       target.queue.length,
                       waits,
                     );
@@ -904,7 +906,7 @@ export default function GlobalTaskLauncher() {
                           onClick={() => selectTarget(target.agent.id, "textarea")}
                         >
                           <span
-                            className={agentTabStatusDotClass(target.agent.status, waits)}
+                            className={agentTabStatusDotClass(badge, waits)}
                             aria-hidden="true"
                           />
                           <span className="pane-tab-content">

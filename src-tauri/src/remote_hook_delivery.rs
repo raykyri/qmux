@@ -236,6 +236,7 @@ fn reconcile(
         &agent.id,
         session,
         observation,
+        notification,
         background_tasks,
         |current, waiting_on_background, quiet| {
             if agent.adapter == "claude"
@@ -307,6 +308,9 @@ fn observed_status(
         // Codex Stop also fires between guardian jobs within a turn. Only
         // transcript completion can settle it.
         HookObservation::Stop if adapter == "codex" => None,
+        // Replayed idle cannot certify which prompt ended, even if the
+        // recovered snapshot has no remaining children.
+        HookObservation::IdlePrompt if adapter == "claude" => None,
         HookObservation::Stop | HookObservation::IdlePrompt if waiting_on_background => {
             Some(AgentStatus::Running)
         }
@@ -332,7 +336,19 @@ mod tests {
 
     #[test]
     fn replay_observations_respect_background_work_and_resolved_prompts() {
-        for event in ["Stop", "Notification.idle_prompt"] {
+        assert_eq!(
+            observed_status(
+                "claude",
+                "Notification.idle_prompt",
+                &Value::Null,
+                Some(HookObservation::IdlePrompt),
+                false,
+                AgentStatus::Running
+            ),
+            None
+        );
+        {
+            let event = "Stop";
             let observation = hook_observation(event, &Value::Null);
             assert_eq!(
                 observed_status(

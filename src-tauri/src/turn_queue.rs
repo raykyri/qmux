@@ -877,6 +877,9 @@ fn hold_queue_and_settle(
     settled_status: AgentStatus,
     release_waiters: bool,
 ) -> Result<IdleResolution, String> {
+    // A paused interruption or failure must not reuse an earlier held Stop.
+    // Explicit Unpause can resume the queue once the normal gates allow it.
+    state.cancel_claude_turn(agent_id)?;
     // This is not a successful completion, so a stale queued-send record must not
     // look like "already drained" to a later idle, and must not block Unpause.
     let _ = state.clear_agent_outstanding_sends(agent_id);
@@ -1321,11 +1324,31 @@ pub fn send_next_queued_agent_turn(
     state: &AppState,
     agent_id: &str,
 ) -> Result<SendNextQueuedAgentTurnResult, String> {
+    dispatch_next(state, agent_id, state.claim_ready_agent_turn(agent_id)?)
+}
+
+pub(crate) fn send_uncertain_turn(
+    state: &AppState,
+    agent_id: &str,
+    expected_id: &str,
+) -> Result<SendNextQueuedAgentTurnResult, String> {
+    dispatch_next(
+        state,
+        agent_id,
+        state.claim_uncertain_turn(agent_id, expected_id)?,
+    )
+}
+
+fn dispatch_next(
+    state: &AppState,
+    agent_id: &str,
+    claim: AgentTurnClaim,
+) -> Result<SendNextQueuedAgentTurnResult, String> {
     // The explicit "send top item now" action dispatches exactly one turn — a
     // front delivery turn spawns its pane without cascading into the rest of the
     // queue, unlike the automatic drains, which keep going while the agent stays
     // idle. `sent` reports whether the top item was dispatched, whatever its kind.
-    let sent = match state.claim_ready_agent_turn(agent_id)? {
+    let sent = match claim {
         AgentTurnClaim::Ready {
             turn,
             pending,

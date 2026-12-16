@@ -296,6 +296,7 @@ import {
 } from "./lib/appHelpers";
 import { sanitizeTerminalTitle } from "./lib/terminalTitle";
 import { unconfiguredSshAliases } from "./lib/remoteSettings";
+import { claudeBadgeStatus } from "./lib/claudeActivity";
 import { agentTabStatusDotClass, agentTabStatusPill } from "./lib/composerActions";
 import {
   desiredNativeTerminalKeyboardOwner,
@@ -2401,12 +2402,18 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
   function paneTabStatusTone(pane: PaneInfo, agent: AgentInfo | undefined): MenuBarStatusTone {
     const root = rootProgramStatus(pane.id);
+    const badge = claudeBadgeStatus(agent, root);
+    if (badge) return agentStatusTone(badge);
     if (root) return agentStatusTone(programActivity(root));
     return agent ? agentStatusTone(agent.status) : "idle";
   }
 
   function paneTabStatusLabel(pane: PaneInfo, agent: AgentInfo | undefined): string | null {
     const root = rootProgramStatus(pane.id);
+    const badge = claudeBadgeStatus(agent, root);
+    if (badge) {
+      return agentTabStatusPill(badge, queuedTurnsForAgent(agent).length, paneWaitsOnOtherPane(agent));
+    }
     if (root) {
       return programStatusPill(root, queuedTurnsForAgent(agent).length, paneWaitsOnOtherPane(agent));
     }
@@ -2432,9 +2439,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   function collapsedGroupActivity(groupPanes: PaneInfo[]) {
     return groupPanes.flatMap((pane) => {
       const root = rootProgramStatus(pane.id);
-      const status = root ? programActivity(root) : agentByPaneId.get(pane.id)?.status;
+      const agent = agentByPaneId.get(pane.id);
+      const badge = claudeBadgeStatus(agent, root);
+      const status = badge ?? (root ? programActivity(root) : agent?.status);
       if (!status || status === "idle" || status === "done") return [];
-      const label = root ? programStatusLabel(root) : (agentStatusLabel(status) ?? status);
+      const label = root && !badge ? programStatusLabel(root) : (agentStatusLabel(status) ?? status);
       return [{ id: pane.id, status, label }];
     });
   }

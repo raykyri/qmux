@@ -177,7 +177,10 @@ impl CompletionSoundState {
         // resumed, or finished work. Letting their persisted status participate
         // here could arm a restored `running` agent for a false completion sound
         // merely because a sibling shell observed a branch change.
-        if event.event_type == "agent.workspace_changed" {
+        if matches!(
+            event.event_type.as_str(),
+            "agent.workspace_changed" | "agent.foreground_changed"
+        ) {
             return None;
         }
 

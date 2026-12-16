@@ -1033,8 +1033,8 @@ export function reorderQueuedAgentTurn(
   });
 }
 
-export function sendNextQueuedAgentTurn(agentId: string) {
-  return invoke<SendNextQueuedAgentTurnResult>("agent_send_next_queued_turn", { agentId });
+export function sendNextQueuedAgentTurn(agentId: string, uncertainTurnId?: string) {
+  return invoke<SendNextQueuedAgentTurnResult>("agent_send_next_queued_turn", { agentId, uncertainTurnId });
 }
 
 export type AgentDebugInputKind = "textOnly" | "returnOnly" | "textAndReturn";

@@ -941,6 +941,45 @@ impl ClaudeAdapter {
                 json!({}),
             )));
         }
+        if let Some(current) = agent.as_ref() {
+            // A child has its own timeline. A late child event must never
+            // supersede the parent's prompt or completion evidence.
+            if child {
+                if let Some(id) = super::subagent_id(&notification.payload) {
+                    let attention = match notification.event.as_str() {
+                        "PermissionRequest" | "Notification.permission_prompt" => {
+                            Some(Some(AgentStatus::AwaitingPermission))
+                        }
+                        "Elicitation" | "Notification.elicitation_dialog" => {
+                            Some(Some(AgentStatus::AwaitingInput))
+                        }
+                        "PermissionDenied" | "ElicitationResult" | "PostToolUse"
+                        | "PostToolUseFailure" => Some(None),
+                        _ => None,
+                    };
+                    if let Some(attention) = attention {
+                        state.claude_child_attention(&current.id, id, attention)?;
+                    }
+                }
+            } else if !matches!(
+                notification.event.as_str(),
+                "SubagentStart" | "SubagentStop"
+            ) && !state.accept_claude_hook(
+                &current.id,
+                notification
+                    .payload
+                    .get("_qmuxHookStartedNs")
+                    .and_then(Value::as_u64),
+                &notification.event,
+            )? {
+                return Ok(AdapterNotificationOutcome::Event(QmuxEvent::new(
+                    "agent.stale_hook",
+                    pane_id,
+                    Some(current.id.clone()),
+                    json!({}),
+                )));
+            }
+        }
         let event_type = match notification.event.as_str() {
             // Surface child requests to observers without changing the
             // parent's readiness or foreground state, including on resolution.
@@ -1054,6 +1093,7 @@ impl ClaudeAdapter {
                         .then(|| super::string_field(&notification.payload, "prompt"))
                         .flatten();
                     if !child && !prompt.as_deref().is_some_and(is_shell_escape_turn) {
+                        state.claude_prompt(&agent.id)?;
                         agent.status = AgentStatus::Running;
                         state.set_agent_status(&agent.id, agent.status)?;
                     }
@@ -1135,7 +1175,12 @@ impl ClaudeAdapter {
             event if event.starts_with("Notification") => {
                 let notification_kind = notification_kind(&notification);
                 if matches!(notification_kind, NotificationKind::IdlePrompt) {
-                    claude_boundary(state, agent.as_ref(), None)?
+                    match agent.as_ref() {
+                        Some(a) if !state.claude_idle_is_hint(&a.id)? => {
+                            claude_boundary(state, agent.as_ref(), None)?
+                        }
+                        _ => "agent.foreground_changed",
+                    }
                 } else {
                     if let Some(agent) = agent.as_mut() {
                         agent.status = notification_status(notification_kind);
@@ -3920,7 +3965,7 @@ mod tests {
                 json!({ "hook_event_name": "Notification" }),
             ),
         );
-        assert_eq!(event.event_type, "agent.done");
+        assert_eq!(event.event_type, "agent.foreground_changed");
         assert_eq!(
             state.list_agent_turn_queue("agent-1").unwrap(),
             vec!["follow up".to_string()]
@@ -3973,7 +4018,7 @@ mod tests {
                 json!({ "hook_event_name": "Notification" }),
             ),
         );
-        assert_eq!(event.event_type, "agent.running");
+        assert_eq!(event.event_type, "agent.foreground_changed");
 
         let event = ingest(&state, hook("Stop", json!({})));
         assert_eq!(event.event_type, "agent.running");
@@ -4289,7 +4334,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_prompt_drains_one_queued_turn() {
+    fn idle_prompt_without_stop_holds_queued_turn() {
         let state = test_state();
         let bytes = install_agent_pane(&state);
         state
@@ -4304,15 +4349,13 @@ mod tests {
             ),
         );
 
-        assert_eq!(event.event_type, "agent.running");
-        assert!(state.list_agent_turn_queue("agent-1").unwrap().is_empty());
-        let agent = state.agent("agent-1").unwrap().expect("agent exists");
-        assert!(matches!(agent.status, AgentStatus::Running));
-        assert!(written_text(&bytes).contains("queued"));
+        assert_eq!(event.event_type, "agent.foreground_changed");
+        assert_eq!(state.list_agent_turn_queue("agent-1").unwrap().len(), 1);
+        assert!(written_text(&bytes).is_empty());
     }
 
     #[test]
-    fn idle_prompt_marks_agent_done_without_queued_turns() {
+    fn idle_prompt_without_stop_only_quiets_the_foreground() {
         let state = test_state();
         install_agent_pane(&state);
 
@@ -4324,9 +4367,16 @@ mod tests {
             ),
         );
 
-        assert_eq!(event.event_type, "agent.done");
+        assert_eq!(event.event_type, "agent.foreground_changed");
         let agent = state.agent("agent-1").unwrap().expect("agent exists");
-        assert!(matches!(agent.status, AgentStatus::Done));
+        assert_eq!(agent.status, AgentStatus::Running);
+        assert_eq!(
+            state
+                .agent_delivery_debug("agent-1")
+                .unwrap()
+                .foreground_idle_reason,
+            Some("idle notification")
+        );
     }
 
     #[test]
@@ -4431,6 +4481,137 @@ mod tests {
         );
         assert!(bytes.lock().unwrap().is_empty());
         ingest(&state, hook("Stop", json!({"session_id":"new"})));
+        assert_eq!(written_text(&bytes).matches("next").count(), 1);
+    }
+
+    #[test]
+    fn delayed_idle_and_duplicate_stop_cannot_drain_a_new_generation() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        let notify = |event, payload| ingest(&state, hook(event, payload));
+        notify(
+            "UserPromptSubmit",
+            json!({"prompt":"original","_qmuxHookStartedNs":10}),
+        );
+        for prompt in ["first", "second", "third"] {
+            state.enqueue_agent_turn("agent-1", prompt.into()).unwrap();
+        }
+        notify(
+            "Stop",
+            json!({"_qmuxHookStartedNs":20,"background_tasks":[{"type":"shell"}]}),
+        );
+        assert_eq!(written_text(&bytes).matches("first").count(), 1);
+        notify(
+            "UserPromptSubmit",
+            json!({"prompt":"first","_qmuxHookStartedNs":30}),
+        );
+        for event in [
+            "Notification.idle_prompt",
+            "Stop",
+            "StopFailure",
+            "UserPromptSubmit",
+        ] {
+            assert_eq!(
+                notify(event, json!({"_qmuxHookStartedNs":20})).event_type,
+                "agent.stale_hook"
+            );
+        }
+        for _ in 0..2 {
+            notify("Notification.idle_prompt", json!({}));
+        }
+        let debug = state.agent_delivery_debug("agent-1").unwrap();
+        assert_eq!(debug.prompt_generation, 2);
+        assert_eq!(debug.dispatch_block, Some("Waiting for completion"));
+        assert_eq!(
+            state.agent_view("agent-1").unwrap()["claudeActivity"]["waitingForCompletion"],
+            true
+        );
+        assert_eq!(
+            state.agent("agent-1").unwrap().unwrap().status,
+            AgentStatus::Running
+        );
+        assert!(!written_text(&bytes).contains("second"));
+        let previous = debug.queued_turns[0].id.clone();
+        notify("Stop", json!({"_qmuxHookStartedNs":40}));
+        notify(
+            "UserPromptSubmit",
+            json!({"prompt":"second","_qmuxHookStartedNs":50}),
+        );
+        notify("Notification.idle_prompt", json!({"_qmuxHookStartedNs":60}));
+        assert_eq!(written_text(&bytes).matches("second").count(), 1);
+        assert!(!written_text(&bytes).contains("third"));
+        let stale = crate::turn_queue::send_uncertain_turn(&state, "agent-1", &previous).unwrap();
+        assert!(!stale.sent);
+        assert_eq!(stale.queued_turns.len(), 1);
+        assert!(
+            crate::turn_queue::send_uncertain_turn(&state, "agent-1", &stale.queued_turns[0].id)
+                .unwrap()
+                .sent
+        );
+        assert_eq!(written_text(&bytes).matches("third").count(), 1);
+    }
+
+    #[test]
+    fn steering_invalidates_held_stop_and_manual_clear_never_sends() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        state
+            .enqueue_agent_turn("agent-1", "queued".into())
+            .unwrap();
+        ingest(
+            &state,
+            hook(
+                "Stop",
+                json!({"background_tasks":[{"type":"subagent","id":"child"}]}),
+            ),
+        );
+        ingest(
+            &state,
+            hook("PermissionRequest", json!({"agent_id":"child"})),
+        );
+        assert_eq!(
+            state.agent_view("agent-1").unwrap()["claudeActivity"]["attention"],
+            "awaitingPermission"
+        );
+        ingest(&state, hook("UserPromptSubmit", json!({"prompt":"steer"})));
+        ingest(&state, hook("SubagentStop", json!({"agent_id":"child"})));
+        assert!(state.agent_view("agent-1").unwrap()["claudeActivity"]["attention"].is_null());
+        ingest(&state, hook("Notification.idle_prompt", json!({})));
+        crate::workspace::clear_agent_working_status(&state, "agent-1").unwrap();
+        assert!(written_text(&bytes).is_empty());
+        ingest(&state, hook("Stop", json!({})));
+        assert_eq!(written_text(&bytes).matches("queued").count(), 1);
+    }
+
+    #[test]
+    fn attention_and_interruption_cannot_authorize_automatic_dispatch() {
+        let state = test_state();
+        let bytes = install_agent_pane(&state);
+        ingest(
+            &state,
+            hook("UserPromptSubmit", json!({"prompt":"original"})),
+        );
+        state.enqueue_agent_turn("agent-1", "next".into()).unwrap();
+        for (event, status) in [
+            ("PermissionRequest", AgentStatus::AwaitingPermission),
+            ("Elicitation", AgentStatus::AwaitingInput),
+        ] {
+            ingest(&state, hook(event, json!({})));
+            ingest(&state, hook("Notification.idle_prompt", json!({})));
+            assert_eq!(state.agent("agent-1").unwrap().unwrap().status, status);
+            assert!(
+                !crate::turn_queue::drain_agent_turn_queue_when_ready(&state, "agent-1").unwrap()
+            );
+        }
+        ingest(&state, hook("ElicitationResult", json!({})));
+        crate::turn_queue::advance_after_interruption(&state, "agent-1").unwrap();
+        ingest(&state, hook("Notification.idle_prompt", json!({})));
+        assert!(written_text(&bytes).is_empty());
+        assert!(
+            crate::turn_queue::unpause_agent(&state, "agent-1")
+                .unwrap()
+                .sent
+        );
         assert_eq!(written_text(&bytes).matches("next").count(), 1);
     }
 
@@ -4674,7 +4855,7 @@ mod tests {
             1
         );
         let event = ingest(&state, hook("Notification.idle_prompt", json!({})));
-        assert_eq!(event.event_type, "agent.done");
+        assert_eq!(event.event_type, "agent.foreground_changed");
     }
 
     // A registry that retains finished entries must not pin the agent Running
@@ -4722,7 +4903,7 @@ mod tests {
         let event = ingest(
             &state,
             hook_for_agent(
-                "Notification.idle_prompt",
+                "Stop",
                 "agent-2",
                 json!({ "hook_event_name": "Notification" }),
             ),
