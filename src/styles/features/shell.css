@@ -736,7 +736,9 @@
 /* A persistent bracket occupies the same left-edge pixel column as a normal
    selected tab's rail, so split membership remains identifiable even when the
    split is inactive. Each row contributes a continuous segment; the first and
-   last members add the curved caps. */
+   last members add the curved caps. The caps sit on the row edges so the
+   radius traces the tab corner. Insetting by the radius as well leaves the
+   top and bottom of the tab uncovered. */
 .pane-tab-split-bracket {
   --pane-split-bracket-color: var(--split-border-active-muted);
   position: absolute;
@@ -754,13 +756,13 @@
 }
 
 .pane-tab-row.is-split-first > .pane-tab-split-bracket {
-  top: 4px;
+  top: 0;
   border-top: 1.5px solid var(--pane-split-bracket-color);
   border-top-left-radius: var(--radius-sm);
 }
 
 .pane-tab-row.is-split-last > .pane-tab-split-bracket {
-  bottom: 4px;
+  bottom: 0;
   border-bottom: 1.5px solid var(--pane-split-bracket-color);
   border-bottom-left-radius: var(--radius-sm);
 }
