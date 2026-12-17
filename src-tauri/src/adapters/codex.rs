@@ -1126,7 +1126,11 @@ fn build_codex_args(
     tail_args: Vec<String>,
 ) -> Vec<String> {
     let mut args = vec!["--cd".to_string(), cwd.display().to_string()];
-    if let Some(additional_workspace_root) = additional_workspace_root {
+    // Codex rejects --add-dir with a sandbox override on resume and with
+    // any saved-thread fork. Let Codex restore the saved workspace policy.
+    let saved_session = codex_first_positional(&tail_args)
+        .is_some_and(|index| matches!(tail_args[index].as_str(), "resume" | "fork"));
+    if !saved_session && let Some(additional_workspace_root) = additional_workspace_root {
         args.push("--add-dir".to_string());
         args.push(additional_workspace_root.display().to_string());
     }
@@ -1146,9 +1150,11 @@ fn build_codex_args(
             toml_string(developer_instructions)
         ));
     }
-    let sandbox = options.sandbox.as_deref().unwrap_or("workspace-write");
-    args.push("--sandbox".to_string());
-    args.push(sandbox.to_string());
+    if !saved_session {
+        let sandbox = options.sandbox.as_deref().unwrap_or("workspace-write");
+        args.push("--sandbox".to_string());
+        args.push(sandbox.to_string());
+    }
     if let Some(approval_policy) = options.approval_policy.as_deref()
         && options.approvals_reviewer.as_deref() != Some("auto_review")
     {
@@ -1506,6 +1512,14 @@ fn codex_fork_source_session_id(args: &[String]) -> Option<&str> {
 }
 
 fn codex_session_command_id<'a>(args: &'a [String], expected_command: &str) -> Option<&'a str> {
+    let index = codex_first_positional(args)?;
+    (args[index] == expected_command)
+        .then(|| codex_resume_command_session_id(args, index + 1))
+        .flatten()
+}
+
+// Stop at the first positional or -- so a prompt cannot select a subcommand.
+fn codex_first_positional(args: &[String]) -> Option<usize> {
     let mut index = 0;
     while index < args.len() {
         let arg = &args[index];
@@ -1527,12 +1541,7 @@ fn codex_session_command_id<'a>(args: &'a [String], expected_command: &str) -> O
             index += 1;
             continue;
         }
-        // The first positional token is either the interactive prompt or a
-        // subcommand. Only the requested session command can identify its native
-        // source; never scan through another command's arguments.
-        return (arg == expected_command)
-            .then(|| codex_resume_command_session_id(args, index + 1))
-            .flatten();
+        return Some(index);
     }
     None
 }
@@ -3575,8 +3584,6 @@ mod tests {
             vec![
                 "--cd",
                 "/tmp/qmux",
-                "--add-dir",
-                "/tmp/qmux/.qmux/workspaces",
                 "--model",
                 "gpt-5",
                 "--no-daemon",
@@ -3584,8 +3591,6 @@ mod tests {
                 "qmux-codex",
                 "--config",
                 "check_for_update_on_startup=false",
-                "--sandbox",
-                "workspace-write",
                 "--ask-for-approval",
                 "on-request",
                 "--search",
@@ -3619,8 +3624,6 @@ mod tests {
             vec![
                 "--cd",
                 "/tmp/qmux",
-                "--add-dir",
-                "/tmp/qmux/.qmux/workspaces",
                 "--model",
                 "gpt-5",
                 "--no-daemon",
@@ -3628,8 +3631,6 @@ mod tests {
                 "qmux-codex",
                 "--config",
                 "check_for_update_on_startup=false",
-                "--sandbox",
-                "workspace-write",
                 "--ask-for-approval",
                 "on-request",
                 "--search",
@@ -3666,13 +3667,35 @@ mod tests {
                 "qmux-codex",
                 "--config",
                 "check_for_update_on_startup=false",
-                "--sandbox",
-                "workspace-write",
                 "--search",
                 "fork",
                 "session-123"
             ]
         );
+    }
+
+    #[test]
+    fn shell_session_commands_skip_workspace_defaults_but_prompts_keep_them() {
+        for (tail, fresh) in [
+            (svec(&["--model", "gpt-5", "resume", "--last"]), false),
+            (svec(&["fork"]), false),
+            (svec(&["--", "resume"]), true),
+            (svec(&["--model", "fork", "hello"]), true),
+        ] {
+            let args = build_codex_args(
+                Path::new("/tmp/qmux"),
+                Some(Path::new("/tmp/workspaces")),
+                None,
+                &CodexLaunchOptions::default(),
+                None,
+                None,
+                tail.clone(),
+            );
+            assert!(args.ends_with(&tail));
+            for flag in ["--add-dir", "--sandbox"] {
+                assert_eq!(args.iter().any(|arg| arg == flag), fresh, "{args:?}");
+            }
+        }
     }
 
     #[test]
