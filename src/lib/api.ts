@@ -134,6 +134,11 @@ export function requestNotificationPermission() {
   return invoke<NotificationPermissionInfo>("notification_request_permission");
 }
 
+/** Opens System Settings › Notifications on qmux's notification page. */
+export function openNotificationSettings() {
+  return invoke<void>("open_notification_settings");
+}
+
 export function listShellAgentJobs() {
   return invoke<ShellAgentJobInfo[]>("list_shell_agent_jobs");
 }

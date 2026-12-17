@@ -4467,6 +4467,7 @@ fn main() {
             completion_sound_set,
             user_notifications::notification_permission_status,
             user_notifications::notification_request_permission,
+            user_notifications::open_notification_settings,
             user_notifications::notification_log_get,
             user_notifications::notification_log_mark_read,
             user_notifications::notification_log_mark_all_read,

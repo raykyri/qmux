@@ -1,9 +1,10 @@
-import type { NotificationPermissionInfo } from "../../../lib/api";
+import { openNotificationSettings, type NotificationPermissionInfo } from "../../../lib/api";
 import { GLOBAL_TASK_LAUNCHER_HOTKEY_OPTIONS } from "../launcherOptions";
 import type { useShortcutCapture } from "../hooks/useShortcutCapture";
-import type { SetStateAction, Dispatch } from "react";
+import { useState, type SetStateAction, type Dispatch } from "react";
 import { Volume2, X } from "lucide-react";
 import {
+  Button,
   Input,
   Keycaps,
   NativeSelect,
@@ -14,6 +15,7 @@ import {
   Switch,
   classNames,
 } from "../../../components/ui";
+import { unknownErrorMessage } from "../../../lib/errors";
 import { COMPLETION_SOUND_OPTIONS, type CompletionSoundId } from "../../../lib/completionSounds";
 import type { AppSettings } from "../../../lib/settings";
 import type { GlobalTaskLauncherHotkey } from "../../../types";
@@ -39,6 +41,9 @@ export function GeneralSettings({
     updateGlobalTaskLauncherHotkey, captureShowHideShortcut, clearShowHideShortcut,
     setShowHideShortcutCapturing,
   } = shortcutCapture;
+  const [notificationSettingsError, setNotificationSettingsError] = useState<string | null>(null);
+  const notificationsDenied =
+    notificationPermission?.supported === true && notificationPermission.status === "Denied";
 
   return (
     <>
@@ -241,10 +246,28 @@ export function GeneralSettings({
             <>
               Shows notifications from <SettingsLiteral>qmux send</SettingsLiteral> while
               qmux is in the background.
-              {notificationPermission?.supported &&
-              notificationPermission.status === "Denied"
-                ? " Enable notifications for qmux in System Settings › Notifications."
-                : null}
+              {notificationsDenied ? (
+                <>
+                  {" "}
+                  Enable notifications for qmux in{" "}
+                  <Button
+                    variant="link"
+                    className="settings-hint-link"
+                    onClick={() => {
+                      setNotificationSettingsError(null);
+                      void openNotificationSettings().catch((err: unknown) => {
+                        setNotificationSettingsError(unknownErrorMessage(err));
+                      });
+                    }}
+                  >
+                    System Settings › Notifications
+                  </Button>
+                  .
+                </>
+              ) : null}
+              {notificationSettingsError ? (
+                <span className="settings-hint-error">{` ${notificationSettingsError}`}</span>
+              ) : null}
             </>
           }
         >

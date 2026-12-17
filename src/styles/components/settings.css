@@ -110,6 +110,31 @@ label.settings-row-label {
   color: inherit;
 }
 
+.settings-hint-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent-color);
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--link-underline);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.settings-hint-link:hover:not(:disabled) {
+  color: var(--accent-strong);
+}
+
+.settings-hint-link:focus-visible {
+  border-radius: 2px;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-shadow);
+}
+
 .settings-status {
   display: inline-flex;
   align-items: center;

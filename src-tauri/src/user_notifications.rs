@@ -443,6 +443,58 @@ pub async fn notification_request_permission() -> Result<NotificationPermissionI
     request_permission().await
 }
 
+const NOTIFICATION_SETTINGS_PANE: &str = "com.apple.Notifications-Settings.extension";
+
+/// System Settings URL for this app's page in Notifications.
+/// The bundle id is the query value, so it has to be a plain dotted identifier.
+fn notification_settings_url(bundle_id: &str) -> Result<String, String> {
+    if !is_bundle_identifier(bundle_id) {
+        return Err("app identifier is not a bundle id".into());
+    }
+    Ok(format!(
+        "x-apple.systempreferences:{NOTIFICATION_SETTINGS_PANE}?id={bundle_id}"
+    ))
+}
+
+fn is_bundle_identifier(value: &str) -> bool {
+    let mut labels = value.split('.');
+    let (Some(first), Some(_)) = (labels.next(), labels.next()) else {
+        return false;
+    };
+    if first.is_empty() {
+        return false;
+    }
+    value.split('.').all(|label| {
+        let mut bytes = label.bytes();
+        match bytes.next() {
+            Some(byte) if byte.is_ascii_alphanumeric() => {}
+            _ => return false,
+        }
+        bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn open_system_notification_settings(bundle_id: &str) -> Result<(), String> {
+    let url = notification_settings_url(bundle_id)?;
+    std::process::Command::new("open")
+        .arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| format!("failed to open notification settings: {err}"))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_system_notification_settings(_bundle_id: &str) -> Result<(), String> {
+    Err("system notification settings are only available on macOS".into())
+}
+
+/// Opens System Settings › Notifications on this app's notification page.
+#[tauri::command(async)]
+pub async fn open_notification_settings(app: tauri::AppHandle) -> Result<(), String> {
+    open_system_notification_settings(app.config().identifier.as_str())
+}
+
 #[cfg(target_os = "macos")]
 async fn permission_status() -> Result<NotificationPermissionInfo, String> {
     let settings = mac_usernotifications::get_notification_settings()
@@ -580,5 +632,17 @@ mod tests {
             log.entries.last().map(|entry| entry.id.as_str()),
             Some("cap-204")
         );
+    }
+
+    #[test]
+    fn notification_settings_url_targets_this_apps_notifications_page() {
+        assert_eq!(
+            notification_settings_url("app.qmux.desktop").unwrap(),
+            "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.qmux.desktop"
+        );
+        assert!(notification_settings_url("").is_err());
+        assert!(notification_settings_url("qmux").is_err());
+        assert!(notification_settings_url("app.qmux.desktop?other=1").is_err());
+        assert!(notification_settings_url("app.qmux.desktop&open=calc").is_err());
     }
 }
