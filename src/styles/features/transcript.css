@@ -1295,6 +1295,20 @@ header + .turn-blocks {
   text-decoration: underline;
 }
 
+.turn-markdown a.turn-markdown-code-url {
+  display: inline-flex;
+  vertical-align: -0.15em;
+  padding-inline-start: 0.35em;
+  color: inherit;
+  opacity: 0.55;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.turn-markdown a.turn-markdown-code-url:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+
 /* Explicit launch affordance for localhost HTML and Codex visualization
    directives. The button contains no text node and is excluded from selection,
    so copying across it preserves exactly the transcript source. */

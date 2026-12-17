@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import TranscriptMarkdown, {
   parseCodexVisualizationReference,
@@ -140,10 +141,59 @@ test("inline code that is not a strict filename stays literal", () => {
   assert.doesNotMatch(render("```\ndev/mock.html\n```"), /href="qmux-file:dev\/mock\.html"/u);
 });
 
-test("an exact inline-code loopback HTML URL receives a launch button", () => {
-  const html = render("`http://localhost/mockup.html`");
-  assert.equal(artifactButtonCount(html), 1);
-  assert.match(html, /<code>http:\/\/localhost\/mockup\.html<\/code>/u);
+test("inline web URLs keep selectable code and add one icon link", () => {
+  for (const url of ["http://localhost/mockup.html", "https://qmux-lab.fly.dev/"]) {
+    const html = render("Committed and deployed to `" + url + "`.");
+    assert.ok(html.includes(`<code>${url}<a class="turn-markdown-code-url"`));
+    assert.ok(html.includes(`href="${url}"><svg`));
+    assert.equal(artifactButtonCount(html), 0);
+  }
+});
+
+test("only standalone inline web URLs in pane transcripts get an icon", () => {
+  const url = "https://example.org/";
+  for (const text of [`\`\`\`\n${url}\n\`\`\``, `[\`${url}\`](https://other.org/)`,
+    "`https://example.org/ more`", "`https://user:pass@example.org/`", "`https://`",
+    "`javascript:alert(1)`", "`file:///tmp/a.html`", "`//example.org/`"]) {
+    assert.doesNotMatch(render(text), /turn-markdown-code-url/u);
+  }
+  assert.doesNotMatch(render(`\`${url}\``, false), /turn-markdown-code-url/u);
+});
+
+test("inline URL icons use the transcript opener and link context menu", async () => {
+  const dom = new JSDOM("<div id='root'></div>");
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  Object.assign(globalThis, globals);
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root")!);
+  const url = "https://qmux-lab.fly.dev/?tab=one#deploy";
+  const calls: unknown[][] = [];
+  try {
+    await act(() => root.render(createElement(TranscriptLinkActionsProvider, { actions: {
+      openLink: (...args) => calls.push(args),
+      openLinkMenu: (...args) => calls.push(args),
+    } }, createElement(TranscriptMarkdown, { text: `\`${url}\``, artifactLinks: true }))));
+    const link = document.querySelector("code a")!;
+    assert.equal(link.parentElement!.textContent, url);
+    for (const init of [{}, { metaKey: true }, { ctrlKey: true }]) {
+      link.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, ...init }));
+      assert.equal(link.dispatchEvent(new dom.window.MouseEvent("click", {
+        detail: 1, bubbles: true, cancelable: true,
+      })), false);
+    }
+    assert.equal(link.dispatchEvent(new dom.window.MouseEvent("contextmenu", {
+      clientX: 10, clientY: 20, bubbles: true, cancelable: true,
+    })), false);
+    assert.deepEqual(calls, [[url, link, false], [url, link, true], [url, link, true], [url, 10, 20, link]]);
+  } finally {
+    await act(() => root.unmount());
+    dom.window.close();
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
 });
 
 test("fenced code and non-exact inline code do not receive launch buttons", () => {

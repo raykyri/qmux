@@ -54,6 +54,7 @@ interface TranscriptHastNode {
 }
 
 const LOCAL_HTML_DATA_KEY = "qmuxLocalHtmlUrl";
+const INLINE_URL_DATA_KEY = "qmuxInlineUrl";
 const LOCAL_FILE_PATH_DATA_KEY = "qmuxInlineFilePath";
 const CODEX_INLINE_VIS_DATA_KEY = "qmuxCodexInlineVisFile";
 const CODEX_VISUALIZATION_REFERENCE_DATA_KEY = "qmuxCodexVisualizationReference";
@@ -138,6 +139,16 @@ function exactTextChild(node: TranscriptHastNode): string | undefined {
   return node.children[0].value;
 }
 
+function inlineWebUrl(text: string) {
+  if (!/^https?:\/\/[^/]/iu.test(text) || /[\s\\<>"\u0000-\u001f\u007f]/u.test(text)) {
+    return undefined;
+  }
+  const href = safeHref(text);
+  if (!href || href.startsWith(QMUX_FILE_HREF_PREFIX)) return undefined;
+  const url = new URL(href);
+  return url.username || url.password ? undefined : href;
+}
+
 /** Mark inline code that should become a file link, and the Markdown contexts
  * that are allowed to grow a launch control. An inline `code` node is
  * distinguishable from fenced output here because the latter is the child of
@@ -158,11 +169,11 @@ function rehypeTranscriptArtifacts() {
           if (labelUrl && hrefUrl && labelUrl === hrefUrl) {
             (node.data ??= {})[LOCAL_HTML_DATA_KEY] = hrefUrl;
           }
-        } else if (node.tagName === "code" && parent?.tagName !== "pre" && text) {
-          const url = loopbackHtmlUrl(text);
+        } else if (node.tagName === "code" && parent?.tagName !== "pre" && !insideAnchor && text) {
+          const url = inlineWebUrl(text);
           if (url) {
-            (node.data ??= {})[LOCAL_HTML_DATA_KEY] = url;
-          } else if (!insideAnchor) {
+            (node.data ??= {})[INLINE_URL_DATA_KEY] = url;
+          } else {
             const path = inlineCodeFilePath(text);
             if (path) {
               (node.data ??= {})[LOCAL_FILE_PATH_DATA_KEY] = path;
@@ -257,15 +268,15 @@ export function TranscriptLinkActionsProvider({
   return <LinkActionsContext.Provider value={actions}>{children}</LinkActionsContext.Provider>;
 }
 
-// A user can release Command between pressing the mouse and WebKit's click.
+// A user can release Command or Control between pressing the mouse and WebKit's click.
 // Remember it for this primary press only. Keyboard clicks have detail zero.
 function useCommandClick() {
   const commandDown = useRef(false);
   function onMouseDown(event: MouseEvent) {
-    commandDown.current = event.button === 0 && event.metaKey;
+    commandDown.current = event.button === 0 && (event.metaKey || event.ctrlKey);
   }
   function isExternal(event: MouseEvent) {
-    const external = event.metaKey || (event.detail > 0 && commandDown.current);
+    const external = event.metaKey || event.ctrlKey || (event.detail > 0 && commandDown.current);
     commandDown.current = false;
     return external;
   }
@@ -364,9 +375,8 @@ function MarkdownCode({
   children,
   ...props
 }: ComponentPropsWithoutRef<"code"> & { node?: TranscriptHastNode }) {
-  const { openLink } = useContext(LinkActionsContext);
   const artifactLinks = useContext(TranscriptArtifactLinksContext);
-  const localHtmlUrl = markedValue(node, LOCAL_HTML_DATA_KEY);
+  const url = markedValue(node, INLINE_URL_DATA_KEY);
   const filePath = markedValue(node, LOCAL_FILE_PATH_DATA_KEY);
   // Pane-backed transcripts opt into artifactLinks; research documents and
   // compact labels share this renderer but have no cwd to resolve against.
@@ -375,17 +385,15 @@ function MarkdownCode({
       <MarkdownLink href={`${QMUX_FILE_HREF_PREFIX}${filePath}`}>{children}</MarkdownLink>
     );
   }
-  const code = <code {...props}>{children}</code>;
-  return artifactLinks && localHtmlUrl ? (
-    <span className="turn-markdown-artifact-link">
-      {code}
-      <TranscriptArtifactOpenButton
-        label="Open local HTML in browser"
-        onOpen={(external, trigger) => openLink(localHtmlUrl, trigger, external)}
-      />
-    </span>
-  ) : (
-    code
+  return (
+    <code {...props}>
+      {children}
+      {artifactLinks && url && (
+        <MarkdownLink href={url} className="turn-markdown-code-url" title="Open link" aria-label={`Open ${url}`}>
+          <ExternalLink aria-hidden="true" size="1em" />
+        </MarkdownLink>
+      )}
+    </code>
   );
 }
 
