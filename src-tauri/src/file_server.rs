@@ -307,7 +307,9 @@ pub fn find_filename_under_roots(
                 && (file_type.is_file() || file_type.is_symlink())
                 && let Some(canonical) = resolve_under_roots(&entry_path, roots)
                 && canonical.is_file()
-                && !nested_checkouts.iter().any(|root| canonical.starts_with(root))
+                && !nested_checkouts
+                    .iter()
+                    .any(|root| canonical.starts_with(root))
                 && seen_files.insert(canonical.clone())
             {
                 paths.push(canonical);
