@@ -670,7 +670,11 @@ mod tests {
         assert_eq!(derive_branch_title("  ? ", None, 2), "Side 3");
         assert_eq!(
             derive_branch_title("Does middleware check exp before refresh?", None, 0),
-            "Does middleware check exp before refresh"
+            "Does middleware check exp before refr…"
+        );
+        assert_eq!(
+            derive_branch_title("Does middleware check exp?", None, 0),
+            "Does middleware check exp"
         );
     }
 
