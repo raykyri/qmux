@@ -43,15 +43,11 @@ test("static site always allows JSON and network; remember defaults on", async (
   assert.deepEqual(switchLabels(), ["Allow network requests", "Remember for this folder"]);
   assert.equal(dialog.querySelector<HTMLButtonElement>(`[id$="-remember"]`)!.getAttribute("aria-checked"), "true");
   await click(dialog.querySelector('input[value="site"]')!);
-  assert.deepEqual(switchLabels(), ["Remember for this folder"]);
-  const summary = dialog.querySelector(".artifact-preview-mode-summary")!;
-  assert.equal(summary.textContent,
-    "Loads pages, CSS, JavaScript, JSON, images, fonts and WebAssembly from ~/project/site.");
-  assert.equal(summary.querySelector("code"), null);
-  assert.equal(summary.querySelector(".artifact-preview-mode-folder")!.textContent, "~/project/site");
-  assert.ok([...dialog.querySelectorAll("p")].some((p) => p.textContent === "Access to files outside this folder is blocked."));
+  assert.deepEqual(switchLabels(), ["Always use for pages in “site”"]);
+  assert.equal(dialog.querySelector("select"), null);
+  assert.equal(dialog.querySelector(".artifact-preview-mode-folder")!.textContent, info.folder);
   assert.equal(applied, null);
-  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Apply & reload")!);
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Reload")!);
   assert.deepEqual(applied, { settings: { staticSite: true, allowJson: true, allowNetwork: true }, remember: true });
 });
 
@@ -135,7 +131,27 @@ test("site previews can narrow a suggested project folder to the page folder", a
     select.value = "";
     select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
   });
-  assert.equal(dialog.querySelector(".artifact-preview-mode-folder")!.textContent, info.folder);
-  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Apply & reload")!);
+  assert.equal(select.title, info.folder);
+  assert.equal(select.selectedOptions[0].textContent, info.folder);
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Reload")!);
   assert.deepEqual(applied, { settings, remember: true });
+});
+
+test("short site paths keep the asset root separate from the remembered page folder", async () => {
+  const suggestedRoot = "/Users/dev/Code/project/worktrees/forge/forge";
+  const folder = "~/Code/project/worktrees/forge/forge/mockups/onboarding";
+  await act(() => root.render(h(ArtifactPreviewMode, {
+    info: { ...info, folder, suggestedRoot },
+    open: true, suggestStaticSite: true, busy: false, error: null, onOpenChange: () => {},
+    onApply: (settings, remember) => { applied = { settings, remember }; },
+  })));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const select = dialog.querySelector("select")!;
+  assert.equal(select.selectedOptions[0].textContent, "…/forge/forge");
+  assert.equal(select.title, suggestedRoot);
+  assert.equal(select.options[0].textContent, "…/mockups/onboarding");
+  assert.equal(dialog.querySelector(".artifact-preview-mode-option")!.textContent, "Always use for pages in “onboarding”");
+  await click(dialog.querySelector('[role="switch"]')!);
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Reload")!);
+  assert.deepEqual(applied, { settings: { staticSite: true, siteRoot: suggestedRoot, allowJson: true, allowNetwork: true }, remember: false });
 });

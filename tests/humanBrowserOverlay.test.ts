@@ -266,7 +266,7 @@ test("artifact policy toolbar hides capability URLs and ignores Apply after unmo
   assert.equal(document.querySelector<HTMLSelectElement>('[role="dialog"] select')!.value, "/project");
   assert.equal(document.querySelector('[role="dialog"]')!.textContent!.includes("WebSockets"), false);
   assert.equal(applying, false);
-  await act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Apply & reload")!.click());
+  await act(() => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Reload")!.click());
   assert.equal(applying, true);
   assert.equal(appliedRoot, "/project");
   await act(() => root.render(null));

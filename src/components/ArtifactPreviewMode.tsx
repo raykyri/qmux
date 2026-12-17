@@ -67,6 +67,11 @@ export default function ArtifactPreviewMode(props: PreviewModeProps) {
   </>;
 }
 
+function compactFolder(path: string) {
+  const parts = path.split("/");
+  return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : path;
+}
+
 // Mount a fresh draft per opening and keep it stable across preview polling.
 function PreviewSettings({ info, suggestStaticSite, onApply, busy, error, dismiss }:
   PreviewModeProps & { dismiss: () => void }) {
@@ -76,31 +81,39 @@ function PreviewSettings({ info, suggestStaticSite, onApply, busy, error, dismis
     : info.settings);
   const [remember, setRemember] = useState(true);
   const roots = [...new Set([info.suggestedRoot, info.settings.siteRoot, draft.siteRoot].filter((path): path is string => !!path))];
+  const folder = draft.siteRoot ?? info.folder;
+  const pageFolder = info.folder.split("/").pop() || info.folder;
+  const choices = ["", ...roots].map(value => {
+    const path = value || info.folder;
+    return { value, path, label: compactFolder(path) };
+  });
+  const uniqueLabels = new Set(choices.map(choice => choice.label)).size === choices.length;
   return <>
     {!suggestStaticSite && <SegmentedControl name={`${id}-mode`} aria-label="Preview mode" value={draft.staticSite ? "site" : "file"}
       disabled={busy} options={[{ value: "file", label: "View as file" }, { value: "site", label: "View as site" }]}
       onChange={(value) => setDraft({ ...draft, staticSite: value === "site" })} />}
-    {draft.staticSite && roots.length > 0 && <label className="artifact-preview-mode-root">Site folder
-      <NativeSelect value={draft.siteRoot ?? ""} disabled={busy}
-        onChange={event => setDraft({ ...draft, siteRoot: event.target.value || undefined })}>
-        <option value="">{info.folder}</option>
-        {roots.map(path => <option key={path} value={path}>{path}</option>)}
-      </NativeSelect>
-    </label>}
-    <p className="artifact-preview-mode-summary">{draft.staticSite
-      ? <>Loads pages, CSS, JavaScript, JSON, images, fonts and WebAssembly from <span className="artifact-preview-mode-folder">{draft.siteRoot ?? info.folder}</span>.</>
-      : "Only this HTML file can be read."}</p>
-    {draft.staticSite && <p>Access to files outside this folder is blocked.</p>}
+    {draft.staticSite ? (
+      roots.length > 0 ? <label className="artifact-preview-mode-root">Load local assets only from
+        <NativeSelect value={draft.siteRoot ?? ""} disabled={busy} title={folder} aria-description={folder}
+          onChange={event => setDraft({ ...draft, siteRoot: event.target.value || undefined })}>
+          {choices.map(({ value, path, label }) => (
+            <option key={value} value={value} title={path}>{uniqueLabels ? label : path}</option>
+          ))}
+        </NativeSelect>
+      </label> : <p>Load local assets only from <span className="artifact-preview-mode-folder"
+        title={folder} aria-description={folder}>{compactFolder(folder)}</span></p>
+    ) : <p>Only this HTML file can be read.</p>}
     {!draft.staticSite && <label className="artifact-preview-mode-option" htmlFor={`${id}-network`}>Allow network requests
       <Switch id={`${id}-network`} checked={draft.allowNetwork} disabled={busy}
         onChange={(allowNetwork) => setDraft({ ...draft, allowNetwork })} /></label>}
     {!draft.staticSite && draft.allowNetwork && <p>Allows HTTPS services, including private hosts, and secure WebSockets.</p>}
-    <label className="artifact-preview-mode-option" htmlFor={`${id}-remember`}>{draft.staticSite && draft.siteRoot ? `Remember for pages in ${info.folder}` : "Remember for this folder"}
-      <Switch id={`${id}-remember`} checked={remember} disabled={busy} onChange={setRemember} /></label>
+    <label className="artifact-preview-mode-option" htmlFor={`${id}-remember`}>
+      {draft.staticSite ? <span title={info.folder}>Always use for pages in “{pageFolder}”</span> : "Remember for this folder"}
+      <Switch id={`${id}-remember`} aria-description={draft.staticSite ? info.folder : undefined} checked={remember} disabled={busy} onChange={setRemember} /></label>
     {error && <p role="alert">{error}</p>}
     <DialogActions>
       <Button size="sm" disabled={busy} onClick={dismiss}>Cancel</Button>
-      <Button size="sm" tone="primary" disabled={busy} onClick={() => onApply(normalizeArtifactPreviewSettings(draft), remember)}>{busy ? "Applying…" : "Apply & reload"}</Button>
+      <Button size="sm" tone="primary" disabled={busy} onClick={() => onApply(normalizeArtifactPreviewSettings(draft), remember)}>{busy ? "Applying…" : draft.staticSite ? "Reload" : "Apply & reload"}</Button>
     </DialogActions>
   </>;
 }
