@@ -136,6 +136,30 @@ fn persist_managed_path(state: &AppState, remote_id: &str, path: &str) -> Result
     })
 }
 
+/// Existing groups bypass group creation and may have no transcript reader.
+/// Check the exact executable their hooks use before launching new commands.
+pub fn ensure_hook_cli(host: &Host) -> Result<(), String> {
+    let target = host.remote().ok_or("missing remote hook host")?;
+    let path = &target.qmux_cli;
+    if remote_hook_delivery_supported(host, path) {
+        return Ok(());
+    }
+    if is_managed_cli(Some(path)) {
+        let result = ensure_cli(host)?;
+        if result.path == *path && !matches!(result.skipped, Some(EnsureSkip::UnsupportedHost)) {
+            return Ok(());
+        }
+        // A legacy group may use a bare name resolved via the remote PATH.
+        if remote_hook_delivery_supported(host, path) {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "Update {path} on {} to support qmux hook before starting an agent",
+        host.label()
+    ))
+}
+
 pub fn ensure_cli(host: &Host) -> Result<EnsureCliResult, String> {
     let target = host
         .remote()
@@ -214,7 +238,7 @@ pub fn ensure_cli(host: &Host) -> Result<EnsureCliResult, String> {
     }
     if !remote_hook_delivery_supported(host, &expanded) {
         return Err(
-            "bundled qmux-cli is missing durable hook delivery; rebuild remote-cli artifacts"
+            "bundled qmux-cli has an incompatible hook version; rebuild remote-cli artifacts"
                 .into(),
         );
     }
@@ -253,7 +277,7 @@ fn remote_workspace_observation_supported(host: &Host, path: &str) -> bool {
 
 fn remote_hook_delivery_supported(host: &Host, path: &str) -> bool {
     remote_stdout(host, path, vec!["--hook-delivery-version".into()])
-        .is_ok_and(|output| output.trim() == "1")
+        .is_ok_and(|output| output.trim().parse() == Ok(qmux_cli::HOOK_DELIVERY_VERSION))
 }
 
 fn remote_cli_version(host: &Host, path: &str) -> Option<String> {

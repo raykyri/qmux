@@ -72,7 +72,7 @@ test("registers only observer lifecycle handlers", async () => {
     "agent_settled",
     "session_shutdown",
   ]);
-  assert.equal(records[0].args.join(" "), "notify PiExtensionReady");
+  assert.equal(records[0].args.join(" "), "hook PiExtensionReady");
   assert.deepEqual(records[0].payload, { protocol_version: QMUX_PI_PROTOCOL_VERSION });
 });
 
@@ -85,7 +85,7 @@ test("reports session identity, active leaf, model, and thinking state", async (
     piContext(),
   );
 
-  assert.equal(records[1].args.join(" "), "notify PiSessionStart");
+  assert.equal(records[1].args.join(" "), "hook PiSessionStart");
   assert.deepEqual(records[1].payload, {
     session_id: "session-1",
     session_file: "/tmp/session-1.jsonl",
@@ -125,7 +125,7 @@ test("reports the submitted prompt without transforming it", async () => {
   await createQmuxPiExtension({ env: qmuxEnv(), spawn: recordingSpawn(records) })(pi);
   await pi.handlers.get("before_agent_start")({ prompt: "keep this exact" }, piContext());
 
-  assert.equal(records[1].args.join(" "), "notify PiPromptSubmit");
+  assert.equal(records[1].args.join(" "), "hook PiPromptSubmit");
   assert.equal(records[1].payload.prompt, "keep this exact");
 });
 

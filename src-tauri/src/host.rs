@@ -189,16 +189,19 @@ case "$cli" in QMUX_CLI=?*) ;; *) exit 1 ;; esac
 QMUX_TOKEN=${{token#QMUX_TOKEN=}}
 QMUX_SOCK=${{sock#QMUX_SOCK=}}
 export QMUX_TOKEN QMUX_SOCK
-if test "$("${{cli#QMUX_CLI=}}" --hook-delivery-version 2>/dev/null || true)" != 1; then
-    exec "${{cli#QMUX_CLI=}}" ping
-fi
+# v1 outboxes still need draining while the managed CLI updates.
+case "$("${{cli#QMUX_CLI=}}" --hook-delivery-version 2>/dev/null || true)" in
+    1|{version}) ;;
+    *) exec "${{cli#QMUX_CLI=}}" ping ;;
+esac
 pane=$({read_env} QMUX_PANE_ID)
 case "$pane" in QMUX_PANE_ID=?*) ;; *) exit 1 ;; esac
 QMUX_PANE_ID=${{pane#QMUX_PANE_ID=}}
 export QMUX_PANE_ID
 "${{cli#QMUX_CLI=}}" hook-delivery-resume >/dev/null 2>&1 || true
 exec "${{cli#QMUX_CLI=}}" hook-delivery-health --probe
-"#
+"#,
+            version = qmux_cli::HOOK_DELIVERY_VERSION
         );
         Ok(self
             .ssh_argv(
@@ -1067,6 +1070,7 @@ mod tests {
             remote_id: "saved-1".to_string(),
             tmux_server: "qmux".to_string(),
             tmux_session: "qmux-pane-7-deadbeef".to_string(),
+            hook_version: 0,
             support_dir: None,
         }
     }
@@ -1109,7 +1113,7 @@ if test "$TEST_LEGACY" = 1; then
     printf '{"ok":true,"data":{"status":"ok"}}\n'
     exit 0
 fi
-test "$1" = --hook-delivery-version && printf '1\n' && exit 0
+test "$1" = --hook-delivery-version && printf '%s\n' "$TEST_VERSION" && exit 0
 test "$1" = hook-delivery-resume && exit 0
 test "$1" = hook-delivery-health && test "$2" = --probe && test "$QMUX_PANE_ID" = hook-probe && test "$QMUX_TOKEN" = "$TEST_TOKEN" && test "$QMUX_SOCK" = "$TEST_SOCK" || exit 1
 printf '{"ok":true,"data":{"status":"ok"}}\n'
@@ -1122,7 +1126,7 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
         let argv = remote_host()
             .tmux_hook_health_argv(&remote_identity())
             .unwrap();
-        for legacy in ["0", "1"] {
+        for (legacy, version) in [("0", "2"), ("0", "1"), ("1", "")] {
             let output = Command::new("/bin/sh")
                 .args(["-c", argv.last().unwrap()])
                 .env("PATH", format!("{}:/bin", dir.display()))
@@ -1130,6 +1134,7 @@ printf '{"ok":true,"data":{"status":"ok"}}\n'
                 .env("TEST_SOCK", "/remote/socket with spaces")
                 .env("TEST_CLI", &cli)
                 .env("TEST_LEGACY", legacy)
+                .env("TEST_VERSION", version)
                 .env("QMUX_TOKEN", "wrong inherited token")
                 .env("QMUX_SOCK", "/wrong/socket")
                 .output()

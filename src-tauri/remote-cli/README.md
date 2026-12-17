@@ -18,7 +18,7 @@ sets `QMUX_REBUILD_REMOTE_CLI=1` to rebuild regardless. Requires Zig
 
 ## Remote hook delivery
 
-With `QMUX_REMOTE=1`, `notify` saves lifecycle events to a private, credential-
+With `QMUX_REMOTE=1`, `hook <event>` saves lifecycle events to a private, credential-
 and pane-scoped outbox under `~/.qmux-hook-outbox` before returning. One detached
 worker per outbox sends events in order through the reverse SSH socket, with a
 two-second request timeout and retry backoff capped at 30 seconds. Successful

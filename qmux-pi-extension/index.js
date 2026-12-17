@@ -99,7 +99,7 @@ function createNotifier({ env, spawn, timeoutMs = 2_000 }) {
       };
 
       try {
-        child = spawn(cli, ["notify", event], {
+        child = spawn(cli, ["hook", event], {
           env: { ...env, QMUX_ADAPTER_ID: "pi" },
           stdio: ["pipe", "ignore", "ignore"],
         });

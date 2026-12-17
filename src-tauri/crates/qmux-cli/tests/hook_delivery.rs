@@ -72,7 +72,7 @@ fn remote_hooks_return_while_disconnected_and_worker_replays_in_order() {
     });
     let notify = |event: &str| {
         let mut child = Command::new(env!("CARGO_BIN_EXE_qmux-cli"))
-            .args(["notify", event])
+            .args(["hook", event])
             .env("HOME", &home)
             .env("QMUX_REMOTE", "1")
             .env("QMUX_SOCK", &socket)
@@ -261,7 +261,7 @@ fn healthy_hook_burst_preserves_live_lifecycle_delivery() {
         .enumerate()
     {
         let output = Command::new(env!("CARGO_BIN_EXE_qmux-cli"))
-            .args(["notify", event])
+            .args(["hook", event])
             .env("HOME", &home)
             .env("QMUX_REMOTE", "1")
             .env("QMUX_SOCK", &socket)

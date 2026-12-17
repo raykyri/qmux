@@ -1711,7 +1711,7 @@ fn hook_settings_support_file(
     let settings_path = hooks_dir.join(format!("{pane_id}-{}.json", hook_settings_nonce()?));
     let mut hooks = serde_json::Map::new();
     for event in CLAUDE_HOOK_EVENTS {
-        let mut command = format!("{} notify {}", shell_quote_path(&qmux_cli), event);
+        let mut command = format!("{} hook {}", shell_quote_path(&qmux_cli), event);
         if *event == "SessionStart" && config.adapters.program_resume.emit {
             if let Some(binary) = resume_binary {
                 command.push_str(" --emit-claude-program-resume ");
@@ -1750,7 +1750,7 @@ fn hook_settings_support_file(
                     "hooks": [
                         {
                             "type": "command",
-                            "command": format!("{} notify {}", shell_quote_path(&qmux_cli), event)
+                            "command": format!("{} hook {}", shell_quote_path(&qmux_cli), event)
                         }
                     ]
                 }))
@@ -3197,10 +3197,10 @@ mod tests {
         let raw = fs::read_to_string(&second_path).unwrap();
         assert!(raw.contains("\"hooks\""));
         assert_eq!(raw.matches("--emit-claude-program-resume").count(), 1);
-        assert!(raw.contains("notify SessionStart --emit-claude-program-resume"));
+        assert!(raw.contains("hook SessionStart --emit-claude-program-resume"));
         for event in CLAUDE_HOOK_EVENTS {
             assert!(
-                raw.contains(&format!(" notify {event}")),
+                raw.contains(&format!(" hook {event}")),
                 "missing hook for {event}"
             );
         }

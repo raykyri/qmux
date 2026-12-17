@@ -1264,7 +1264,7 @@ fn push_codex_hook_integration(args: &mut Vec<String>, remote_hook_cli: Option<&
     args.push("features.hooks=true".to_string());
     let command_prefix = shell_quote_arg(qmux_cli);
     for event in CODEX_HOOK_EVENTS {
-        let command = toml_string(&format!("{command_prefix} notify {event}"));
+        let command = toml_string(&format!("{command_prefix} hook {event}"));
         let entry = if *event == "SessionStart" {
             format!(
                 "hooks.{event}=[{{matcher=\"startup|resume|clear\",hooks=[{{type=\"command\",command={command},timeout=5}}]}}]"
@@ -1664,7 +1664,7 @@ fi
 if [ -z "${QMUX_SOCK:-}" ] || [ -z "${QMUX_TOKEN:-}" ] || [ -z "${QMUX_PANE_ID:-}" ] || [ -z "${QMUX_AGENT_ID:-}" ] || [ -z "${QMUX_CLI:-}" ]; then
   exit 0
 fi
-exec "$QMUX_CLI" notify "$event"
+exec "$QMUX_CLI" hook "$event"
 "#
 }
 
@@ -3352,10 +3352,10 @@ mod tests {
         assert!(args.iter().any(|arg| {
             arg.starts_with("hooks.SessionStart=")
                 && arg.contains("matcher=\"startup|resume|clear\"")
-                && arg.contains("'/opt/qmux tools/qmux-cli' notify SessionStart")
+                && arg.contains("'/opt/qmux tools/qmux-cli' hook SessionStart")
         }));
         assert!(args.iter().any(|arg| {
-            arg.starts_with("hooks.Stop=") && arg.contains("'/opt/qmux tools/qmux-cli' notify Stop")
+            arg.starts_with("hooks.Stop=") && arg.contains("'/opt/qmux tools/qmux-cli' hook Stop")
         }));
     }
 
@@ -3769,7 +3769,7 @@ mod tests {
         }
         assert!(profile.contains("qMux executable: /Applications/qmux app/qmux"));
         assert!(shim.contains("QMUX_SOCK"));
-        assert!(shim.contains("exec \"$QMUX_CLI\" notify \"$event\""));
+        assert!(shim.contains("exec \"$QMUX_CLI\" hook \"$event\""));
     }
 
     #[test]

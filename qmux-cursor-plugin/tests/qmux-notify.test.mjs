@@ -28,7 +28,7 @@ test("shim prints {} and does not require qmux outside a pane", () => {
   assert.equal(result.stdout.trim(), "{}");
 });
 
-test("shim forwards stdin to qmux notify when pane env is set", () => {
+test("shim forwards stdin to qmux hook when pane env is set", () => {
   const dir = mkdtempSync(join(tmpdir(), "qmux-cursor-plugin-"));
   const recorder = join(dir, "qmux");
   const log = join(dir, "notify.log");
@@ -54,5 +54,5 @@ cat >> ${JSON.stringify(log)}
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "{}");
   const recorded = spawnSync("cat", [log], { encoding: "utf8" });
-  assert.equal(recorded.stdout, 'notify\nsessionStart\n{"conversation_id":"abc"}');
+  assert.equal(recorded.stdout, 'hook\nsessionStart\n{"conversation_id":"abc"}');
 });

@@ -71,7 +71,7 @@ fn grok_pane_envs(
 /// (shell commands run at lifecycle events, event JSON on stdin), so qMux integrates
 /// it like its Claude and Codex adapters rather than like OpenCode: a qMux-managed
 /// hook file is installed at `~/.grok/hooks/qmux.json` and a shim forwards each
-/// lifecycle event back to qMux via `qmux notify <event>`. The hook command no-ops
+/// lifecycle event back to qMux via `qmux hook <event>`. The hook command no-ops
 /// outside qMux (it checks for the `QMUX_*` env vars only qMux-launched panes set),
 /// so standalone `grok` runs are unaffected. Agent status (running, idle, awaiting
 /// permission) is driven by these hooks; the transcript timeline binds to the
@@ -1287,7 +1287,7 @@ fn write_grok_integration_files(grok_home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// POSIX shim that forwards a Grok lifecycle event to `qmux notify <event>`. No-ops
+/// POSIX shim that forwards a Grok lifecycle event to `qmux hook <event>`. No-ops
 /// (exit 0) unless launched inside a qMux pane, so a standalone `grok` run that
 /// inherits the globally-installed hook is unaffected. The event JSON Grok writes to
 /// the shim's stdin is passed through to qmux, which reads it as the hook payload.
@@ -1300,7 +1300,7 @@ fi
 if [ -z "${QMUX_SOCK:-}" ] || [ -z "${QMUX_TOKEN:-}" ] || [ -z "${QMUX_PANE_ID:-}" ] || [ -z "${QMUX_AGENT_ID:-}" ] || [ -z "${QMUX_CLI:-}" ]; then
   exit 0
 fi
-exec "$QMUX_CLI" notify "$event"
+exec "$QMUX_CLI" hook "$event"
 "#
 }
 
@@ -3350,7 +3350,7 @@ mod tests {
     }
 
     #[test]
-    fn grok_hook_shim_is_env_gated_and_forwards_notify() {
+    fn grok_hook_shim_is_env_gated_and_forwards_hooks() {
         let shim = grok_hook_shim();
         // No-ops outside qMux: every required env var is checked.
         assert!(shim.contains("QMUX_SOCK"));
@@ -3358,8 +3358,8 @@ mod tests {
         assert!(shim.contains("QMUX_PANE_ID"));
         assert!(shim.contains("QMUX_AGENT_ID"));
         assert!(shim.contains("QMUX_CLI"));
-        // Inside qMux it forwards the event to `qmux notify`.
-        assert!(shim.contains(r#"exec "$QMUX_CLI" notify "$event""#));
+        // Inside qMux it forwards the event to `qmux hook`.
+        assert!(shim.contains(r#"exec "$QMUX_CLI" hook "$event""#));
     }
 
     #[test]

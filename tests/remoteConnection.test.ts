@@ -219,3 +219,13 @@ test("retry is available during backoff or failure, never during an active attem
   assert.equal(remoteConnectionCanRetry({ state: "disconnected", stage: "sleeping" }), false);
   assert.equal(remoteConnectionCanRetry(null), false);
 });
+
+test("stale agent hooks require a restart even after a successful transport probe", () => {
+  const connection = parseRemoteConnection({
+    state: "connected", hookHealth: "healthy", hookRestartRequired: true,
+  })!;
+  assert.equal(remoteHooksNeedAttention(connection), true);
+  assert.equal(remoteConnectionLabel(connection), "Connected · Restart agent");
+  assert.match(remoteConnectionDetails(connection), /Restart the agent/);
+  assert.doesNotMatch(remoteConnectionDetails(connection), /authentication verified/);
+});

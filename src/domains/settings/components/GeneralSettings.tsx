@@ -226,7 +226,7 @@ export function GeneralSettings({
         </SettingsRow>
         <SettingsRow
           label="Notifications"
-          searchText="native alerts permission system settings qmux send"
+          searchText="native alerts permission system settings qmux notify qmux send"
           status={
             notificationPermission === null ? (
               <SettingsStatus tone="neutral">Checking…</SettingsStatus>
@@ -244,7 +244,7 @@ export function GeneralSettings({
           }
           hint={
             <>
-              Shows notifications from <SettingsLiteral>qmux send</SettingsLiteral> while
+              Shows notifications from <SettingsLiteral>qmux notify</SettingsLiteral> and <SettingsLiteral>qmux send</SettingsLiteral> while
               qmux is in the background.
               {notificationsDenied ? (
                 <>

@@ -1,7 +1,7 @@
 // qmux integration plugin for opencode.
 //
 // Runs inside an opencode agent launched by qmux and does two things:
-//   1. Forwards lifecycle events to `qmux notify <event>` over the qmux Unix
+//   1. Forwards lifecycle events to `qmux hook <event>` over the qmux Unix
 //      socket, so qmux can track agent status (running, idle, awaiting
 //      permission) exactly like its Claude and Codex adapters.
 //   2. Appends one JSON line per message part to a qmux-managed JSONL file at
@@ -32,7 +32,7 @@ const IN_QMUX = SOCK && TOKEN && PANE_ID && AGENT_ID && CLI;
 async function notify(event, payload) {
   if (!IN_QMUX) return;
   try {
-    const args = ["notify", event];
+    const args = ["hook", event];
     const env = {
       ...process.env,
       QMUX_SOCK: SOCK,
@@ -43,7 +43,7 @@ async function notify(event, payload) {
     await new Promise((resolve) => {
       const child = spawn(CLI, args, {
         env,
-        // `qmux notify` reads its payload from stdin. Keep the command line
+        // `qmux hook` reads its payload from stdin. Keep the command line
         // limited to the event so JSON cannot be silently discarded as an
         // unparsed trailing argument.
         stdio: ["pipe", "ignore", "ignore"],

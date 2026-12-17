@@ -127,7 +127,7 @@ fn clone_binding(binding: &PaneBinding) -> PaneBinding {
     }
 }
 
-/// Fallback for a `muse-notify` invoked by hand, mirroring
+/// Fallback for a `hook <event> --adapter muse` invoked by hand, mirroring
 /// `muse_integration_home()` in the app's adapter.
 ///
 /// The hook path never reaches this: Muse's env whitelist strips both

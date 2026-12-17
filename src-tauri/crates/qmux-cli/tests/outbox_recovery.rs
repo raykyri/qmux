@@ -1,4 +1,4 @@
-//! Real notify/resume/worker processes and local control transport. No SSH.
+//! Real hook/resume/worker processes and local control transport. No SSH.
 use serde_json::{Value, json};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
@@ -161,7 +161,7 @@ fn recovered_backlog_has_a_finite_boundary_even_when_queue_never_empties() {
     let outbox = Outbox::new();
     let worker = outbox.hold_worker();
     for event in ["Stop", "PreToolUse", "Notification"] {
-        outbox.command(&["notify", event]);
+        outbox.command(&["hook", event]);
     }
     // Crash recovery: the head was attempted before the previous worker died.
     outbox.edit_first(|event| event["attempted"] = json!(true));
@@ -172,7 +172,7 @@ fn recovered_backlog_has_a_finite_boundary_even_when_queue_never_empties() {
     drop(stream);
     let (mut stream, second) = outbox.receive(); // First ack establishes the boundary.
     for event in ["UserPromptSubmit", "Stop", "Notification"] {
-        outbox.command(&["notify", event]);
+        outbox.command(&["hook", event]);
     }
     assert_eq!(outbox.events().len(), 5); // Queue never became empty.
     Outbox::ack(&mut stream, &second);
@@ -211,8 +211,8 @@ fn recovered_backlog_has_a_finite_boundary_even_when_queue_never_empties() {
 fn permanent_invalid_notification_cannot_poison_successor_snapshot_or_hide_health() {
     let outbox = Outbox::new();
     let worker = outbox.hold_worker();
-    outbox.command(&["notify", "Stop"]);
-    outbox.command(&["notify", "SubagentStop"]);
+    outbox.command(&["hook", "Stop"]);
+    outbox.command(&["hook", "SubagentStop"]);
     outbox.edit_first(|event| {
         event["attempted"] = json!(true);
         event["notification"]
@@ -257,7 +257,7 @@ fn permanent_invalid_notification_cannot_poison_successor_snapshot_or_hide_healt
 #[test]
 fn authentication_unknown_and_recoverable_server_errors_retain_the_same_event() {
     let outbox = Outbox::new();
-    outbox.command(&["notify", "Stop"]);
+    outbox.command(&["hook", "Stop"]);
     let mut ids = Vec::new();
     for error in [
         "invalid QMUX_TOKEN",
@@ -284,7 +284,7 @@ fn another_failure_reopens_recovery_before_new_hooks_can_execute_live() {
     let outbox = Outbox::new();
     let worker = outbox.hold_worker();
     for event in ["Stop", "Notification"] {
-        outbox.command(&["notify", event]);
+        outbox.command(&["hook", event]);
     }
     outbox.edit_first(|event| event["attempted"] = json!(true));
     drop(worker);
@@ -293,7 +293,7 @@ fn another_failure_reopens_recovery_before_new_hooks_can_execute_live() {
     Outbox::ack(&mut stream, &first);
     drop(stream);
     let (mut stream, boundary) = outbox.receive();
-    outbox.command(&["notify", "UserPromptSubmit"]);
+    outbox.command(&["hook", "UserPromptSubmit"]);
     Outbox::respond(
         &mut stream,
         json!({"ok":false,"data":null,"error":"hook receipt lock poisoned"}),
@@ -304,7 +304,7 @@ fn another_failure_reopens_recovery_before_new_hooks_can_execute_live() {
     drop(stream);
     let (mut stream, during_failure) = outbox.receive();
     // Another event after the successful retry belongs to the next live era.
-    outbox.command(&["notify", "Stop"]);
+    outbox.command(&["hook", "Stop"]);
     Outbox::ack(&mut stream, &during_failure);
     drop(stream);
     let (mut stream, fresh) = outbox.receive();
@@ -323,7 +323,7 @@ fn confirmed_cutoff_survives_worker_crash_with_fresh_hooks_already_queued() {
     let outbox = Outbox::new();
     let worker = outbox.hold_worker();
     for event in ["Stop", "PreToolUse", "Notification"] {
-        outbox.command(&["notify", event]);
+        outbox.command(&["hook", event]);
     }
     outbox.edit_first(|event| event["attempted"] = json!(true));
     drop(worker);
@@ -332,7 +332,7 @@ fn confirmed_cutoff_survives_worker_crash_with_fresh_hooks_already_queued() {
     Outbox::ack(&mut stream, &first);
     drop(stream);
     let (stream, interrupted) = outbox.receive();
-    outbox.command(&["notify", "Stop"]);
+    outbox.command(&["hook", "Stop"]);
     let pid = peer_pid(&stream);
     assert!(pid > 1 && pid != std::process::id() as i32);
     assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);

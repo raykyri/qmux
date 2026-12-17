@@ -1080,7 +1080,7 @@ if [ -z "${QMUX_SOCK:-}" ] || [ -z "${QMUX_TOKEN:-}" ] || [ -z "${QMUX_PANE_ID:-
   respond
   exit 0
 fi
-"$QMUX_CLI" notify "$event"
+"$QMUX_CLI" hook "$event"
 respond
 "#
 }

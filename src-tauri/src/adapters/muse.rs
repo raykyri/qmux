@@ -66,11 +66,11 @@ const MUSE_EXPERIMENTAL_PLUGINS_ENV: &str = "MUSE_EXPERIMENTAL_PLUGINS";
 /// 2. **Muse sanitizes the hook environment.** Hooks are exec'd with a
 ///    whitelist (`PATH`, `HOME`, `MUSE_PLUGIN_*`, …); every `QMUX_*` variable is
 ///    stripped. The Claude/Grok shim pattern — "no-op unless the qmux env is
-///    set, otherwise `qmux notify`" — cannot work here, because the shim can
+///    set, otherwise `qmux hook`" — cannot work here, because the shim can
 ///    never see the pane it belongs to. Instead qmux writes a *binding file* per
 ///    pane before launch, and the shim resolves its pane from the `session_id`
 ///    and `cwd` that every hook payload carries. See [`write_muse_binding`] and
-///    the CLI's `muse-notify` command.
+///    the CLI's `hook <event> --adapter muse` command.
 #[derive(Clone, Debug)]
 pub struct MuseAdapter {
     binary: String,
@@ -839,7 +839,7 @@ fn adopt_muse_session_identity(
 //
 // Muse strips `QMUX_*` from the hook environment, so a hook cannot be told which
 // pane it belongs to. qmux instead writes one binding file per live Muse pane
-// and the `qmux muse-notify` shim matches the hook payload's `session_id` (or
+// and the `qmux hook <event> --adapter muse` shim matches the hook payload's `session_id` (or
 // failing that, its `cwd`) against them.
 // ---------------------------------------------------------------------------
 
@@ -1236,7 +1236,7 @@ fn ensure_muse_integration_for(state: &AppState, binary: &str) -> Result<(), Str
 ///
 /// Unlike the Claude and Grok shims there is no `QMUX_*` env guard: Muse strips
 /// those variables, so there is nothing to test. A standalone `muse` run does
-/// still reach this shim, and `muse-notify` is what no-ops there — it exits
+/// still reach this shim, and `hook <event> --adapter muse` is what no-ops there — it exits
 /// quietly when the payload matches no live pane binding.
 ///
 /// The bindings directory is baked in as an argument for the same reason. Muse's
@@ -1251,7 +1251,7 @@ event="${{1:-}}"
 if [ -z "$event" ]; then
   exit 0
 fi
-exec {} muse-notify "$event" {}
+exec {} hook "$event" --adapter muse {}
 "#,
         shell_quote_path(cli_path),
         shell_quote_path(bindings_dir)
@@ -1828,7 +1828,7 @@ mod tests {
         // guard on and the XDG paths this one would otherwise derive, so the
         // bindings directory has to travel as an argument.
         assert!(
-            shim.contains("muse-notify \"$event\" '/data/qmux/muse/bindings'"),
+            shim.contains("hook \"$event\" --adapter muse '/data/qmux/muse/bindings'"),
             "{shim}"
         );
         assert!(!shim.contains("QMUX_"), "{shim}");

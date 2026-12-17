@@ -5,6 +5,7 @@ export function parseRemoteConnection(raw: unknown): RemoteConnectionInfo | null
   const value = raw as Record<string, unknown>;
   if (typeof value.state !== "string" || !["connecting", "checking", "connected", "reconnecting", "disconnected", "failed"].includes(value.state)) return null;
   const connection: RemoteConnectionInfo = { state: value.state as RemoteConnectionInfo["state"] };
+  if (value.hookRestartRequired === true) connection.hookRestartRequired = true;
   if (["checking", "healthy", "authenticationFailed", "unavailable"].includes(value.hookHealth as string)) {
     connection.hookHealth = value.hookHealth as RemoteConnectionInfo["hookHealth"];
   }
@@ -79,7 +80,9 @@ export function remoteConnectionPresentation(
   };
   if (!connection) return view;
   if (connection.state === "connected") {
-    view.title = remoteHooksNeedAttention(connection) ? "Connected · No hooks" : "Connected";
+    view.title = connection.hookRestartRequired
+      ? "Connected · Restart agent"
+      : remoteHooksNeedAttention(connection) ? "Connected · No hooks" : "Connected";
     view.lines = connectedDetails(connection);
     return view;
   }
@@ -187,13 +190,17 @@ export function remoteConnectionDetails(connection?: RemoteConnectionInfo | null
 }
 
 export function remoteHooksNeedAttention(connection?: RemoteConnectionInfo | null): boolean {
-  return connection?.state === "connected" && (connection.hookHealth === "authenticationFailed" || connection.hookHealth === "unavailable");
+  return connection?.state === "connected" && (connection.hookRestartRequired === true || connection.hookHealth === "authenticationFailed" || connection.hookHealth === "unavailable");
 }
+
+export const REMOTE_HOOK_RESTART_MESSAGE =
+  "Outdated hooks may send event names as notifications. Restart the agent when ready to restore status tracking.";
 
 function connectedDetails(connection: RemoteConnectionInfo): string[] {
   const details: string[] = [];
+  if (connection.hookRestartRequired) details.push(REMOTE_HOOK_RESTART_MESSAGE);
   if (connection.hookHealth === "checking") details.push("Checking agent hooks; the terminal is ready.");
-  if (connection.hookHealth === "healthy") details.push("Agent hook authentication verified.");
+  if (!connection.hookRestartRequired && connection.hookHealth === "healthy") details.push("Agent hook authentication verified.");
   if (connection.hookHealth === "authenticationFailed") details.push("Agent hook authentication failed (invalid QMUX_TOKEN). The terminal remains usable, but agent tracking may not update.");
   if (connection.hookHealth === "unavailable") details.push("Agent hooks could not be verified. The terminal remains usable, but agent tracking may not update.");
   if (connection.hookError) details.push(`Hook delivery: ${connection.hookError}.`);

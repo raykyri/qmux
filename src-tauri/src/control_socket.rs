@@ -1115,6 +1115,15 @@ fn handle_request_with_peer(
     }
     if credential == ControlCredential::RemotePane {
         ensure_remote_command_allowed(state, &authed_pane, &request.command)?;
+        // Never do SSH provisioning in this two-second supervisor RPC. A
+        // stale wrapper must retry before any agent is bound to its pane.
+        if matches!(
+            request.command.as_str(),
+            "agent.prepare_shell_launch" | "claude.prepare_shell_launch"
+        ) && request.payload["hookDeliveryVersion"] != qmux_cli::HOOK_DELIVERY_VERSION
+        {
+            return Err("Remote qmux-cli is outdated. Retry after the managed update or update your custom CLI.".into());
+        }
     }
 
     match request.command.as_str() {
@@ -1227,6 +1236,9 @@ fn handle_request_with_peer(
             ensure_pane_scope(&authed_pane, &launch.pane_id)?;
             validate_control_launch_workspace(state, &authed_pane)?;
             let prepared = agent_prepare_shell_launch(state, launch)?;
+            if credential == ControlCredential::RemotePane && prepared.supervised {
+                state.refresh_shell_hook_version(&authed_pane)?;
+            }
             serde_json::to_value(prepared)
                 .map_err(|err| format!("failed to encode prepared agent launch: {err}"))
         }
@@ -2429,6 +2441,26 @@ mod tests {
 
         pane.remote_session = None;
         validate_recovered_adapter_for_pane(&state, &pane, "grok").unwrap();
+    }
+
+    #[test]
+    fn remote_shell_rejects_old_hook_commands_before_binding_an_agent() {
+        let state = test_state();
+        insert_remote_shell(&state, "pane-1");
+        let token = state.pane_remote_token("pane-1").unwrap();
+        let line = request_line(
+            &token,
+            "agent.prepare_shell_launch",
+            json!({
+                "paneId": "pane-1", "adapterId": "claude", "cwd": "/tmp"
+            }),
+        );
+        assert!(
+            handle_line_with_peer(&state, &line, true)
+                .unwrap_err()
+                .contains("outdated")
+        );
+        assert!(state.agent_by_pane("pane-1").unwrap().is_none());
     }
 
     #[test]

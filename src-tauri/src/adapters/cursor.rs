@@ -41,7 +41,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// cursor-agent runs plugin hooks with a constructed environment that does not
 /// inherit `QMUX_*`, so the Claude-style env-gated shim cannot identify its
 /// pane. qmux writes a binding file per live Cursor pane and the generated
-/// plugin shim calls `qmux cursor-notify`, matching Muse. See
+/// plugin shim calls `qmux hook <event> --adapter cursor`, matching Muse. See
 /// [`write_cursor_binding`].
 ///
 /// There is no native fork command, and this adapter does not opt into remote
@@ -980,7 +980,7 @@ fn cursor_session_id_acceptable(value: &str) -> bool {
 // cursor-agent runs plugin hooks with a constructed env that does not inherit
 // QMUX_*. The bundled env-gated shim therefore never notifies, so a restored
 // pane has no session id to `--resume`. qmux materializes a plugin overlay
-// whose shim calls `cursor-notify` with a baked CLI path and bindings dir,
+// whose shim calls `hook <event> --adapter cursor` with a baked CLI path and bindings dir,
 // and writes one binding file per live pane (the Muse pattern).
 // ---------------------------------------------------------------------------
 
@@ -1067,7 +1067,7 @@ fn cursor_hook_shim(cli_path: &Path, bindings_dir: &Path) -> String {
 event="${{1:-}}"
 payload=$(cat || true)
 if [ -n "$event" ]; then
-  printf '%s' "$payload" | {} cursor-notify "$event" {} >/dev/null 2>&1 || true
+  printf '%s' "$payload" | {} hook "$event" --adapter cursor {} >/dev/null 2>&1 || true
 fi
 printf '%s\n' '{{}}'
 "#,
@@ -1502,7 +1502,7 @@ mod tests {
             Path::new("/Applications/qmux.app/qmux"),
             Path::new("/data/qmux/cursor/bindings"),
         );
-        assert!(shim.contains("cursor-notify"));
+        assert!(shim.contains(r#"hook "$event" --adapter cursor"#));
         assert!(shim.contains("'/Applications/qmux.app/qmux'"));
         assert!(shim.contains("'/data/qmux/cursor/bindings'"));
         assert!(!shim.contains("QMUX_SOCK"));

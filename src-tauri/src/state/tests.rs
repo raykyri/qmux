@@ -8512,6 +8512,7 @@ fn restore_rehydrates_metadata_but_not_pane_runtimes() {
         remote_id: "devbox".to_string(),
         tmux_server: "qmux".to_string(),
         tmux_session: "qmux-pane-7-deadbeef".to_string(),
+        hook_version: 0,
         support_dir: None,
     });
     legacy_pane.remote_connection = Some(RemoteConnectionInfo {
@@ -8581,6 +8582,44 @@ fn restore_rehydrates_metadata_but_not_pane_runtimes() {
     let raw = state.next_id("pane");
     let seq: u64 = raw.rsplit('-').next().unwrap().parse().unwrap();
     assert!(seq >= 99, "expected next_id >= persisted high-water mark");
+}
+
+#[test]
+fn remote_hook_version_survives_reattach_until_a_new_shell_agent_launch() {
+    let state = AppState::new(test_config(temp_workspace()));
+    let mut pane = sample_pane_runtime("remote-shell");
+    let legacy: RemoteSessionIdentity = serde_json::from_value(serde_json::json!({
+        "remoteId": "dev", "tmuxServer": "qmux", "tmuxSession": "qmux-old"
+    }))
+    .unwrap();
+    assert!(!legacy.needs_hook_restart(None));
+    pane.info.remote_connection = Some(RemoteConnectionInfo {
+        hook_restart_required: legacy.needs_hook_restart(Some("agent-1")),
+        ..Default::default()
+    });
+    pane.info.remote_session = Some(legacy);
+    state.insert_pane(pane).unwrap();
+    state
+        .mutate_remote_connection("remote-shell", |c| {
+            c.hook_health = Some(RemoteHookHealth::Healthy)
+        })
+        .unwrap();
+    assert!(
+        state.list_panes().unwrap()[0]
+            .remote_connection
+            .as_ref()
+            .unwrap()
+            .hook_restart_required
+    );
+    state.refresh_shell_hook_version("remote-shell").unwrap();
+    let pane = state.list_panes().unwrap().pop().unwrap();
+    assert!(!pane.remote_connection.unwrap().hook_restart_required);
+    assert!(
+        !pane
+            .remote_session
+            .unwrap()
+            .needs_hook_restart(Some("agent-2"))
+    );
 }
 
 #[test]

@@ -57,7 +57,7 @@ const DEVIN_HOOK_EVENTS: &[&str] = &[
 /// Devin is a local interactive TUI with Claude-shaped lifecycle hooks, session
 /// resume (`--resume` / `-r`), and ATIF JSON transcripts. This adapter launches
 /// the TUI in a qmux pane and wraps `devin` in qmux shells. Each spawn copies
-/// the user's `~/.config/devin/config.json`, injects `qmux notify` hooks, and
+/// the user's `~/.config/devin/config.json`, injects `qmux hook` hooks, and
 /// passes that file as `--config` so the original user file is never written.
 /// Conversation history is `--export`ed to a qmux-owned ATIF JSON file and
 /// parsed as a whole document for the sidebar timeline.
@@ -957,7 +957,7 @@ fn apply_devin_hooks(document: &mut Value, qmux_cli: &Path) {
                     "hooks": [
                         {
                             "type": "command",
-                            "command": format!("{} notify {}", shell_quote_path(qmux_cli), event)
+                            "command": format!("{} hook {}", shell_quote_path(qmux_cli), event)
                         }
                     ]
                 }
@@ -1553,7 +1553,7 @@ mod tests {
     }
 
     #[test]
-    fn hook_config_preserves_user_settings_and_injects_notify() {
+    fn hook_config_preserves_user_settings_and_injects_hooks() {
         let workspace_root = unique_test_dir("qmux-devin-hooks");
         let config = QmuxConfig {
             workspace_root: workspace_root.clone(),
@@ -1588,15 +1588,15 @@ mod tests {
             document["hooks"]["Stop"].as_array().unwrap()[0]["hooks"][0]["command"]
                 .as_str()
                 .unwrap()
-                .contains("notify Stop")
+                .contains("hook Stop")
         );
         for event in DEVIN_HOOK_EVENTS {
             let command = document["hooks"][event][0]["hooks"][0]["command"]
                 .as_str()
                 .unwrap_or("");
             assert!(
-                command.contains(&format!("notify {event}")),
-                "{event} hook missing notify: {command}"
+                command.contains(&format!("hook {event}")),
+                "{event} missing hook command: {command}"
             );
         }
     }

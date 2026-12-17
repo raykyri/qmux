@@ -261,7 +261,7 @@ export default function ComponentCatalog() {
                 status={<SettingsStatus tone="attention">Off in System Settings</SettingsStatus>}
                 hint={
                   <>
-                    Shows notifications from <SettingsLiteral>qmux send</SettingsLiteral> in the background.
+                    Shows notifications from <SettingsLiteral>qmux notify</SettingsLiteral> and <SettingsLiteral>qmux send</SettingsLiteral> in the background.
                   </>
                 }
               />

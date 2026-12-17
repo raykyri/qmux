@@ -59,7 +59,7 @@ For the exact hooks, see `CLAUDE_HOOK_EVENTS` in `src-tauri/src/adapters/claude.
 For Devin, `--config` replaces `~/.config/devin/config.json` instead of
 merging, so qmux copies that user file (or a stub with
 `shell.setup_complete` when none exists), injects Claude-shaped
-`qmux notify` hooks, and starts Devin with `--config` pointing at a
+`qmux hook` hooks, and starts Devin with `--config` pointing at a
 per-pane, per-spawn file under
 <qmux workspace root>/.qmux/hooks/devin-<pane-id>-<nonce>.json (created
 0600 in a 0700 dir with O_EXCL, previous file for that pane pruned). The
@@ -135,14 +135,14 @@ plugin whose hooks share one script file, hence one script per event.
 For exact hooks, see `MUSE_HOOK_EVENTS` in `src-tauri/src/adapters/muse.rs`.
 
 The Claude, Codex, Grok, and Devin shims call back into qmux via
-`qmux notify <event>`, which sends a token-scoped hook.notify request
+`qmux hook <event>`, which sends a token-scoped hook.notify request
 back to the app.
 
 Muse cannot use that path. It runs hooks with a sanitized environment
 that strips every `QMUX_*` variable, so its shim can never see which
 pane it belongs to — the "no-op unless the qmux env is set" guard the
 other shims rely on would disable every hook instead. Its shim calls
-`qmux muse-notify <event>` instead, which resolves the pane from a
+`qmux hook <event> --adapter muse` instead, which resolves the pane from a
 binding file qmux writes before launch, keyed on the two identifiers
 every Muse payload carries: `session_id` first (exact), then `cwd`. A
 payload matching no binding exits quietly, which is what keeps a

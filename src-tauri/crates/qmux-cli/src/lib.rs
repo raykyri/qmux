@@ -53,6 +53,7 @@ pub fn error_report(error: &str) -> (&str, i32) {
     }
 }
 
+pub const HOOK_DELIVERY_VERSION: u32 = 2;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub fn version_line() -> String {
@@ -85,7 +86,7 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
         return Ok(true);
     }
     let remaining = args.collect::<Vec<_>>();
-    if command == "send" {
+    if matches!(command.as_str(), "notify" | "send") {
         run_notification_send(remaining)?;
         return Ok(true);
     }
@@ -97,7 +98,7 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
     match command.as_str() {
         "exec-restore" => exec_restore::run(args.collect()).map(|()| true),
         "--hook-delivery-version" => {
-            println!("1");
+            println!("{HOOK_DELIVERY_VERSION}");
             Ok(true)
         }
         "hook-delivery-resume" | "hook-delivery-health" => {
@@ -136,16 +137,31 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             println!("2");
             Ok(true)
         }
-        "notify" => {
+        "hook" => {
             // Capture before reading stdin or waiting for transport. Compare only
             // against hooks from this same agent, never against the receiving Mac.
             let started = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()
                 .map(|duration| duration.as_nanos() as u64);
-            let event = args
-                .next()
-                .ok_or_else(|| "usage: qmux notify <event>".to_string())?;
+            const USAGE: &str = "usage: qmux hook <event> [--adapter <muse|cursor> [bindings-dir]]";
+            let event = args.next().ok_or(USAGE)?;
+            // Muse and Cursor strip the pane environment. Their generated
+            // shims supply a bindings directory to resolve it from stdin.
+            let option = args.next();
+            if option.as_deref() == Some("--adapter") {
+                let adapter = args.next().ok_or(USAGE)?;
+                let bindings = args.next();
+                if args.next().is_some() {
+                    return Err(USAGE.into());
+                }
+                match adapter.as_str() {
+                    "muse" => muse::notify(event, bindings)?,
+                    "cursor" => cursor::notify(event, bindings)?,
+                    _ => return Err(USAGE.into()),
+                }
+                return Ok(true);
+            }
             let mut stdin = String::new();
             std::io::stdin()
                 .read_to_string(&mut stdin)
@@ -157,8 +173,7 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
                 object.insert("_qmuxHookStartedNs".into(), json!(started));
             }
             #[cfg(target_os = "macos")]
-            if event == "SessionStart"
-                && args.next().as_deref() == Some("--emit-claude-program-resume")
+            if event == "SessionStart" && option.as_deref() == Some("--emit-claude-program-resume")
             {
                 if let (Some(binary), Some(node), Some(settings), Some(plugin)) =
                     (args.next(), args.next(), args.next(), args.next())
@@ -180,28 +195,6 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
                     "payload": payload,
                 }),
             )?;
-            Ok(true)
-        }
-        "muse-notify" => {
-            // Muse's hook environment has no QMUX_* variables to identify the
-            // pane with, so this command resolves it from the payload instead.
-            // See the `muse` module.
-            let event = args
-                .next()
-                .ok_or_else(|| "usage: qmux muse-notify <event> [bindings-dir]".to_string())?;
-            // The generated shim always supplies the directory, because Muse
-            // strips every variable it could otherwise be derived from.
-            muse::notify(event, args.next())?;
-            Ok(true)
-        }
-        "cursor-notify" => {
-            // cursor-agent runs plugin hooks with a constructed env that does
-            // not inherit QMUX_*. The generated plugin shim therefore resolves
-            // the pane from a binding file, the same way muse-notify does.
-            let event = args
-                .next()
-                .ok_or_else(|| "usage: qmux cursor-notify <event> [bindings-dir]".to_string())?;
-            cursor::notify(event, args.next())?;
             Ok(true)
         }
         "cwd" => {
@@ -375,7 +368,11 @@ pub fn run_cli_if_requested() -> Result<bool, String> {
             println!("{}", public_cli::HELP);
             Ok(true)
         }
-        _ if env::var("QMUX_ENV").ok().as_deref() == Some("1") => {
+        // Stale global plugin shims run without QMUX_ENV. Reject their retired
+        // commands here so they cannot fall through to desktop app startup.
+        _ if matches!(command.as_str(), "muse-notify" | "cursor-notify")
+            || env::var("QMUX_ENV").ok().as_deref() == Some("1") =>
+        {
             Err(syntax_error(format!("unknown qmux command '{command}'")))
         }
         _ => Ok(false),
@@ -577,7 +574,7 @@ fn request_remote_file_open(target: &str) -> Result<(), String> {
     }
 }
 
-const SEND_USAGE: &str = "usage: qmux send [--title <text>] [--mode <auto|native|overlay>] [--tone <info|success|warning|error>] [--sound|--no-sound] [--timeout <seconds>] [--stdin] [--] <message>";
+const SEND_USAGE: &str = "usage: qmux notify [--title <text>] [--mode <auto|native|overlay>] [--tone <info|success|warning|error>] [--sound|--no-sound] [--timeout <seconds>] [--stdin] [--] <message>\nAlias: qmux send";
 
 #[derive(Debug, PartialEq)]
 struct NotificationSendArgs {
@@ -694,12 +691,12 @@ fn parse_notification_send(
             }
             "--stdin" => stdin = true,
             "--help" | "-h" => return Err(SEND_USAGE.to_string()),
-            _ => return Err(format!("unknown qmux send option {argument:?}")),
+            _ => return Err(format!("unknown notification option {argument:?}")),
         }
     }
 
     if stdin && !message.is_empty() {
-        return Err("qmux send accepts either --stdin or a message, not both".to_string());
+        return Err("expected either --stdin or a message, not both".to_string());
     }
     let body = if stdin {
         read_stdin()?
@@ -867,6 +864,7 @@ fn supervise_agent_exec(
         "agent.prepare_shell_launch",
         json!({
             "adapterId": adapter_id.clone(),
+            "hookDeliveryVersion": HOOK_DELIVERY_VERSION,
             "paneId": pane_id,
             "cwd": cwd.display().to_string(),
             "args": args.clone(),

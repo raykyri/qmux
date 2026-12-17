@@ -1685,12 +1685,20 @@ pub struct RemoteSessionIdentity {
     pub tmux_server: String,
     /// A collision-resistant session name persisted across qmux restarts.
     pub tmux_session: String,
+    /// Hook commands loaded by the remote process survive CLI replacement.
+    /// Snapshots without this field predate the switch to `qmux hook`.
+    #[serde(default)]
+    pub hook_version: u32,
     /// Owner-only remote directory containing generated files for this pane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub support_dir: Option<String>,
 }
 
 impl RemoteSessionIdentity {
+    pub fn needs_hook_restart(&self, agent_id: Option<&str>) -> bool {
+        agent_id.is_some() && self.hook_version < qmux_cli::HOOK_DELIVERY_VERSION
+    }
+
     pub fn new(remote_id: &str, pane_id: &str) -> Result<Self, String> {
         if remote_id.trim().is_empty() {
             return Err("a remote session requires a remote id".to_string());
@@ -1723,6 +1731,7 @@ impl RemoteSessionIdentity {
             remote_id: remote_id.to_string(),
             tmux_server: "qmux".to_string(),
             tmux_session: format!("qmux-{pane_slug}-{nonce}"),
+            hook_version: qmux_cli::HOOK_DELIVERY_VERSION,
             support_dir: None,
         })
     }
@@ -1753,6 +1762,9 @@ pub struct RemoteConnectionInfo {
     pub startup_timings: std::collections::BTreeMap<String, u128>,
     #[serde(default)]
     pub hook_health: Option<RemoteHookHealth>,
+    /// A healthy transport cannot refresh commands in a running agent.
+    #[serde(default)]
+    pub hook_restart_required: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook_last_delivered_at: Option<u128>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7751,6 +7763,28 @@ impl AppState {
             .panes
             .get(pane_id)
             .and_then(|pane| pane.backend.remote_control()))
+    }
+
+    /// A newly prepared shell agent gets fresh commands even if the tmux
+    /// session hosting its shell was created by an older qmux.
+    pub(crate) fn refresh_shell_hook_version(&self, pane_id: &str) -> Result<(), String> {
+        {
+            let mut model = self.inner.model.lock().map_err(|_| "model lock poisoned")?;
+            let Some(session) = model
+                .panes
+                .get_mut(pane_id)
+                .and_then(|pane| pane.info.remote_session.as_mut())
+            else {
+                return Ok(());
+            };
+            if session.hook_version == qmux_cli::HOOK_DELIVERY_VERSION {
+                return Ok(());
+            }
+            session.hook_version = qmux_cli::HOOK_DELIVERY_VERSION;
+        }
+        self.mutate_remote_connection(pane_id, |connection| {
+            connection.hook_restart_required = false
+        })
     }
 
     pub fn mutate_remote_connection(

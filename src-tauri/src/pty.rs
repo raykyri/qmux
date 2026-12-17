@@ -964,6 +964,7 @@ pub fn reattach_remote_pane(state: &AppState, pane: &PaneInfo) -> Result<PaneInf
     let mut recovered = pane.clone();
     recovered.recovered = true;
     recovered.remote_connection = Some(RemoteConnectionInfo {
+        hook_restart_required: identity.needs_hook_restart(pane.agent_id.as_deref()),
         last_connected_at: pane
             .remote_connection
             .as_ref()
@@ -2326,6 +2327,14 @@ fn spawn_remote_tmux_inner(
                     commands.clone(),
                 )?;
                 ensure_remote_tmux_version(&commands.version_argv)?;
+                if let Err(error) = crate::remote_cli::ensure_hook_cli(&remote.host) {
+                    if spec.agent_id.is_some() {
+                        return Err(error);
+                    }
+                    // Preserve access to the plain shell even if the user
+                    // needs to install a custom CLI there.
+                    eprintln!("qmux: could not refresh remote shell CLI: {error}");
+                }
                 record_remote_startup(
                     &state,
                     &pane_id,
@@ -2987,7 +2996,7 @@ fn remote_hook_report(output: Result<Output, String>) -> RemoteHookReport {
     }
 }
 
-fn check_remote_hook_health(state: &AppState, pane_id: &str) -> RemoteHookReport {
+fn check_remote_hook_health(state: &AppState, pane_id: &str, check_cli: bool) -> RemoteHookReport {
     let output = (|| {
         let pane = state
             .list_panes()?
@@ -2998,8 +3007,15 @@ fn check_remote_hook_health(state: &AppState, pane_id: &str) -> RemoteHookReport
         let group = state
             .group(&pane.group_id)?
             .ok_or("remote group is missing")?;
-        let argv =
-            crate::host::for_group(group.remote.as_ref()).tmux_hook_health_argv(&identity)?;
+        let host = crate::host::for_group(group.remote.as_ref());
+        if check_cli && identity.hook_version < qmux_cli::HOOK_DELIVERY_VERSION {
+            // Update the binary independently of the attachment. The process
+            // still has the old commands even when this succeeds.
+            if let Err(error) = crate::remote_cli::ensure_hook_cli(&host) {
+                eprintln!("qmux: could not refresh remote hook CLI: {error}");
+            }
+        }
+        let argv = host.tmux_hook_health_argv(&identity)?;
         remote_health_output(&argv, "check remote hooks")
     })();
     remote_hook_report(output)
@@ -3267,6 +3283,7 @@ fn schedule_remote_reconnect(
                     // Keep checking independently of terminal recovery: a live
                     // TTY does not imply that the reverse hook socket is usable.
                     let attachment = controller.client_identity();
+                    let mut check_cli = true;
                     while attachment.is_some()
                         && controller.recovery_is_current(revision)
                         && controller.client_identity() == attachment
@@ -3277,14 +3294,15 @@ fn schedule_remote_reconnect(
                             .is_some_and(|(current, _, _)| Arc::ptr_eq(&current, &controller))
                     {
                         let cancellation = RemoteRecoveryScope::enter(&controller, revision);
-                        let mut health = check_remote_hook_health(&state, &pane_id);
+                        let mut health = check_remote_hook_health(&state, &pane_id, check_cli);
+                        check_cli = false;
                         if health.health == RemoteHookHealth::Unavailable
                             && crate::remote_transport::repair_missing_forward(&commands, || {
                                 !controller.recovery_is_current(revision)
                             })
                             .unwrap_or(false)
                         {
-                            health = check_remote_hook_health(&state, &pane_id);
+                            health = check_remote_hook_health(&state, &pane_id, false);
                         }
                         drop(cancellation);
                         if controller.client_identity() != attachment {

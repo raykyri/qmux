@@ -308,7 +308,7 @@ hosted view can show proposal status without a separate collaboration database.
   spawned the pane, so agents and other descendants can call `qmux` without
   changing the user's shell configuration or installing a global executable.
 - Agent panes also receive `QMUX_AGENT_ID`.
-- Hooks call `qmux notify <event>` over the token-gated Unix socket; qmux routes
+- Hooks call `qmux hook <event>` over the token-gated Unix socket; qmux routes
   the notification to the owning agent's adapter. The same socket, scoped to the
   caller's pane, serves other in-pane commands such as `qmux fork` and
   `qmux open <file|localhost-url>`.
@@ -316,15 +316,16 @@ hosted view can show proposal status without a separate collaboration database.
   file of at most 10 MiB into an owner-only local snapshot. Only that exact file
   is granted to the embedded browser; HTML dependencies and sibling files are
   not copied or resolved. Remote loopback URLs are not forwarded.
-- `qmux send [options] <message>` sends a manual user notification. The default
+- `qmux notify [options] <message>` (alias `qmux send`) sends a manual user
+  notification. The default
   `auto` mode shows a stacked card at the top right while qmux is focused and a
   native macOS notification while it is in the background; unavailable native
   delivery falls back to a card. Calls made inside a qmux pane are associated
   with that pane, so clicking the card or native notification returns to it.
   Calls from other local shells are accepted through a same-user,
-  notification-only socket path and carry no pane action. Use `qmux send --help`
+  notification-only socket path and carry no pane action. Use `qmux notify --help`
   for title, tone, sound, timeout, stdin, and delivery overrides. This is separate
-  from the internal `qmux notify <event>` hook protocol above.
+  from the internal `qmux hook <event>` hook protocol above.
 - A loopback-only HTTP server backs local artifact previews. Each preview has
   its own random `.localhost` origin and capability, with isolated browser storage.
   Local HTML opens as **View as file**, with external network access off.
@@ -444,8 +445,8 @@ Grok adapter; Cursor is `cursor-agent`. qmux does not treat Cursor's
 qmux injects one observer-only plugin with `--plugin-dir` on supervised
 launches. It does not mutate user or project `hooks.json`. cursor-agent runs
 those hooks with a constructed environment that does not inherit `QMUX_*`, so
-the plugin shim resolves the pane through a binding file (`qmux cursor-notify`)
-rather than the env-gated notify used by Claude/Grok. The plugin reports
+the plugin shim resolves the pane through a binding file (`qmux hook <event> --adapter cursor`)
+instead of using the pane environment as Claude and Grok do. The plugin reports
 session identity, prompt submit, and tool/shell start. cursor-agent only
 fires `stop` / `afterAgentResponse` for user or project `hooks.json`, not
 `--plugin-dir` plugins, so qmux treats a successful `turn_ended` JSONL
@@ -577,8 +578,9 @@ streaming after reconnects or app restarts; a transcript connection failure
 shows a notice while the terminal remains usable. Managed Linux `qmux-cli`
 installs are upgraded automatically when required remote capabilities are
 missing. Custom CLI installations must support `--transcript-stream-version`
-(currently `3`), `--remote-open-file-version` (currently `1`), and
-`--workspace-observation-version` (currently `1`).
+(currently `4`), `--remote-open-file-version` and `--file-fetch-version`
+(both `1`), `--workspace-observation-version` (currently `2`), and
+`--hook-delivery-version` (currently `2`).
 The stream transfers UTF-8 chunks of at most 128 KiB, allowing image-bearing
 records larger than a transport frame to be reassembled locally. Historical
 records loaded on connection or reconnect update the transcript without
@@ -617,6 +619,12 @@ Resizing during the outage is remembered and applied to the next attachment.
 Closing a pane kills its exact tmux session and removes its support directory.
 Restarting qmux reattaches to the persisted session rather than relaunching the
 command.
+
+After upgrading from the old `qmux notify <event>` hook syntax, restart any
+remote agent marked **Restart agent** when its work is safe to interrupt.
+The existing process retains its old commands and can send event names as
+notifications instead of updating agent status. Managed remote CLIs update
+automatically. If you set a custom CLI path, update that binary manually.
 
 Remote shells, Claude Code, and Codex are supported. Claude receives lifecycle
 settings but not qmux's bundled local plugin/skills. Codex keeps the remote

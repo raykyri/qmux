@@ -1,5 +1,6 @@
 import { Button } from "../../../components/ui";
 import { claudeBadgeStatus } from "../../../lib/claudeActivity";
+import { REMOTE_HOOK_RESTART_MESSAGE } from "../../../lib/remoteConnection";
 import { programActivity } from "../../../lib/programStatus";
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { FolderGit2, PictureInPicture2, X } from "lucide-react";
@@ -92,6 +93,7 @@ export function PaneTabRow({
   const dismissLabel = dismissProgram ? `Dismiss ${paneStatus}` : "Dismiss failed status";
   const clearLabel = dismissProgram ? dismissLabel : "Clear working status";
   const paneDotClass = agentTabStatusDotClass(displayStatus, paneTopQueueWaitsOnOtherPane);
+  const restartAgent = pane.remoteConnection?.hookRestartRequired && pane.remoteConnection.sessionExists !== false;
   const showRestoredBadge = pane.recovered && !pane.remoteSession;
   const showBrowserBadge = !showRestoredBadge && browserOpen;
   const paneStatusQueueClass =
@@ -253,9 +255,13 @@ export function PaneTabRow({
             </span>
           ) : null}
         </span>
-        {showRestoredBadge || showBrowserBadge || paneStatus ? (
+        {restartAgent || showRestoredBadge || showBrowserBadge || paneStatus ? (
           <span className="pane-tab-meta">
-            {showRestoredBadge ? (
+            {restartAgent ? (
+              <small className="pane-tab-status" title={REMOTE_HOOK_RESTART_MESSAGE}>
+                Restart agent
+              </small>
+            ) : showRestoredBadge ? (
               <small className="pane-tab-status" title="Restored after restart">
                 Restored
               </small>

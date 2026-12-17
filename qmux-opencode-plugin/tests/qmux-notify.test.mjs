@@ -108,7 +108,7 @@ test("sends lifecycle payloads to qmux over stdin", async () => {
 
   const [line] = (await readFile(notifications, "utf8")).trim().split("\n");
   const separator = line.indexOf("\t");
-  assert.equal(line.slice(0, separator), "notify SessionStart");
+  assert.equal(line.slice(0, separator), "hook SessionStart");
   assert.deepEqual(JSON.parse(line.slice(separator + 1)), { session_id: "session-stdin" });
 
   await rm(workspace, { recursive: true, force: true });
@@ -269,7 +269,7 @@ test("deduplicates error and idle completion notifications", async () => {
 
   const lines = (await readFile(notifications, "utf8")).trim().split("\n");
   assert.equal(lines.filter((line) => line.includes("StopFailure")).length, 1);
-  assert.equal(lines.filter((line) => /notify Stop /.test(line)).length, 0);
+  assert.equal(lines.filter((line) => /hook Stop /.test(line)).length, 0);
 
   await rm(workspace, { recursive: true, force: true });
 });
@@ -429,7 +429,7 @@ test("reports descendant sessions and keeps them on root idle snapshots", async 
       };
     });
   assert.deepEqual(
-    lines.filter((line) => line.command === "notify SubagentStart").map((line) => line.payload),
+    lines.filter((line) => line.command === "hook SubagentStart").map((line) => line.payload),
     [
       {
         session_id: "root-session",
@@ -444,7 +444,7 @@ test("reports descendant sessions and keeps them on root idle snapshots", async 
     ],
   );
   const rootStops = lines.filter(
-    (line) => line.command === "notify Stop" && line.payload.session_id === "root-session",
+    (line) => line.command === "hook Stop" && line.payload.session_id === "root-session",
   );
   assert.deepEqual(
     rootStops.map((line) => line.payload.active_subagents),
@@ -456,7 +456,7 @@ test("reports descendant sessions and keeps them on root idle snapshots", async 
     ],
   );
   assert.deepEqual(
-    lines.filter((line) => line.command === "notify SubagentStop").map((line) => line.payload),
+    lines.filter((line) => line.command === "hook SubagentStop").map((line) => line.payload),
     [
       { session_id: "root-session", subagent_id: "child-session" },
       { session_id: "root-session", subagent_id: "grandchild-session" },
@@ -464,7 +464,7 @@ test("reports descendant sessions and keeps them on root idle snapshots", async 
   );
   assert.equal(
     lines.filter(
-      (line) => line.command === "notify Stop" && line.payload.session_id === "child-session",
+      (line) => line.command === "hook Stop" && line.payload.session_id === "child-session",
     ).length,
     0,
   );

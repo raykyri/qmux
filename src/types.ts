@@ -122,6 +122,7 @@ export interface RemoteConnectionInfo {
   startupTimings?: Record<string, number>;
   hookLastDeliveredAt?: number | null;
   hookError?: string | null;
+  hookRestartRequired?: boolean;
   hookHealth?: "checking" | "healthy" | "authenticationFailed" | "unavailable" | null;
   message?: string | null;
   stage?: string | null;
