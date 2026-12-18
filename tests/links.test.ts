@@ -189,6 +189,7 @@ test("safeHref rejects relative links that only resolve against the dummy base",
   // The same applies to document-relative and fragment-only destinations.
   assert.equal(safeHref("/docs/intro"), undefined);
   assert.equal(safeHref("guide/intro"), undefined);
+  assert.equal(safeHref("dev/build.dmg"), undefined);
   assert.equal(safeHref("#details"), undefined);
   assert.equal(absoluteLocalFilePath("/docs/intro"), undefined);
 });
@@ -301,6 +302,16 @@ test("terminal links reject unknown schemes and malformed targets", () => {
   assert.equal(terminalLinkTarget("//example.com/report.html"), undefined);
   assert.equal(terminalLinkTarget(" report.html"), undefined);
   assert.equal(terminalLinkTarget("report\n.html"), undefined);
+});
+
+test("transcript downloads stay relative through markdown rendering and activation", () => {
+  for (const path of ["src-tauri/target/release-0.7.1/qmux_0.7.1_aarch64.dmg", "dev/build.zip"]) {
+    const href = safeTranscriptHref(path)!;
+    assert.equal(safeTranscriptHref(href), href);
+    const target = transcriptFileTarget(href)!;
+    assert.equal(target.path, path);
+    assert.equal(resolveLocalLinkPath(target.path, "/Users/me/qmux"), `/Users/me/qmux/${path}`);
+  }
 });
 
 test("transcript file links separate relative paths and document fragments", async () => {

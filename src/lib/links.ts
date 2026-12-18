@@ -90,13 +90,10 @@ export function safeHref(href: unknown): string | undefined {
   } catch {
     return undefined;
   }
-  // Never expose the synthetic parsing origin as a real destination. Preserve
-  // path-shaped inputs that absoluteLocalFilePath may have missed as local file
-  // links, but reject every other relative destination as non-navigable.
+  // The synthetic base adds a leading slash and collapses parent segments.
+  // Never use its pathname as a filesystem path.
   if (url.hostname === "qmux.invalid") {
-    return absoluteLocalFilePath(url.pathname) !== undefined
-      ? `${QMUX_FILE_HREF_PREFIX}${url.pathname}`
-      : undefined;
+    return undefined;
   }
   // Return the resolved absolute URL, not the raw href: a protocol-relative
   // ("//host") href passes the protocol check once resolved against the base,
@@ -126,9 +123,11 @@ export function transcriptFileTarget(href: string): { path: string; fragment: st
   // file: decoding is already handled by absoluteLocalFilePath; don't decode twice.
   let path = raw.startsWith("file:") ? absoluteLocalFilePath(raw)
     : absoluteLocalFilePath(sentinel ? `${QMUX_FILE_HREF_PREFIX}${decoded}` : decoded);
+  // Relative files also include downloads such as DMGs and archives. The
+  // backend decides whether to preview the file or reveal it in Finder.
   if (!path && !/^[a-z][a-z0-9+.-]*:/iu.test(decoded) &&
       !decoded.startsWith("/") && !decoded.includes("\\") &&
-      !raw.includes("?") && canPreviewLocalFilePath(decoded)) {
+      !raw.includes("?") && /\.[A-Za-z0-9]{1,16}$/u.test(decoded)) {
     path = decoded;
   }
   return path ? { path, fragment } : undefined;
