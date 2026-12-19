@@ -173,12 +173,12 @@ button.user-notification-open:hover {
 
 .notification-journal-unread-dot {
   position: absolute;
-  top: 4px;
+  top: 2px;
   right: 4px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--status-info-fg);
+  background: var(--accent-color);
   pointer-events: none;
 }
 
