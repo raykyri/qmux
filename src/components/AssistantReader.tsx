@@ -3,14 +3,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { TauriEvent } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import FileMatchMenu, { type FileMatchState, messageDirectory } from "./FileMatchMenu";
+import OutsidePreviewDialog from "./OutsidePreviewDialog";
+import { useLocalLinkAction } from "../domains/browser/hooks/useLocalLinkAction";
 import LinkContextMenu from "./LinkContextMenu";
 import TurnOverlay from "./TurnOverlay";
 import type { LinkActions } from "./TranscriptMarkdown";
 import {
   assistantReaderTarget,
-  browserOpenLocalPath,
-  browserOpenLocalPathExternal,
-  browserRevealLocalPath,
   listAgents,
   listPanes,
   listTurns,
@@ -369,6 +368,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
     setActionError(errorMessage(cause));
   }, []);
 
+  const { runLocalLinkAction, outsidePreviewDialog } = useLocalLinkAction(setActionError);
   const linkActions = useMemo<LinkActions>(
     () => ({
       openLink: (url, trigger, external) => {
@@ -378,13 +378,13 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
         const localPath = transcriptFileTarget(url)?.path ?? pathFromQmuxFileHref(url);
         if (localPath) {
           if (external) {
-            void browserOpenLocalPathExternal(paneId, localPath).catch(reportActionError);
+            void runLocalLinkAction(paneId, localPath, "defaultApp");
             return;
           }
           const messageCwd = messageDirectory(trigger);
-          void browserOpenLocalPath(paneId, localPath, undefined, messageCwd)
+          void runLocalLinkAction(paneId, localPath, "preview", messageCwd)
             .then((result) => {
-              if (result.disposition !== "choices") return;
+              if (result?.disposition !== "choices") return;
               if (trigger?.isConnected) {
                 setFileMatch({
                   name: localPath,
@@ -407,7 +407,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
         setLinkMenu({ url, x, y, trigger });
       },
     }),
-    [reportActionError],
+    [reportActionError, runLocalLinkAction],
   );
 
   const turnsReady = loaded && !loadError && target !== null && loadedAgentId === target.agentId;
@@ -450,6 +450,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
       style={readerStyle}
       data-reduce-motion={settings.reduceMotion || undefined}
     >
+      {outsidePreviewDialog && <OutsidePreviewDialog {...outsidePreviewDialog} />}
       {status === null && target ? (
         <div className="turn-pane is-expanded is-reader-mode is-reader-window">
           <TurnOverlay
@@ -490,12 +491,12 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
           onOpenInternal={() => {
             const paneId = paneIdRef.current;
             if (!paneId || !linkMenuLocalPath) return;
-            void browserOpenLocalPath(paneId, linkMenuLocalPath).catch(reportActionError);
+            void runLocalLinkAction(paneId, linkMenuLocalPath, "preview");
           }}
           onOpenExternal={() => {
             const paneId = paneIdRef.current;
             if (linkMenuLocalPath !== undefined && paneId) {
-              void browserRevealLocalPath(paneId, linkMenuLocalPath).catch(reportActionError);
+              void runLocalLinkAction(paneId, linkMenuLocalPath, "reveal");
             } else {
               void openExternalUrl(linkMenu.url).catch(reportActionError);
             }
@@ -516,9 +517,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
               ? () => {
                   const paneId = paneIdRef.current;
                   if (!paneId) return;
-                  void browserOpenLocalPathExternal(paneId, linkMenuLocalPath).catch(
-                    reportActionError,
-                  );
+                  void runLocalLinkAction(paneId, linkMenuLocalPath, "defaultApp");
                 }
               : null
           }
@@ -534,7 +533,7 @@ export default function AssistantReader({ onReady }: { onReady?: () => void }) {
             setFileMatch(null);
             trigger.focus();
             if (paneId !== paneIdRef.current) return;
-            void browserOpenLocalPath(paneId, path).catch(reportActionError);
+            void runLocalLinkAction(paneId, path, "preview");
           }}
           onClose={() => setFileMatch(null)}
         />

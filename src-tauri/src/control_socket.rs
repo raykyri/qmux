@@ -1515,7 +1515,8 @@ fn handle_request_with_peer(
                 payload.target.trim(),
                 payload.cwd.as_deref(),
                 payload.bundle_root.as_deref(),
-            )?;
+            )
+            .map_err(|err| err.message(payload.target.trim()))?;
             state.emit(QmuxEvent::new(
                 "browser.open",
                 Some(authed_pane.clone()),
@@ -1745,6 +1746,29 @@ pub(crate) fn resolve_browser_target(
     cwd: Option<&str>,
 ) -> Result<ResolvedBrowserTarget, String> {
     resolve_browser_target_with_bundle(state, authed_pane, target, cwd, None)
+        .map_err(|err| err.message(target))
+}
+
+pub(crate) enum BrowserTargetError {
+    OutsidePreviewFolders(PathBuf),
+    Other(String),
+}
+
+impl From<String> for BrowserTargetError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl BrowserTargetError {
+    fn message(self, target: &str) -> String {
+        match self {
+            Self::OutsidePreviewFolders(_) => format!(
+                "'{target}' is outside this pane's preview folders; use Reveal or Open with default app"
+            ),
+            Self::Other(message) => message,
+        }
+    }
 }
 
 pub(crate) fn resolve_browser_target_with_bundle(
@@ -1753,13 +1777,15 @@ pub(crate) fn resolve_browser_target_with_bundle(
     target: &str,
     cwd: Option<&str>,
     bundle_root: Option<&str>,
-) -> Result<ResolvedBrowserTarget, String> {
+) -> Result<ResolvedBrowserTarget, BrowserTargetError> {
     if target.is_empty() {
-        return Err("nothing to open".to_string());
+        return Err("nothing to open".to_string().into());
     }
     if target.starts_with("http://") || target.starts_with("https://") {
         if bundle_root.is_some() {
-            return Err("a bundle root can only be used with a local file".to_string());
+            return Err("a bundle root can only be used with a local file"
+                .to_string()
+                .into());
         }
         let url = canonical_loopback_artifact_url(target).ok_or_else(|| {
             format!(
@@ -1801,21 +1827,16 @@ pub(crate) fn resolve_browser_target_with_bundle(
         // Empty roots also identify remote panes: never interpret their
         // paths against the local workspace directory.
         if roots.is_empty() {
-            return Err(format!("'{target}' was not found"));
+            return Err(format!("'{target}' was not found").into());
         }
         let path = crate::file_server::resolve_codex_visualization_reference(
             &state.config().workspace_root,
             &roots,
             &requested,
         )
-        .map_err(|_| {
-            if std::fs::canonicalize(&requested).is_ok() {
-                format!(
-                    "'{target}' is outside this pane's preview folders; use Reveal or Open with default app"
-                )
-            } else {
-                format!("'{target}' was not found")
-            }
+        .map_err(|_| match std::fs::canonicalize(&requested) {
+            Ok(path) => BrowserTargetError::OutsidePreviewFolders(path),
+            Err(_) => BrowserTargetError::Other(format!("'{target}' was not found")),
         })?;
         (path, true)
     };
@@ -1825,16 +1846,18 @@ pub(crate) fn resolve_browser_target_with_bundle(
     let token = if let Some(root) = bundle_root {
         if strict_snapshot || visualization_reference {
             return Err(
-                "snapshot and visualization references cannot grant a bundle directory".to_string(),
+                "snapshot and visualization references cannot grant a bundle directory"
+                    .to_string()
+                    .into(),
             );
         }
         let root = std::path::Path::new(root);
         let root = if root.is_absolute() {
             root.to_path_buf()
         } else {
-            std::path::Path::new(
-                cwd.ok_or("cannot resolve a relative bundle root without a working directory")?,
-            )
+            std::path::Path::new(cwd.ok_or_else(|| {
+                "cannot resolve a relative bundle root without a working directory".to_string()
+            })?)
             .join(root)
         };
         state.bundle_file_preview_token(authed_pane, &canonical, &root)?
@@ -2286,6 +2309,17 @@ mod tests {
             .unwrap();
 
         let existing_outside = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let link = crate::resolve_local_link_target(
+            &state,
+            "pane-local",
+            existing_outside.to_str().unwrap(),
+        )
+        .unwrap();
+        assert!(
+            matches!(link, crate::LocalLinkTarget::OutsidePreviewFolders(path)
+            if path == existing_outside.canonicalize().unwrap())
+        );
+
         let existing_err = resolve_browser_target(
             &state,
             "pane-local",

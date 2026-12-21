@@ -1087,6 +1087,7 @@ export interface FileChoices {
 }
 
 export type BrowserOpenLocalPathResult =
+  | { disposition: "outsidePreviewFolders"; path: string }
   | { disposition: "preview" | "revealed"; url: string | null; sandbox: boolean }
   | { disposition: "choices"; choices: FileChoices };
 

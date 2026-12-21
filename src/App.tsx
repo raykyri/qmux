@@ -154,6 +154,7 @@ import {
   readyAdaptersFirst,
 } from "./lib/adapterReadiness";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
+import OutsidePreviewDialog from "./components/OutsidePreviewDialog";
 import AssistantReader from "./components/AssistantReader";
 import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
 import ConversationHistoryDialog from "./components/ConversationHistoryDialog";
@@ -472,7 +473,6 @@ import {
   acknowledgeAgent,
   artifactList,
   attachPane,
-  browserOpenTerminalPath,
   browserOpenPreviewExternal,
   researchFileAction,
   claimNativeTerminalPointerForWebOverlay,
@@ -537,7 +537,6 @@ import {
   openExternalUrl,
   browserOpenCodexInlineVisualization,
   browserOpenCodexVisualizationReference,
-  browserOpenLocalPath,
   paneActivity,
   pickGroupDirectory,
   placePaneAfter,
@@ -2614,7 +2613,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       .catch(reportHumanBrowserError);
   }
 
-  const runLocalLinkAction = useLocalLinkAction(setError);
+  const { runLocalLinkAction, outsidePreviewDialog } = useLocalLinkAction(setError);
   const openLinkForPane = useCallback(
     (paneId: string | null | undefined, url: string, trigger?: HTMLElement, external = false) => {
       // Command-click bypasses the overlay, including its toggle-on-repeat
@@ -2739,11 +2738,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         closeBrowserOverlayForPane(paneId);
         return;
       }
-      void browserOpenTerminalPath(paneId, target.path).catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
-      });
+      void runLocalLinkAction(paneId, target.path, "terminal");
     },
-    [],
+    [runLocalLinkAction],
   );
 
   function setTranscriptExpandedForPane(
@@ -3313,6 +3310,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       repositoryBrowser ||
       worktreeCreateDialog ||
       closeDialog ||
+      outsidePreviewDialog ||
       exitDialog ||
       exportResearchPane ||
       exitPreflightRequest ||
@@ -4993,14 +4991,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       }
       if (closeArtifactBrowser(targetPaneId, artifact.id)) return;
       if (artifact.path) {
-        void browserOpenLocalPath(targetPaneId, artifact.path, artifact.id).catch((err) => {
-          setError(err instanceof Error ? err.message : String(err));
-        });
+        void runLocalLinkAction(targetPaneId, artifact.path, "preview", undefined, artifact.id);
       } else if (artifact.url) {
         openBrowserOverlay(targetPaneId, artifact.url, false, artifact.id);
       }
     },
-    [activateTerminalPane, openBrowserOverlay],
+    [activateTerminalPane, openBrowserOverlay, runLocalLinkAction],
   );
 
   const clearResearchUnseen = useCallback((treeId: string) => {
@@ -5470,6 +5466,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       closeDialog ||
         repositoryBrowser ||
         worktreeCreateDialog ||
+        outsidePreviewDialog ||
         exitDialog ||
         exportResearchPane ||
         exitPreflightRequest ||
@@ -8650,6 +8647,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // dispatcher. The DOM listener below uses it too so lightbox/theme/browser
   // priority stays single-sourced.
   browserEscapeDispatcherRef.current = () => {
+    if (outsidePreviewDialog) {
+      outsidePreviewDialog.onDismiss();
+      return "exclusive";
+    }
     if (getImageLightbox() !== null) {
       closeImageLightbox();
       return "exclusive";
@@ -11623,6 +11624,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         </DialogRoot>
       ) : null}
 
+      {outsidePreviewDialog && <OutsidePreviewDialog {...outsidePreviewDialog} />}
       {exitDialog ? (
         <DialogRoot onDismiss={() => setExitDialog(null)} dismissDisabled={quitting}>
           <Dialog aria-labelledby="exit-dialog-title" aria-busy={quitting}>
@@ -12228,9 +12230,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           onSelect={(path) => {
             setFileMatchMenu(null);
             fileMatchMenu.trigger.focus();
-            void browserOpenLocalPath(fileMatchMenu.paneId, path).catch((err) => {
-              setError(err instanceof Error ? err.message : String(err));
-            });
+            void runLocalLinkAction(fileMatchMenu.paneId, path, "preview");
           }}
           onClose={() => setFileMatchMenu(null)}
         />

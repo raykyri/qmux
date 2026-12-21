@@ -1,8 +1,9 @@
-import { useCallback, useRef, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
   browserOpenLocalPath,
   browserOpenLocalPathExternal,
   browserRevealLocalPath,
+  browserOpenTerminalPath,
 } from "../../../lib/api";
 
 // The workspace banner outlives the preview attempt. Retrying via Command-click
@@ -10,7 +11,14 @@ import {
 export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | null>>) {
   const latest = useRef(0);
   const lastError = useRef<string | null>(null);
-  return useCallback(async (paneId: string, path: string, action: "preview" | "defaultApp" | "reveal", messageCwd?: string) => {
+  const [outsideFile, setOutsideFile] = useState<{ paneId: string; path: string } | null>(null);
+  const runLocalLinkAction = useCallback(async (
+    paneId: string,
+    path: string,
+    action: "preview" | "terminal" | "defaultApp" | "reveal",
+    messageCwd?: string,
+    artifactId?: string,
+  ) => {
     const request = ++latest.current;
     const previous = lastError.current;
     if (previous !== null) {
@@ -20,8 +28,15 @@ export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | nu
     try {
       if (action === "defaultApp") return await browserOpenLocalPathExternal(paneId, path);
       if (action === "reveal") return await browserRevealLocalPath(paneId, path);
-      const result = await browserOpenLocalPath(paneId, path, undefined, messageCwd);
-      if (request === latest.current) return result;
+      const result = action === "terminal"
+        ? await browserOpenTerminalPath(paneId, path)
+        : await browserOpenLocalPath(paneId, path, artifactId, messageCwd);
+      if (request !== latest.current) return;
+      if (result.disposition === "outsidePreviewFolders") {
+        setOutsideFile({ paneId, path: result.path });
+        return;
+      }
+      return result;
     } catch (err) {
       if (request !== latest.current) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -29,4 +44,14 @@ export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | nu
       setError(message);
     }
   }, [setError]);
+
+  const outsidePreviewDialog = outsideFile && {
+    path: outsideFile.path,
+    onDismiss: () => setOutsideFile(null),
+    onAction: (action: "defaultApp" | "reveal") => {
+      setOutsideFile(null);
+      void runLocalLinkAction(outsideFile.paneId, outsideFile.path, action);
+    },
+  };
+  return { runLocalLinkAction, outsidePreviewDialog };
 }

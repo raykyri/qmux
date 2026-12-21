@@ -945,6 +945,7 @@ fn artifact_preview_configure(
 }
 
 enum LocalLinkTarget {
+    OutsidePreviewFolders(std::path::PathBuf),
     Reveal(std::path::PathBuf),
     Preview(control_socket::ResolvedBrowserTarget),
 }
@@ -985,13 +986,19 @@ fn resolve_local_link_target(
                 .ok_or_else(|| format!("pane {pane_id} has no usable working directory"))?,
         )
     };
-    control_socket::resolve_browser_target(
+    match control_socket::resolve_browser_target_with_bundle(
         state,
         pane_id,
         trimmed,
         cwd.as_deref().and_then(std::path::Path::to_str),
-    )
-    .map(LocalLinkTarget::Preview)
+        None,
+    ) {
+        Ok(target) => Ok(LocalLinkTarget::Preview(target)),
+        Err(control_socket::BrowserTargetError::OutsidePreviewFolders(path)) => {
+            Ok(LocalLinkTarget::OutsidePreviewFolders(path))
+        }
+        Err(control_socket::BrowserTargetError::Other(message)) => Err(message),
+    }
 }
 
 #[tauri::command(async)]
@@ -1088,6 +1095,12 @@ fn open_local_link(
     artifact_id: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let resolved = match resolved {
+        LocalLinkTarget::OutsidePreviewFolders(path) => {
+            return Ok(serde_json::json!({
+                "disposition": "outsidePreviewFolders",
+                "path": path.to_str().ok_or("File path is not valid UTF-8")?,
+            }));
+        }
         LocalLinkTarget::Reveal(source) => {
             reveal_path_in_file_manager(&source)?;
             return Ok(serde_json::json!({

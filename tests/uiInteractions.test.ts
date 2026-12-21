@@ -493,7 +493,7 @@ test("Command-click retries a sibling HTML link in the default app without a sta
   });
   function Transcript() {
     const [error, setError] = useState<string | null>(null);
-    const run = useLocalLinkAction(setError);
+    const { runLocalLinkAction: run } = useLocalLinkAction(setError);
     return h(TranscriptLinkActionsProvider, {
       actions: {
         openLink: (url, _trigger, external) => {
@@ -529,4 +529,55 @@ test("Command-click retries a sibling HTML link in the default app without a sta
     "browser_open_local_path", "browser_open_local_path_external",
     "browser_open_local_path", "browser_open_local_path_external",
   ]);
+});
+
+test("outside previews offer reveal by default and open only on explicit selection", async () => {
+  const { useState } = await import("react");
+  const { useLocalLinkAction } = await import("../src/domains/browser/hooks/useLocalLinkAction");
+  const { default: OutsidePreviewDialog } = await import("../src/components/OutsidePreviewDialog");
+  const { IS_MAC } = await import("../src/lib/appHelpers");
+  const path = "/other folder/Session-index-plan.md";
+  const actions: string[] = [];
+  mockIPC(async (command, args) => {
+    assert.equal(args.paneId, "pane");
+    if (command === "browser_open_local_path" || command === "browser_open_terminal_path") {
+      return { disposition: "outsidePreviewFolders", path };
+    }
+    assert.equal(args.path, path);
+    actions.push(command);
+  });
+  function Viewer() {
+    const [error, setError] = useState<string | null>(null);
+    const { runLocalLinkAction, outsidePreviewDialog } = useLocalLinkAction(setError);
+    return h("div", {},
+      ...(["preview", "terminal"] as const).map((action) => h("button", {
+        key: action,
+        onClick: () => void runLocalLinkAction("pane", "../Session-index-plan.md", action),
+      }, action)),
+      h("output", {}, error),
+      outsidePreviewDialog && h(OutsidePreviewDialog, outsidePreviewDialog),
+    );
+  }
+  await act(async () => root.render(h(Viewer)));
+  const [preview, terminal] = container.querySelectorAll("button");
+  preview.focus();
+  await click(preview);
+  const dialog = document.querySelector('[role="dialog"]')!;
+  assert.ok(dialog.textContent?.includes(path));
+  assert.equal(container.querySelector("output")!.textContent, "");
+  const buttons = Array.from(dialog.querySelectorAll("button"));
+  assert.deepEqual(buttons.map((button) => button.textContent), [
+    "Cancel", "Open in default app", IS_MAC ? "Reveal in Finder" : "Reveal in file manager",
+  ]);
+  assert.equal(document.activeElement, buttons[2]);
+  await key("Escape");
+  assert.equal(document.activeElement, preview);
+  assert.deepEqual(actions, []);
+  await click(terminal);
+  await click(document.activeElement!);
+  assert.deepEqual(actions, ["browser_reveal_local_path"]);
+  await click(preview);
+  await click(document.querySelectorAll('[role="dialog"] button')[1]);
+  assert.deepEqual(actions, ["browser_reveal_local_path", "browser_open_local_path_external"]);
+  assert.equal(document.querySelector('[role="dialog"]'), null);
 });
