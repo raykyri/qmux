@@ -154,6 +154,7 @@ import {
   readyAdaptersFirst,
 } from "./lib/adapterReadiness";
 import CommandPalette, { type PaletteCommand } from "./components/CommandPalette";
+import { useForkRecovery } from "./components/ForkDirectoryDialog";
 import OutsidePreviewDialog from "./components/OutsidePreviewDialog";
 import AssistantReader from "./components/AssistantReader";
 import GlobalTaskLauncher from "./components/GlobalTaskLauncher";
@@ -2613,6 +2614,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       .catch(reportHumanBrowserError);
   }
 
+  const { runWithForkRecovery, forkDirectoryDialog, dismissForkDirectory } = useForkRecovery();
   const { runLocalLinkAction, outsidePreviewDialog } = useLocalLinkAction(setError);
   const openLinkForPane = useCallback(
     (paneId: string | null | undefined, url: string, trigger?: HTMLElement, external = false) => {
@@ -3310,6 +3312,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       repositoryBrowser ||
       worktreeCreateDialog ||
       closeDialog ||
+      forkDirectoryDialog ||
       outsidePreviewDialog ||
       exitDialog ||
       exportResearchPane ||
@@ -5466,6 +5469,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
       closeDialog ||
         repositoryBrowser ||
         worktreeCreateDialog ||
+        forkDirectoryDialog ||
         outsidePreviewDialog ||
         exitDialog ||
         exportResearchPane ||
@@ -8000,11 +8004,12 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     setConversationHistoryLaunching(true);
     setError(null);
     try {
-      const pane = await launchConversationHistory({
+      const pane = await runWithForkRecovery((recovery) => launchConversationHistory({
         historyId: entry.id,
         mode,
         prompt: prompt || null,
-      });
+      }, recovery));
+      if (!pane) return false as const;
       const orderedPanes = panesWithNewTabInLaunchPosition(pane, pane.groupId);
       setPanesPreservingRecoveredDismissals(orderedPanes);
       setActivePaneId(pane.id);
@@ -8048,7 +8053,11 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   ): Promise<boolean> {
     setError(null);
     try {
-      const fork = await forkAgent(pane.id, options);
+      const fork = await runWithForkRecovery((recovery) => forkAgent(pane.id, options, recovery));
+      if (!fork) {
+        if (options.worktreeName) requestAnimationFrame(() => worktreeNameInputRef.current?.focus());
+        return false;
+      }
       if (options.splitBelow) {
         const orderedPanes = placePaneAfterOptimistically(fork, pane.id, false);
         setPanesPreservingRecoveredDismissals(orderedPanes);
@@ -8647,6 +8656,10 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   // dispatcher. The DOM listener below uses it too so lightbox/theme/browser
   // priority stays single-sourced.
   browserEscapeDispatcherRef.current = () => {
+    if (forkDirectoryDialog) {
+      dismissForkDirectory();
+      return "exclusive";
+    }
     if (outsidePreviewDialog) {
       outsidePreviewDialog.onDismiss();
       return "exclusive";
@@ -11330,7 +11343,9 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         commands={commandPaletteOpen ? buildPaletteCommands() : []}
       />
 
+      {forkDirectoryDialog}
       <ConversationHistoryDialog
+        covered={!!forkDirectoryDialog}
         open={conversationHistoryOpen}
         launching={conversationHistoryLaunching}
         onClose={() => setConversationHistoryOpen(false)}
@@ -11382,6 +11397,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
 
       {worktreeCreateDialog ? (
         <WorktreeCreateDialog
+          covered={!!forkDirectoryDialog}
           worktreeCreateDialog={worktreeCreateDialog}
           setWorktreeCreateDialog={setWorktreeCreateDialog}
           dismissWorktreeCreateDialog={dismissWorktreeCreateDialog}

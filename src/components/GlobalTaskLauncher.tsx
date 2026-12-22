@@ -2,6 +2,7 @@ import { claudeBadgeStatus } from "../lib/claudeActivity";
 import { ComposerDrafts, remainingComposerDraft } from "../lib/composerDrafts";
 import { TauriEvent } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useForkRecovery } from "./ForkDirectoryDialog";
 import { Input } from "./ui";
 import { ChevronDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -216,6 +217,10 @@ const launcherDrafts = new ComposerDrafts();
 let launcherSummon = 0;
 
 export default function GlobalTaskLauncher() {
+  const { runWithForkRecovery, forkDirectoryDialog } = useForkRecovery();
+  // The native directory picker takes focus from the launcher temporarily.
+  const recoveringFork = useRef(false);
+  recoveringFork.current = !!forkDirectoryDialog;
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const filterInputRef = useRef<HTMLInputElement | null>(null);
   const refreshTimerRef = useRef<number | null>(null);
@@ -406,7 +411,7 @@ export default function GlobalTaskLauncher() {
     // Register independently: onFocusChanged installs focus then blur and
     // cannot release the first subscription if the second setup rejects.
     ownListener(launcherWindow.listen(TauriEvent.WINDOW_FOCUS, () => {
-      if (disposed) return;
+      if (disposed || recoveringFork.current) return;
       launcherSummon += 1;
       const scope = {};
       refreshScopeRef.current = scope;
@@ -427,7 +432,7 @@ export default function GlobalTaskLauncher() {
       void refresh(scope);
     }));
     ownListener(launcherWindow.listen(TauriEvent.WINDOW_BLUR, () => {
-      if (disposed) return;
+      if (disposed || recoveringFork.current) return;
       visibleRef.current = false;
       refreshScopeRef.current = null;
       clearRefreshTimer();
@@ -665,6 +670,7 @@ export default function GlobalTaskLauncher() {
   // mirroring the composer, where Escape closes menus instead of the surface.
   const windowKeydownRef = useRef<(event: KeyboardEvent) => void>(() => {});
   windowKeydownRef.current = (event: KeyboardEvent) => {
+    if (forkDirectoryDialog) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (queueMenuOpen) setQueueMenuOpen(false);
@@ -694,7 +700,11 @@ export default function GlobalTaskLauncher() {
       selectedAgentIdRef.current === target;
     setError(null);
     try {
-      await operation();
+      if (await operation() === null) {
+        launcherDrafts.end("launcher");
+        if (ownsPresentation()) requestAnimationFrame(() => textareaRef.current?.focus());
+        return;
+      }
     } catch (cause) {
       if (ownsPresentation()) {
         setError(errorMessage(cause));
@@ -755,10 +765,10 @@ export default function GlobalTaskLauncher() {
     }
     if (plan.kind === "fork" && mode !== "queue") {
       void finishSubmission(() =>
-        forkAgent(selected.pane.id, {
+        runWithForkRecovery((recovery) => forkAgent(selected.pane.id, {
           useWorktree: plan.useWorktree,
           prompt: plan.prompt,
-        }),
+        }, recovery)),
       );
       return;
     }
@@ -799,6 +809,7 @@ export default function GlobalTaskLauncher() {
 
   return (
     <main className="global-task-launcher">
+      {forkDirectoryDialog}
       <aside
         className="global-task-launcher-targets"
         aria-labelledby="global-task-launcher-targets-label"

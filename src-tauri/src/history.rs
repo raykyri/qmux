@@ -328,10 +328,15 @@ pub fn read_transcript(state: &AppState, history_id: &str) -> Result<HistoryTran
     })
 }
 
-pub fn launch(state: &AppState, request: HistoryLaunchRequest) -> Result<PaneInfo, String> {
+pub fn launch(
+    state: &AppState,
+    request: HistoryLaunchRequest,
+    recovery: Option<crate::fork_directory::Recovery>,
+    window: &tauri::Window,
+) -> Result<PaneInfo, crate::fork_directory::LaunchError> {
     let requested_id = request.history_id.trim();
     if requested_id.is_empty() {
-        return Err("history entry is required".to_string());
+        return Err("history entry is required".to_string().into());
     }
 
     // Reconcile at the mutation boundary so callers never get to supply an
@@ -340,28 +345,50 @@ pub fn launch(state: &AppState, request: HistoryLaunchRequest) -> Result<PaneInf
         .ok_or_else(|| "that conversation is no longer available".to_string())?;
     merge_qmux_state(state, std::slice::from_mut(&mut entry))?;
 
-    if !entry.cwd_exists {
+    if !entry.cwd_exists && request.mode == HistoryLaunchMode::Resume {
         return Err(format!(
             "the original working directory no longer exists: {}",
             entry.cwd
-        ));
+        )
+        .into());
     }
     if entry.active && request.mode == HistoryLaunchMode::Resume {
-        return Err("that conversation is already open; focus it or fork it instead".to_string());
+        return Err(
+            "that conversation is already open; focus it or fork it instead"
+                .to_string()
+                .into(),
+        );
     }
 
-    let group_id = matching_local_group(state, &entry.cwd)?;
     let fork = request.mode != HistoryLaunchMode::Resume;
     let use_worktree = request.mode == HistoryLaunchMode::ForkWorktree;
-    let pane = state.adapters().get(&entry.adapter)?.launch(
+    let adapter = state.adapters().get(&entry.adapter)?;
+    if fork && !adapter.supports_fork() {
+        return Err("This adapter does not support forking.".to_string().into());
+    }
+    let destination = if fork {
+        crate::fork_directory::resolve(
+            state,
+            &entry.id,
+            &entry.cwd,
+            use_worktree,
+            recovery,
+            window,
+        )?
+        .unwrap_or(entry.cwd)
+    } else {
+        entry.cwd
+    };
+    let group_id = matching_local_group(state, &destination)?;
+    let pane = adapter.launch(
         state,
         SpawnAgentRequest {
             adapter_id: entry.adapter,
             prompt: request.prompt.unwrap_or_default(),
             group_id,
-            base_repo: Some(entry.cwd.clone()),
+            base_repo: Some(destination.clone()),
             base_ref: Some("HEAD".to_string()),
-            cwd: (!use_worktree).then_some(entry.cwd),
+            cwd: (!use_worktree).then_some(destination),
             model: entry.model,
             initial_size: None,
             use_worktree: Some(use_worktree),

@@ -95,6 +95,7 @@ function useModalLifecycle(
     }
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (backdrop.inert) return;
       // Native terminal keys never enter the DOM. Only manage this dialog's
       // web controls; a nested dialog or terminal search owns its own Escape.
       if (nativeContent) {

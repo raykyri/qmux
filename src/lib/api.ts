@@ -155,8 +155,14 @@ export function readHistoryTranscript(historyId: string) {
   return invoke<HistoryTranscriptResponse>("read_history_transcript", { historyId });
 }
 
-export function launchConversationHistory(request: ConversationHistoryLaunchRequest) {
-  return invoke<PaneInfo>("launch_conversation_history", { request });
+export interface ForkRecovery {
+  sourceId: string;
+  path: string;
+  action: "choose" | "createEmpty";
+}
+
+export function launchConversationHistory(request: ConversationHistoryLaunchRequest, recovery?: ForkRecovery) {
+  return invoke<PaneInfo>("launch_conversation_history", { request, recovery });
 }
 
 // The boot snapshot is applied and the interface can handle quit confirmation.
@@ -964,8 +970,10 @@ export function forkAgent(
     prompt?: string;
     anchor?: MessageAnchor;
   },
+  recovery?: ForkRecovery,
 ) {
   return invoke<PaneInfo>("agent_fork", {
+    recovery,
     paneId,
     useWorktree: options?.useWorktree ?? false,
     worktreeName: options?.worktreeName,

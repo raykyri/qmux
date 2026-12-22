@@ -581,3 +581,68 @@ test("outside previews offer reveal by default and open only on explicit selecti
   assert.deepEqual(actions, ["browser_reveal_local_path", "browser_open_local_path_external"]);
   assert.equal(document.querySelector('[role="dialog"]'), null);
 });
+
+test("fork recovery preserves the original request through picker cancellation and empty folder creation", async () => {
+  const { useForkRecovery } = await import("../src/components/ForkDirectoryDialog");
+  const { forkAgent } = await import("../src/lib/api");
+  const path = "/project/.qmux/worktrees/deleted";
+  const attempts: unknown[] = [];
+  const results: unknown[] = [];
+  mockIPC((command, args) => {
+    assert.equal(command, "agent_fork");
+    assert.equal(args.paneId, "pane");
+    assert.equal(args.prompt, "Keep this prompt");
+    assert.deepEqual(args.anchor, { sourceIndex: 7 });
+    attempts.push(args.recovery);
+    if (attempts.length < 3) {
+      throw { missingForkDirectory: path, sourceId: "agent", canCreate: true, worktree: false };
+    }
+    return { id: "child" };
+  });
+  function Viewer() {
+    const { runWithForkRecovery, forkDirectoryDialog } = useForkRecovery();
+    return h("div", {}, h("button", { onClick: () => {
+      void runWithForkRecovery((recovery) => forkAgent("pane", {
+        prompt: "Keep this prompt", anchor: { sourceIndex: 7 },
+      }, recovery)).then((result) => results.push(result));
+    } }, "Fork"), forkDirectoryDialog);
+  }
+  await act(async () => root.render(h(Viewer)));
+  await act(async () => { container.querySelector("button")!.click(); });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  assert.ok(dialog.textContent?.includes(path));
+  assert.equal(document.activeElement?.textContent, "Choose folder…");
+  await act(async () => { (document.activeElement as HTMLButtonElement).click(); });
+  assert.equal(document.activeElement?.textContent, "Choose folder…");
+  const create = dialog.querySelectorAll("button")[1];
+  assert.equal(create.textContent, "Create empty folder");
+  await act(async () => { create.click(); });
+  assert.deepEqual(attempts, [
+    undefined, { sourceId: "agent", path, action: "choose" }, { sourceId: "agent", path, action: "createEmpty" },
+  ]);
+  assert.deepEqual(results, [{ id: "child" }]);
+  assert.equal(document.querySelector('[role="dialog"]'), null);
+});
+
+test("worktree recovery requires a repository and Escape cancels without launching", async () => {
+  const { useForkRecovery } = await import("../src/components/ForkDirectoryDialog");
+  let result: unknown;
+  function Viewer() {
+    const { runWithForkRecovery, forkDirectoryDialog } = useForkRecovery();
+    return h("div", {}, h("button", { onClick: () => {
+      void runWithForkRecovery(async () => {
+        throw { missingForkDirectory: "/gone", sourceId: "session", canCreate: false, worktree: true };
+      }).then((pane) => { result = pane; });
+    } }, "Fork"), forkDirectoryDialog);
+  }
+  await act(async () => root.render(h(Viewer)));
+  const trigger = container.querySelector("button")!;
+  trigger.focus();
+  await act(async () => { trigger.click(); });
+  const dialog = document.querySelector('[role="dialog"]')!;
+  assert.match(dialog.textContent!, /Git repository/);
+  assert.doesNotMatch(dialog.textContent!, /Create empty folder/);
+  await key("Escape");
+  assert.equal(result, null);
+  assert.equal(document.activeElement, trigger);
+});

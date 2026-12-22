@@ -11,6 +11,7 @@ mod control_socket;
 mod events;
 mod file_search;
 mod file_server;
+mod fork_directory;
 mod gemini_sidecar;
 mod global_task_launcher;
 mod headless_process;
@@ -57,8 +58,8 @@ mod user_notifications;
 mod workspace;
 
 use adapters::{
-    MessageAnchor, SpawnAgentRequest, SpawnClaudeRequest, agent_fork as fork_agent_pane,
-    agent_spawn as spawn_agent_pane, fork_agent_source,
+    MessageAnchor, SpawnAgentRequest, SpawnClaudeRequest, agent_spawn as spawn_agent_pane,
+    fork_agent_in_shell, fork_agent_source,
 };
 use config::{QmuxConfig, RuntimeConfig};
 use control_socket::start_control_socket;
@@ -1797,13 +1798,17 @@ async fn read_history_transcript(
 
 #[tauri::command]
 async fn launch_conversation_history(
+    window: tauri::Window,
+    recovery: Option<fork_directory::Recovery>,
     state: tauri::State<'_, AppState>,
     request: history::HistoryLaunchRequest,
-) -> Result<PaneInfo, String> {
+) -> Result<PaneInfo, fork_directory::LaunchError> {
     let state = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || history::launch(&state, request))
-        .await
-        .map_err(|err| format!("history launch task failed: {err}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        history::launch(&state, request, recovery, &window)
+    })
+    .await
+    .map_err(|err| format!("history launch task failed: {err}"))?
 }
 
 #[tauri::command(async)]
@@ -3271,26 +3276,57 @@ async fn spawn_claude(
 /// When `prompt` is set, it is submitted as the fork's launch message.
 #[tauri::command]
 async fn agent_fork(
+    window: tauri::Window,
+    recovery: Option<fork_directory::Recovery>,
     state: tauri::State<'_, AppState>,
     pane_id: String,
     use_worktree: bool,
     worktree_name: Option<String>,
     prompt: Option<String>,
     anchor: Option<MessageAnchor>,
-) -> Result<PaneInfo, String> {
+) -> Result<PaneInfo, fork_directory::LaunchError> {
     let state = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(group_id) = state.pane_group_id(&pane_id)? {
-            validate_launch_workspace(&state, Some(&group_id), LaunchOrigin::Terminal)?;
+        let source = state
+            .agent_by_pane(&pane_id)?
+            .ok_or_else(|| "no agent is running in this pane to fork".to_string())?;
+        let group =
+            validate_launch_workspace(&state, Some(&source.group_id), LaunchOrigin::Terminal)?
+                .ok_or_else(|| "workspace not found".to_string())?;
+        let destination = if group.is_remote() {
+            None
+        } else {
+            fork_directory::resolve(
+                &state,
+                &source.id,
+                &source.worktree_dir,
+                use_worktree,
+                recovery,
+                &window,
+            )?
+        };
+        // The native folder picker can stay open while a shell changes sessions.
+        if destination.is_some()
+            && !state.agent_by_pane(&pane_id)?.is_some_and(|current| {
+                current.id == source.id
+                    && current.session_id == source.session_id
+                    && current.worktree_dir == source.worktree_dir
+            })
+        {
+            return Err(fork_directory::LaunchError::Other(
+                "The source session changed. Start the fork again.".into(),
+            ));
         }
-        fork_agent_pane(
+        fork_agent_in_shell(
             &state,
-            &pane_id,
+            &source,
             use_worktree,
-            prompt,
-            anchor,
-            worktree_name,
+            prompt.as_deref(),
+            anchor.as_ref(),
+            worktree_name.as_deref(),
+            destination,
         )
+        .map_err(Into::into)
     })
     .await
     .map_err(|err| format!("agent_fork task failed: {err}"))?

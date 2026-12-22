@@ -142,6 +142,10 @@ export function useWorktrees({
       });
       if (forked) {
         dismissWorktreeCreateDialog(true);
+      } else {
+        setWorktreeCreateDialog((current) =>
+          current?.requestId === dialog.requestId ? { ...current, creating: false } : current,
+        );
       }
       return;
     }

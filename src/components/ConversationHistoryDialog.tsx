@@ -22,13 +22,14 @@ import type {
 interface ConversationHistoryDialogProps {
   open: boolean;
   launching: boolean;
+  covered?: boolean;
   onClose: () => void;
   onFocusPane: (paneId: string) => void;
   onLaunch: (
     entry: ConversationHistoryEntry,
     mode: ConversationHistoryLaunchMode,
     prompt: string,
-  ) => Promise<void>;
+  ) => Promise<void | false>;
 }
 
 type AdapterFilter = "all" | "claude" | "codex" | "fx" | "grok" | "antigravity";
@@ -53,6 +54,7 @@ function HistoryAgentMark({ adapter, size }: { adapter: string; size: number }) 
 export default function ConversationHistoryDialog({
   open,
   launching,
+  covered,
   onClose,
   onFocusPane,
   onLaunch,
@@ -123,10 +125,14 @@ export default function ConversationHistoryDialog({
     mode: ConversationHistoryLaunchMode,
     initialPrompt: string,
   ) => {
-    if (launching || !entry.cwdExists) return;
+    if (launching || (!entry.cwdExists && mode === "resume")) return;
     setError(null);
     try {
-      await onLaunch(entry, mode, initialPrompt.trim());
+      const trigger = document.activeElement;
+      if (await onLaunch(entry, mode, initialPrompt.trim()) === false) {
+        if (trigger instanceof HTMLElement) requestAnimationFrame(() => trigger.focus());
+        return;
+      }
       setPrompt("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -162,7 +168,7 @@ export default function ConversationHistoryDialog({
   }, [filtered, listbox.activeIndex]);
 
   return (
-    <DialogRoot open={open} className="history-backdrop" onDismiss={onClose} dismissDisabled={launching}>
+    <DialogRoot inert={covered} open={open} className="history-backdrop" onDismiss={onClose} dismissDisabled={launching}>
       <Dialog className="history-dialog" aria-labelledby="conversation-history-title">
         <header className="history-header">
           <h2 id="conversation-history-title">
@@ -328,7 +334,7 @@ export default function ConversationHistoryDialog({
                   <Button variant="unstyled"
                     className="control-button"
                     type="button"
-                    disabled={!selected.cwdExists || launching || selected.adapter === "antigravity"}
+                    disabled={launching || selected.adapter === "antigravity"}
                     onClick={() => void launch("fork")}
                   >
                     <GitBranch size={14} aria-hidden="true" /> Fork
@@ -336,7 +342,7 @@ export default function ConversationHistoryDialog({
                   <Button variant="unstyled"
                     className="control-button"
                     type="button"
-                    disabled={!selected.cwdExists || launching || selected.adapter === "antigravity"}
+                    disabled={launching || selected.adapter === "antigravity"}
                     onClick={() => void launch("forkWorktree")}
                   >
                     <GitBranch size={14} aria-hidden="true" /> Fork in worktree

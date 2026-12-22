@@ -382,3 +382,13 @@
   .history-detail { padding: 14px; }
   .history-filters { display: none; }
 }
+
+/* Recovery can open above the conversation history or worktree dialog. */
+.fork-directory-backdrop {
+  z-index: calc(var(--z-modal, 100) + 1);
+}
+
+.fork-directory-backdrop .confirm-dialog {
+  max-height: 100%;
+  overflow: auto;
+}

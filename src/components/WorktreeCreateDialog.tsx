@@ -13,6 +13,7 @@ import { repositoryWorktreeName } from "../lib/appHelpers";
 import type { WorktreeCreateDialogState } from "./repositoryDialogs.types";
 
 type Props = {
+  covered?: boolean;
   worktreeCreateDialog: WorktreeCreateDialogState;
   setWorktreeCreateDialog: Dispatch<
     SetStateAction<WorktreeCreateDialogState | null>
@@ -23,6 +24,7 @@ type Props = {
 };
 
 export default function WorktreeCreateDialog({
+  covered,
   worktreeCreateDialog,
   setWorktreeCreateDialog,
   dismissWorktreeCreateDialog,
@@ -31,6 +33,7 @@ export default function WorktreeCreateDialog({
 }: Props) {
   return (
     <DialogRoot
+      inert={covered}
       onDismiss={() => dismissWorktreeCreateDialog(false)}
       dismissDisabled={worktreeCreateDialog.creating}
     >

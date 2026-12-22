@@ -1028,6 +1028,7 @@ pub fn agent_fork(
         prompt.as_deref(),
         anchor.as_ref(),
         worktree_name.as_deref(),
+        None,
     )
 }
 
@@ -1035,13 +1036,14 @@ pub fn agent_fork(
 /// agent/worktree is reserved up front, then the shell starts the adapter through
 /// the same `qmux agent-exec` path used when a user types the command manually.
 /// When the adapter exits, the supervisor detaches it and leaves the shell prompt.
-fn fork_agent_in_shell(
+pub(crate) fn fork_agent_in_shell(
     state: &AppState,
     source: &AgentInfo,
     use_worktree: bool,
     prompt: Option<&str>,
     anchor: Option<&MessageAnchor>,
     worktree_name: Option<&str>,
+    destination: Option<String>,
 ) -> Result<PaneInfo, String> {
     if !use_worktree && worktree_name.is_some() {
         return Err("a worktree name requires a worktree fork".to_string());
@@ -1081,7 +1083,9 @@ fn fork_agent_in_shell(
     };
     let workspace_request = PrepareAgentWorkspaceRequest {
         group_id: Some(source.group_id.clone()),
-        base_repo: if use_worktree && worktree_name.is_none() {
+        base_repo: if destination.is_some() {
+            destination
+        } else if use_worktree && worktree_name.is_none() {
             None
         } else {
             Some(source.worktree_dir.clone())

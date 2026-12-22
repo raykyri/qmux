@@ -127,3 +127,13 @@ test("session menu keeps session selection without embedding directory history",
   assert.deepEqual(selected, ["/two"]);
   assert.equal(document.querySelector('[role="menu"]'), null);
 });
+
+test("a missing working directory disables only Resume and allows both fork modes", async () => {
+  mockIPC(() => [{ ...entry("gone"), cwdExists: false }]);
+  await render(true);
+  const [resume, fork, worktree] = document.querySelectorAll<HTMLButtonElement>(".history-actions button");
+  assert.equal(resume.disabled, true);
+  await act(async () => { fork.click(); });
+  await act(async () => { worktree.click(); });
+  assert.deepEqual(launches, ["gone:fork", "gone:forkWorktree"]);
+});
