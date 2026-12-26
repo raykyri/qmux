@@ -1151,9 +1151,19 @@ fn build_codex_args(
         ));
     }
     if !saved_session {
-        let sandbox = options.sandbox.as_deref().unwrap_or("workspace-write");
-        args.push("--sandbox".to_string());
-        args.push(sandbox.to_string());
+        match options.sandbox.as_deref() {
+            // With --sandbox workspace-write, Codex 0.179 reports no active
+            // profile on the parent but :workspace on its side conversation.
+            // Select the built-in profile so the fork passes the identity check.
+            None | Some("workspace-write") => {
+                args.push("--config".to_string());
+                args.push("default_permissions=\":workspace\"".to_string());
+            }
+            Some(sandbox) => {
+                args.push("--sandbox".to_string());
+                args.push(sandbox.to_string());
+            }
+        }
     }
     if let Some(approval_policy) = options.approval_policy.as_deref()
         && options.approvals_reviewer.as_deref() != Some("auto_review")
@@ -3223,8 +3233,8 @@ mod tests {
                 "check_for_update_on_startup=false",
                 "--config",
                 "developer_instructions=\"Use QMUX_WORKTREE_ROOT.\\nTreat it as an opaque path.\"",
-                "--sandbox",
-                "workspace-write",
+                "--config",
+                "default_permissions=\":workspace\"",
                 "--ask-for-approval",
                 "on-request",
                 "--search",
@@ -3263,8 +3273,8 @@ mod tests {
                 "qmux-codex",
                 "--config",
                 "check_for_update_on_startup=false",
-                "--sandbox",
-                "workspace-write",
+                "--config",
+                "default_permissions=\":workspace\"",
                 "--config",
                 "approvals_reviewer=\"auto_review\"",
                 "--search"
@@ -3328,8 +3338,8 @@ mod tests {
                 "qmux-codex",
                 "--config",
                 "check_for_update_on_startup=false",
-                "--sandbox",
-                "workspace-write",
+                "--config",
+                "default_permissions=\":workspace\"",
                 "--config",
                 "model_reasoning_effort=\"ultra\"",
                 "--search"
@@ -3692,7 +3702,7 @@ mod tests {
                 tail.clone(),
             );
             assert!(args.ends_with(&tail));
-            for flag in ["--add-dir", "--sandbox"] {
+            for flag in ["--add-dir", "default_permissions=\":workspace\""] {
                 assert_eq!(args.iter().any(|arg| arg == flag), fresh, "{args:?}");
             }
         }
@@ -3723,8 +3733,8 @@ mod tests {
                 "qmux-codex",
                 "--config",
                 "check_for_update_on_startup=false",
-                "--sandbox",
-                "workspace-write",
+                "--config",
+                "default_permissions=\":workspace\"",
                 "--search"
             ]
         );
