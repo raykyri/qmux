@@ -991,15 +991,19 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   const [groupMenu, setGroupMenu] = useState<{ groupId: string; x: number; y: number } | null>(
     null,
   );
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [newMenuAnchor, setNewMenuAnchor] = useState<"button" | { x: number; y: number } | null>(null);
+  const newMenuOpen = newMenuAnchor !== null;
+  const newMenuPoint = newMenuAnchor === "button" ? undefined : newMenuAnchor ?? undefined;
   const newMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
-  const closeNewMenu = useCallback(() => setNewMenuOpen(false), []);
+  const closeNewMenu = useCallback(() => setNewMenuAnchor(null), []);
   const newMenuStyle = useAnchoredPopover({
     open: newMenuOpen,
     onClose: closeNewMenu,
     triggerRef: newMenuTriggerRef,
     popoverRef: newMenuRef,
+    anchorPoint: newMenuPoint,
+    gap: newMenuPoint ? 0 : undefined,
     preferredWidth: 220,
   });
   useLayoutEffect(() => {
@@ -1008,7 +1012,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
   }, [newMenuOpen]);
   function chooseNewMenuAction(action: () => void) {
     newMenuTriggerRef.current?.focus();
-    setNewMenuOpen(false);
+    closeNewMenu();
     action();
   }
   const [newRemoteGroupDialogOpen, setNewRemoteGroupDialogOpen] = useState(false);
@@ -2797,7 +2801,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
     }
     setLeftSidebarCollapsed(collapsed);
     if (collapsed) {
-      setNewMenuOpen(false);
+      closeNewMenu();
       setPaneContextMenu(null);
       setGroupMenu(null);
 
@@ -10474,13 +10478,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           setPaneContextMenu(null);
           setGroupMenu(null);
 
-          setNewMenuOpen((open) => !open);
+          setNewMenuAnchor((anchor) => anchor === "button" ? null : "button");
         }}
         onToggleHistory={toggleConversationHistory}
         onToggleAppearance={toggleAppearance}
         onToggleLeftSidebar={() => setLeftSidebarCollapsedForActivePane(!leftSidebarCollapsed)}
         onOpenSettings={() => {
-          setNewMenuOpen(false);
+          closeNewMenu();
           setPaneContextMenu(null);
           setGroupMenu(null);
 
@@ -10647,6 +10651,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         ) : (
           <aside
             ref={sidebarRef}
+            onContextMenu={(event) => {
+              if ((event.target as Element).closest(".pane-group")) return;
+              event.preventDefault();
+              setPaneContextMenu(null);
+              setGroupMenu(null);
+              setNewMenuAnchor({ x: event.clientX, y: event.clientY });
+            }}
             className={`sidebar${
               settings.codeMode ? " is-code-mode" : ""
             }`}
