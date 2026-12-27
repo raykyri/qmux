@@ -79,7 +79,7 @@ function PreviewSettings({ info, suggestStaticSite, onApply, busy, error, dismis
   const [draft, setDraft] = useState<ArtifactPreviewSettings>(() => suggestStaticSite
     ? { ...info.settings, staticSite: true, siteRoot: info.suggestedRoot ?? info.settings.siteRoot }
     : info.settings);
-  const [remember, setRemember] = useState(true);
+  const [remember, setRemember] = useState(!info.sessionOnly);
   const roots = [...new Set([info.suggestedRoot, info.settings.siteRoot, draft.siteRoot].filter((path): path is string => !!path))];
   const folder = draft.siteRoot ?? info.folder;
   const pageFolder = info.folder.split("/").pop() || info.folder;
@@ -107,9 +107,9 @@ function PreviewSettings({ info, suggestStaticSite, onApply, busy, error, dismis
       <Switch id={`${id}-network`} checked={draft.allowNetwork} disabled={busy}
         onChange={(allowNetwork) => setDraft({ ...draft, allowNetwork })} /></label>}
     {!draft.staticSite && draft.allowNetwork && <p>Allows HTTPS services, including private hosts, and secure WebSockets.</p>}
-    <label className="artifact-preview-mode-option" htmlFor={`${id}-remember`}>
+    {!info.sessionOnly && <label className="artifact-preview-mode-option" htmlFor={`${id}-remember`}>
       {draft.staticSite ? <span title={info.folder}>Always use for pages in “{pageFolder}”</span> : "Remember for this folder"}
-      <Switch id={`${id}-remember`} aria-description={draft.staticSite ? info.folder : undefined} checked={remember} disabled={busy} onChange={setRemember} /></label>
+      <Switch id={`${id}-remember`} aria-description={draft.staticSite ? info.folder : undefined} checked={remember} disabled={busy} onChange={setRemember} /></label>}
     {error && <p role="alert">{error}</p>}
     <DialogActions>
       <Button size="sm" disabled={busy} onClick={dismiss}>Cancel</Button>

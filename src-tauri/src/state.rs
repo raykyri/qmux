@@ -382,6 +382,9 @@ struct AppStateInner {
     // live under qmux's private workspace metadata, so granting the whole root
     // would expose unrelated panes and sessions to a leaked preview token.
     file_preview_grants: Mutex<HashMap<String, HashSet<std::path::PathBuf>>>,
+    // Suppress prompts for user clicks only. Never consulted by the file
+    // server, the control socket or the transcript filename search.
+    preview_click_folders: Mutex<HashMap<String, HashSet<std::path::PathBuf>>>,
     model: Mutex<Model>,
     hook_delivery_receipts: Mutex<crate::remote_hook_delivery::Receipts>,
     // Coordinates the two short model mutations around an out-of-lock shell
@@ -2234,6 +2237,7 @@ impl AppState {
                 file_tokens: Mutex::new(HashMap::new()),
                 exact_file_tokens: Mutex::new(HashMap::new()),
                 file_preview_grants: Mutex::new(HashMap::new()),
+                preview_click_folders: Mutex::new(HashMap::new()),
                 model: Mutex::new(Model::default()),
                 hook_delivery_receipts: Mutex::new(Default::default()),
                 pane_cwd_commit_lock: Mutex::new(()),

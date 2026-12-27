@@ -1,4 +1,5 @@
 use super::*;
+use crate::adapters::codex::MessageDirectory;
 
 pub fn start_transcript_tail(
     state: AppState,
@@ -63,6 +64,7 @@ pub(super) fn decode_append(
     offset: u64,
     data: &str,
     workspace_agent: Option<&AgentInfo>,
+    mut codex_directory: Option<&mut MessageDirectory>,
 ) -> AppendBatch {
     let mut batch = AppendBatch::default();
     let mut record_end = offset;
@@ -94,6 +96,9 @@ pub(super) fn decode_append(
                 _ => {}
             }
         }
+        if let Some(directory) = codex_directory.as_deref_mut() {
+            directory.observe(&value);
+        }
         if !batch.replay && parser.replay_when.is_some_and(|requires| requires(&value)) {
             batch.replay = true;
             batch
@@ -101,8 +106,11 @@ pub(super) fn decode_append(
                 .retain(|action| !matches!(action, TailAction::Append(_)));
         }
         if !batch.replay
-            && let Some(turn) = parser.turn.and_then(|parse| parse(agent_id, index, &value))
+            && let Some(mut turn) = parser.turn.and_then(|parse| parse(agent_id, index, &value))
         {
+            if let Some(directory) = codex_directory.as_deref() {
+                directory.attach(&mut turn);
+            }
             batch.actions.push(TailAction::Append(turn));
         }
         if let Some(model) = parser.model.and_then(|extract| extract(&value)) {
@@ -247,6 +255,7 @@ fn start_transcript_tail_inner(
             .expect("validated before spawning");
 
         let parser = adapter.transcript_parser();
+        let mut codex_directory = (adapter_id == "codex").then(MessageDirectory::default);
         let whole_document = transcript_is_whole_json_document(&path);
         let tail = TranscriptTail {
             state: &state,
@@ -347,6 +356,9 @@ fn start_transcript_tail_inner(
                     consumed = snapshot.consumed_bytes;
                     let start = snapshot.start_line_index;
                     let raw_lines = snapshot.into_lines(whole_document);
+                    if let Some(directory) = &mut codex_directory {
+                        *directory = MessageDirectory::from_snapshot(&raw_lines);
+                    }
                     line_index = start + raw_lines.len();
                     tail.report(tail.replace(start, &raw_lines, whole_document && !first_read));
                     let workspace = workspace_agent.as_ref().and_then(|agent| {
@@ -372,6 +384,7 @@ fn start_transcript_tail_inner(
                         consumed,
                         &snapshot.data,
                         workspace_agent.as_ref(),
+                        codex_directory.as_mut(),
                     );
                     line_index += batch.line_count;
                     consumed += snapshot.consumed_bytes;

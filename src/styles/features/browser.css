@@ -1,3 +1,23 @@
+.confirm-dialog.outside-preview-dialog {
+  width: min(520px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.outside-preview-dialog .confirm-dialog-field-label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.outside-preview-dialog bdi {
+  white-space: pre-wrap;
+  color: var(--text-strong);
+}
+
 .browser-overlay {
   position: absolute;
   /* Float inset below the unified app titlebar: 12px below the titlebar, 20px

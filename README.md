@@ -326,6 +326,16 @@ hosted view can show proposal status without a separate collaboration database.
   notification-only socket path and carry no pane action. Use `qmux notify --help`
   for title, tone, sound, timeout, stdin, and delivery overrides. This is separate
   from the internal `qmux hook <event>` hook protocol above.
+- Local transcript links support absolute paths, `~/`, and relative paths
+  such as `../other-project/report.html`. Relative links use the message's
+  recorded working directory when available, then the pane directory.
+  Source positions such as `:42` are removed before opening. Directories and
+  unsupported file types are revealed in the file manager.
+  For a preview outside the pane's folders, choose **Preview** for one file.
+  Check the folder option to skip further prompts for links under the displayed
+  checkout or folder until the pane closes. This leaves filename searches and
+  `qmux open` unchanged. Outside previews open offline with access to one file.
+  **View as site** requires separate approval and its settings aren't saved.
 - A loopback-only HTTP server backs local artifact previews. Each preview has
   its own random `.localhost` origin and capability, with isolated browser storage.
   Local HTML opens as **View as file**, with external network access off.

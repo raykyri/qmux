@@ -2474,6 +2474,48 @@ fn decode_codex_cwd(raw_cwd: &str) -> Option<String> {
     }
 }
 
+/// A command can run in a different folder without changing the directory
+/// Codex uses for links in its response. Only follow the turn context.
+#[derive(Default)]
+pub(crate) struct MessageDirectory(Option<String>);
+
+impl MessageDirectory {
+    /// The next append can begin midway through a turn.
+    pub(crate) fn from_snapshot(lines: &[String]) -> Self {
+        let mut directory = Self::default();
+        for line in lines.iter().rev() {
+            if line.contains("turn_context")
+                && let Ok(value) = serde_json::from_str(line)
+                && directory.observe(&value)
+            {
+                break;
+            }
+        }
+        directory
+    }
+
+    pub(crate) fn observe(&mut self, record: &Value) -> bool {
+        if record.get("type").and_then(Value::as_str) != Some("turn_context") {
+            return false;
+        }
+        self.0 = codex_workspace_observation(record)
+            .map(|observation| observation.cwd)
+            .filter(|cwd| Path::new(cwd).is_absolute());
+        true
+    }
+
+    pub(crate) fn attach(&self, turn: &mut Turn) {
+        if turn.role == "assistant"
+            && turn
+                .blocks
+                .iter()
+                .any(|b| matches!(b, TurnBlock::Text { .. }))
+        {
+            turn.message_cwd.clone_from(&self.0);
+        }
+    }
+}
+
 fn codex_observation_session_id(value: &Value) -> Option<String> {
     string_field(value, "session_id")
         .or_else(|| string_field(value, "sessionId"))
@@ -2506,6 +2548,7 @@ fn resolve_transcript_turns_from(
     let mut interrupted_turn_ids = HashSet::new();
     let mut rolled_back_source_indices = HashSet::new();
     let mut seen_native_message_ids = HashSet::new();
+    let mut directory = MessageDirectory::default();
 
     for (relative_index, line) in lines.iter().enumerate() {
         let source_index = source_index_offset + relative_index;
@@ -2514,6 +2557,9 @@ fn resolve_transcript_turns_from(
             Err(_) => continue,
         };
 
+        if directory.observe(&value) {
+            continue;
+        }
         if value.get("type").and_then(Value::as_str) == Some("response_item") {
             let segment_index = value.get("payload").and_then(|payload| {
                 record_codex_response_segment(
@@ -2522,7 +2568,8 @@ fn resolve_transcript_turns_from(
                     codex_payload_is_user_turn_boundary(payload),
                 )
             });
-            if let Some(turn) = parse_turn(agent_id, source_index, &value) {
+            if let Some(mut turn) = parse_turn(agent_id, source_index, &value) {
+                directory.attach(&mut turn);
                 if let Some(segment_index) = segment_index {
                     active_segments[segment_index]
                         .turn_source_indices

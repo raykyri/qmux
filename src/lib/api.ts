@@ -1095,7 +1095,7 @@ export interface FileChoices {
 }
 
 export type BrowserOpenLocalPathResult =
-  | { disposition: "outsidePreviewFolders"; path: string }
+  | { disposition: "outsidePreviewFolders"; path: string; folder: string | null }
   | { disposition: "preview" | "revealed"; url: string | null; sandbox: boolean }
   | { disposition: "choices"; choices: FileChoices };
 
@@ -1127,18 +1127,23 @@ export function browserOpenTerminalPath(paneId: string, path: string) {
   });
 }
 
-/** Reveal a root-confined local path without opening or executing it. */
-export function browserRevealLocalPath(paneId: string, path: string) {
-  return invoke<void>("browser_reveal_local_path", { paneId, path });
+/** Confirm the canonical file and optional folder displayed by the dialog. */
+export function browserConfirmLocalPreview(paneId: string, path: string, folder?: string, artifactId?: string) {
+  return invoke<BrowserOpenLocalPathResult>("browser_confirm_local_preview", { paneId, path, folder, artifactId });
+}
+
+/** Reveal a local path without opening or executing it. */
+export function browserRevealLocalPath(paneId: string, path: string, messageCwd?: string) {
+  return invoke<void>("browser_reveal_local_path", { paneId, path, messageCwd });
 }
 
 export function researchFileAction(treeId: string, nodeId: string, path: string, action: "open" | "reveal" | "defaultApp") {
   return invoke<string | null>("research_file_action", { treeId, nodeId, path, action });
 }
 
-/** Deliberately hand a root-confined local path to its OS default app. */
-export function browserOpenLocalPathExternal(paneId: string, path: string) {
-  return invoke<void>("browser_open_local_path_external", { paneId, path });
+/** Deliberately hand a local path to its OS default app. */
+export function browserOpenLocalPathExternal(paneId: string, path: string, messageCwd?: string) {
+  return invoke<void>("browser_open_local_path_external", { paneId, path, messageCwd });
 }
 
 /** Resolve a Codex inline-visualization basename within the pane's own session

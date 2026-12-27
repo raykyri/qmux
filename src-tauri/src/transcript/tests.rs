@@ -151,7 +151,7 @@ fn append_decodes_sparse_records_in_order_and_preserves_byte_boundaries() {
         json!({"type":"turn_context","payload":{"model":"m1"}}),
         json!({"type":"response_item","payload":{"type":"message","role":"user","content":"hello"}})
     );
-    let batch = decode_append(parser, "a", 12, 200, &data, None);
+    let batch = decode_append(parser, "a", 12, 200, &data, None, None);
     assert!(!batch.replay);
     assert_eq!(batch.line_count, 4);
     assert!(matches!(batch.actions.as_slice(), [
@@ -162,12 +162,48 @@ fn append_decodes_sparse_records_in_order_and_preserves_byte_boundaries() {
 }
 
 #[test]
+fn codex_message_directory_follows_turn_context_for_history_and_live_links() {
+    let state = test_state();
+    let adapter = state.adapters().get("codex").unwrap();
+    let records = [
+        json!({"type":"turn_context","payload":{"cwd":"file:///tmp/my%20project"}}),
+        json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","cwd":"/unrelated"}}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":"first"}}),
+        json!({"type":"turn_context","payload":{"cwd":"/other"}}),
+        json!({"type":"response_item","payload":{"type":"message","role":"assistant","content":"second"}}),
+    ].map(|value| value.to_string());
+    let history = adapter.resolve_transcript_turns("a", 0, &records);
+    assert_eq!(history[0].message_cwd.as_deref(), Some("/tmp/my project"));
+    assert_eq!(history[1].message_cwd.as_deref(), Some("/other"));
+    let mut directory = crate::adapters::codex::MessageDirectory::from_snapshot(&records[..2]);
+    let mut live = Vec::new();
+    for (index, record) in records.iter().enumerate().skip(2) {
+        let batch = decode_append(
+            adapter.transcript_parser(),
+            "a",
+            index,
+            0,
+            record,
+            None,
+            Some(&mut directory),
+        );
+        for action in batch.actions {
+            if let TailAction::Append(turn) = action {
+                live.push(turn);
+            }
+        }
+    }
+    assert_eq!(history, live);
+}
+
+#[test]
 fn claude_foreground_end_requires_a_main_turn_without_newer_work() {
     let state = test_state();
     let parser = state.adapters().get("claude").unwrap().transcript_parser();
     let mut agent = sample_agent(AgentStatus::Running);
     agent.adapter = "claude".into();
-    let read = |lines: &str| decode_append(parser, "agent-1", 0, 0, lines, Some(&agent)).claude_end;
+    let read =
+        |lines: &str| decode_append(parser, "agent-1", 0, 0, lines, Some(&agent), None).claude_end;
     let mut end = json!({"type":"system","subtype":"turn_duration","timestamp":1700000000000_i64,"sessionId":"s"});
     assert_eq!(read(&format!("{end}\n")), Some(("s".into(), 1700000000000)));
     let user = json!({"type":"user","message":{"content":"next"}});
@@ -186,7 +222,7 @@ fn rollback_in_a_batch_replaces_appends_but_keeps_live_signals() {
         json!({"type":"turn_context","payload":{"model":"m2"}}),
         json!({"type":"response_item","payload":{"type":"message","role":"user","content":"after"}}),
     ].map(|record| format!("{record}\n")).concat();
-    let batch = decode_append(parser, "a", 0, 0, &data, None);
+    let batch = decode_append(parser, "a", 0, 0, &data, None, None);
     assert!(batch.replay);
     assert!(matches!(batch.actions.as_slice(), [
         TailAction::Lifecycle(TranscriptLifecycleEvent::Interrupted, _),

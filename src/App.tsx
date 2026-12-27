@@ -2660,13 +2660,13 @@ function MainApp({ onReady }: { onReady?: () => void }) {
           setError(`Cannot open local file without an active pane: ${localPath}`);
           return;
         }
+        const messageCwd = messageDirectory(trigger);
         if (external) {
-          void runLocalLinkAction(paneId, localPath, "defaultApp");
+          void runLocalLinkAction(paneId, localPath, "defaultApp", messageCwd);
           return;
         }
         const paneCwd = panesRef.current.find((pane) => pane.id === paneId)?.cwd;
-        const messageCwd = messageDirectory(trigger);
-        const resolvedPath = resolveLocalLinkPath(localPath, messageCwd ?? paneCwd);
+        const resolvedPath = resolveLocalLinkPath(localPath, messageCwd ?? paneCwd, configRef.current?.homeDir);
         if (
           browserOverlayShowsLink(
             getBrowser(paneId),
@@ -2733,7 +2733,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         return;
       }
       const paneCwd = panesRef.current.find((pane) => pane.id === paneId)?.cwd;
-      const resolvedPath = resolveLocalLinkPath(target.path, paneCwd);
+      const resolvedPath = resolveLocalLinkPath(target.path, paneCwd, configRef.current?.homeDir);
       if (
         browserOverlayShowsLink(
           getBrowser(paneId),
@@ -11651,7 +11651,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
         </DialogRoot>
       ) : null}
 
-      {outsidePreviewDialog && <OutsidePreviewDialog {...outsidePreviewDialog} />}
+      {outsidePreviewDialog && <OutsidePreviewDialog key={outsidePreviewDialog.path} {...outsidePreviewDialog} />}
       {exitDialog ? (
         <DialogRoot onDismiss={() => setExitDialog(null)} dismissDisabled={quitting}>
           <Dialog aria-labelledby="exit-dialog-title" aria-busy={quitting}>
@@ -12215,7 +12215,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
               if (linkMenuPaneId.startsWith(RESEARCH_BROWSER_OWNER_PREFIX)) {
                 openResearchFile(linkMenuPaneId, linkMenuLocalPath, linkMenu.researchNodeId, "reveal");
               } else {
-                void runLocalLinkAction(linkMenuPaneId, linkMenuLocalPath, "reveal");
+                void runLocalLinkAction(linkMenuPaneId, linkMenuLocalPath, "reveal", messageDirectory(linkMenu.trigger));
               }
             } else {
               void openExternalUrl(linkMenu.url).catch((err) => {
@@ -12241,7 +12241,7 @@ function MainApp({ onReady }: { onReady?: () => void }) {
                   if (linkMenuPaneId.startsWith(RESEARCH_BROWSER_OWNER_PREFIX)) {
                     openResearchFile(linkMenuPaneId, linkMenuLocalPath, linkMenu.researchNodeId, "defaultApp");
                   } else {
-                    void runLocalLinkAction(linkMenuPaneId, linkMenuLocalPath, "defaultApp");
+                    void runLocalLinkAction(linkMenuPaneId, linkMenuLocalPath, "defaultApp", messageDirectory(linkMenu.trigger));
                   }
                   setLinkMenu(null);
                 }

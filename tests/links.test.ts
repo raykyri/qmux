@@ -256,6 +256,28 @@ test("resolveLocalLinkPath joins relative transcript paths against pane cwd", ()
   assert.equal(resolveLocalLinkPath("./dev/mock.html", "/repo"), "/repo/dev/mock.html");
   assert.equal(resolveLocalLinkPath("../out/index.html", "/repo/dev"), "/repo/out/index.html");
   assert.equal(resolveLocalLinkPath("dev/mock.html"), "dev/mock.html");
+  assert.equal(resolveLocalLinkPath("~/Code/site/a.html", "/repo", "/Users/me"), "/Users/me/Code/site/a.html");
+  assert.equal(resolveLocalLinkPath("../a#b%20.html", "/repo/dev"), "/repo/a#b%20.html");
+});
+
+test("transcript file targets handle sibling and home paths without treating URL schemes as files", () => {
+  for (const [input, path] of [
+    ["~/Code/other-proj", "~/Code/other-proj"],
+    ["../other-proj/", "../other-proj/"],
+    ["../other-proj/src/main.ts:42:7", "../other-proj/src/main.ts"],
+    ["src/main.ts:20-30", "src/main.ts"],
+    ["main.ts:42", "main.ts"],
+    ["../other%20proj/a.md", "../other proj/a.md"],
+    ["../../tools/..", "../../tools/.."],
+    ["./Makefile", "./Makefile"],
+  ]) {
+    const href = safeTranscriptHref(input)!;
+    assert.equal(safeTranscriptHref(href), href);
+    assert.equal(transcriptFileTarget(href)?.path, path);
+  }
+  for (const input of ["javascript:alert(1)", "data:text/html,./x.html", "//host/a.md", "file://host/a.md", "foo:../dir"]) {
+    assert.equal(transcriptFileTarget(input), undefined);
+  }
 });
 
 test("terminal links keep ordinary web URLs external", () => {

@@ -16,8 +16,13 @@ function localFileHref(path: string, fragment = ""): string {
 // Neither belongs to the filesystem path. Apply this only inside local-path
 // parsing so URL ports and punctuation keep their original meaning.
 function withoutTrailingPathDecoration(path: string): string {
-  return path.replace(/(?::\d+(?:[:-]\d+)?|\.)+$/u, "");
+  // A trailing "." or ".." component denotes a directory.
+  if (/(?:^|\/)\.\.?$/u.test(path)) return path;
+  return path.replace(/\.$/u, "").replace(/:\d+(?:[:-]\d+)?$/u, "");
 }
+
+const EXPLICIT_RELATIVE_PATH = /^(?:~|\.\.?)\//u;
+const FILE_EXTENSION = /\.[A-Za-z0-9]{1,16}$/u;
 
 export type TerminalLinkTarget =
   | { kind: "externalUrl"; url: string }
@@ -125,10 +130,11 @@ export function transcriptFileTarget(href: string): { path: string; fragment: st
     : absoluteLocalFilePath(sentinel ? `${QMUX_FILE_HREF_PREFIX}${decoded}` : decoded);
   // Relative files also include downloads such as DMGs and archives. The
   // backend decides whether to preview the file or reveal it in Finder.
-  if (!path && !/^[a-z][a-z0-9+.-]*:/iu.test(decoded) &&
-      !decoded.startsWith("/") && !decoded.includes("\\") &&
-      !raw.includes("?") && /\.[A-Za-z0-9]{1,16}$/u.test(decoded)) {
-    path = decoded;
+  const relative = withoutTrailingPathDecoration(decoded);
+  if (!path && !/^[a-z][a-z0-9+.-]*:/iu.test(relative) &&
+      !relative.startsWith("/") && !relative.includes("\\") &&
+      !raw.includes("?") && (EXPLICIT_RELATIVE_PATH.test(relative) || FILE_EXTENSION.test(relative))) {
+    path = relative;
   }
   return path ? { path, fragment } : undefined;
 }
@@ -153,39 +159,37 @@ const INLINE_CODE_FILE_EXTENSION_PATTERN = /\.(html|md)$/iu;
 const INLINE_CODE_DIR_SEGMENT_PATTERN = /^(?:\.\.?|\.?[A-Za-z0-9_-]+)$/u;
 const INLINE_CODE_FILE_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+\.(html|md)$/iu;
 
-/** Strict filename-like path for promoting transcript inline code to a file
- * link. Only `.html` / `.md` destinations; no spaces, URLs, or characters
- * outside a portable path subset. */
+/** Explicit paths may name folders or source files. Keep ambiguous prose
+ * and bare filenames limited to the existing HTML and Markdown heuristics. */
 export function inlineCodeFilePath(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length === 0 || value !== value.trim()) {
     return undefined;
   }
-  if (!INLINE_CODE_FILE_CHARS_PATTERN.test(value) || value.includes("//")) {
+  const path = withoutTrailingPathDecoration(value);
+  const portable = path.startsWith("~/") ? path.slice(2) : path;
+  if (!INLINE_CODE_FILE_CHARS_PATTERN.test(portable) || path.includes("//")) {
     return undefined;
   }
-  const extension = INLINE_CODE_FILE_EXTENSION_PATTERN.exec(value);
-  if (!extension?.[0]) {
+  if (EXPLICIT_RELATIVE_PATH.test(path) || (path.startsWith("/") && absoluteLocalFilePath(path))) {
+    return path;
+  }
+  const names = path.split("/");
+  const file = names.pop() ?? "";
+  if (names[0] === "") names.shift();
+  if (!names.every((dir) => INLINE_CODE_DIR_SEGMENT_PATTERN.test(dir))) {
     return undefined;
   }
-  const segments = value.split("/");
-  const names = value.startsWith("/") ? segments.slice(1) : segments;
-  if (names.length === 0 || names.some((segment) => segment.length === 0)) {
-    return undefined;
+  // A source position makes a relative reference like src/main.ts:42
+  // unambiguous even when its extension isn't normally auto-linked.
+  if (value.slice(path.length).startsWith(":") && FILE_EXTENSION.test(file)) {
+    return path;
   }
-  const file = names[names.length - 1] ?? "";
-  if (!INLINE_CODE_FILE_SEGMENT_PATTERN.test(file)) {
+  const extension = INLINE_CODE_FILE_EXTENSION_PATTERN.exec(file);
+  if (!extension || !INLINE_CODE_FILE_SEGMENT_PATTERN.test(file)) {
     return undefined;
   }
   const stem = file.slice(0, file.length - extension[0].length);
-  if (!/[A-Za-z0-9]/u.test(stem)) {
-    return undefined;
-  }
-  for (const dir of names.slice(0, -1)) {
-    if (!INLINE_CODE_DIR_SEGMENT_PATTERN.test(dir)) {
-      return undefined;
-    }
-  }
-  return value;
+  return /[A-Za-z0-9]/u.test(stem) ? path : undefined;
 }
 
 /** Local filesystem path from a markdown href, or undefined. Absolute paths
@@ -255,21 +259,28 @@ export function pathFromQmuxFileHref(url: string): string | undefined {
   return path.length > 0 ? withoutTrailingPathDecoration(path) : undefined;
 }
 
-/** Resolve a transcript or terminal local path against a pane cwd. Absolute
- *  paths are returned as-is; relative ones join like a filesystem URL. */
-export function resolveLocalLinkPath(path: string, cwd?: string | null): string {
+/** Compare a local link to the open preview without decoding it a second time. */
+export function resolveLocalLinkPath(path: string, cwd?: string | null, home?: string | null): string {
+  if (path.startsWith("~/")) {
+    if (!home) return path;
+    cwd = home;
+    path = path.slice(2);
+  }
   if (path.startsWith("/") || /^[A-Za-z]:[\\/]/u.test(path)) {
     return path;
   }
   if (!cwd) {
     return path;
   }
-  const base = cwd.replace(/\/+$/u, "") || "/";
-  try {
-    return decodeURI(new URL(path, `file://${base}/`).pathname);
-  } catch {
-    return `${base}/${path}`;
+  // The decoded path may contain literal URL delimiters. This comparison
+  // is only for toggling a preview; the backend resolves the actual file.
+  const parts: string[] = [];
+  for (const part of [cwd, path].join("/").split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
   }
+  return "/" + parts.join("/");
 }
 
 // Mirrors the file server's explicit browser-renderable MIME allowlist. This is

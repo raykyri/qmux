@@ -959,47 +959,78 @@ fn resolve_local_link_target(
     state: &AppState,
     pane_id: &str,
     path: &str,
+    message_cwd: Option<&str>,
 ) -> Result<LocalLinkTarget, String> {
     if !state.pane_exists(pane_id)? {
         return Err(format!("pane {pane_id} was not found"));
     }
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err("nothing to open".to_string());
-    }
-    // A user click on a directory or non-previewable file only reveals it.
-    // Resolve that action before asking for browser capabilities; Downloads
-    // and other local folders need no preview grant to be shown in Finder.
-    if let Ok(source) = resolve_local_os_action_path(state, pane_id, path)
-        && !local_link_needs_preview(&source)
-    {
-        return Ok(LocalLinkTarget::Reveal(source));
-    }
-    // Absolute paths resolve as-is. Relative local targets (transcript or
-    // terminal) resolve against the pane's live cwd, then the same root
-    // confinement as other local previews.
-    let cwd = if std::path::Path::new(trimmed).is_absolute() {
-        None
-    } else {
-        Some(
-            state
-                .inheritable_pane_cwd(pane_id)
-                .ok_or_else(|| format!("pane {pane_id} has no usable working directory"))?,
+    // Only previously staged, explicitly granted snapshots can be opened
+    // locally from a remote pane. Never resolve its cwd or home on this host.
+    let source = if state.pane_file_roots(pane_id).is_empty() {
+        file_server::resolve_exact_file(
+            std::path::Path::new(path),
+            &state.pane_file_preview_grants(pane_id),
         )
+        .ok_or("local file actions require a local pane")?
+    } else {
+        let source = resolve_local_os_action_path(state, pane_id, path, message_cwd)?;
+        if !local_link_needs_preview(&source) {
+            return Ok(LocalLinkTarget::Reveal(source));
+        }
+        source
     };
     match control_socket::resolve_browser_target_with_bundle(
         state,
         pane_id,
-        trimmed,
-        cwd.as_deref().and_then(std::path::Path::to_str),
+        source.to_str().ok_or("File path is not valid UTF-8")?,
+        None,
         None,
     ) {
         Ok(target) => Ok(LocalLinkTarget::Preview(target)),
         Err(control_socket::BrowserTargetError::OutsidePreviewFolders(path)) => {
-            Ok(LocalLinkTarget::OutsidePreviewFolders(path))
+            if state.preview_click_approved(pane_id, &path) {
+                outside_link_preview(state, pane_id, path, None)
+            } else {
+                Ok(LocalLinkTarget::OutsidePreviewFolders(path))
+            }
         }
         Err(control_socket::BrowserTargetError::Other(message)) => Err(message),
     }
+}
+
+fn outside_link_preview(
+    state: &AppState,
+    pane_id: &str,
+    path: std::path::PathBuf,
+    folder: Option<&std::path::Path>,
+) -> Result<LocalLinkTarget, String> {
+    let port = state
+        .file_server_port()
+        .ok_or("the file server is not running")?;
+    let token = state.outside_link_preview_token(pane_id, &path, folder)?;
+    Ok(LocalLinkTarget::Preview(
+        control_socket::ResolvedBrowserTarget {
+            url: file_server::file_url(port, &token, &path),
+            sandbox: true,
+            path: Some(path),
+        },
+    ))
+}
+
+#[tauri::command(async)]
+fn browser_confirm_local_preview(
+    webview: tauri::Webview,
+    state: tauri::State<'_, AppState>,
+    pane_id: String,
+    path: std::path::PathBuf,
+    folder: Option<std::path::PathBuf>,
+    artifact_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if !matches!(webview.label(), "main" | assistant_reader::WINDOW_LABEL) {
+        return Err("Preview confirmation requires a qmux transcript window".into());
+    }
+    let target = outside_link_preview(&state, &pane_id, path, folder.as_deref())?;
+    open_local_link(&state, &pane_id, target, artifact_id)
 }
 
 #[tauri::command(async)]
@@ -1100,6 +1131,7 @@ fn open_local_link(
             return Ok(serde_json::json!({
                 "disposition": "outsidePreviewFolders",
                 "path": path.to_str().ok_or("File path is not valid UTF-8")?,
+                "folder": state.outside_link_folder(&path),
             }));
         }
         LocalLinkTarget::Reveal(source) => {
@@ -1152,39 +1184,32 @@ fn browser_open_local_path(
     {
         grant_staged_artifact_to_pane(&state, &pane_id, artifact_id, &path)?;
     }
-    let relative = artifact_id.is_none() && std::path::Path::new(&path).is_relative();
+    let bare_name = artifact_id.is_none()
+        && std::path::Path::new(&path)
+            .file_name()
+            .is_some_and(|name| name == path.as_str());
     let all = all_worktrees.unwrap_or(false);
-    let roots = if relative {
-        state.pane_file_search_roots(&pane_id)
-    } else {
-        Vec::new()
-    };
-    let exact = file_search::message_target(&path, message_cwd.as_deref(), &roots);
     let missing = format!("'{path}' was not found");
     let direct = if all {
         Err(missing.clone())
     } else {
-        resolve_local_link_target(
-            &state,
-            &pane_id,
-            exact.as_deref().and_then(|p| p.to_str()).unwrap_or(&path),
-        )
+        resolve_local_link_target(&state, &pane_id, &path, message_cwd.as_deref())
     };
     let resolved = match direct {
         Ok(resolved) => resolved,
-        Err(err)
-            if relative
-                && std::path::Path::new(&path).components().count() == 1
-                && err == missing =>
-        {
+        Err(err) if bare_name && err == missing => {
+            let roots = state.pane_file_search_roots(&pane_id);
             let live = state.inheritable_pane_cwd(&pane_id);
             let cwd = message_cwd
                 .as_deref()
                 .map(std::path::Path::new)
-                .filter(|p| {
-                    p.is_absolute() && file_server::resolve_under_roots(p, &roots).is_some()
-                })
+                .filter(|p| p.is_absolute())
                 .or(live.as_deref());
+            // An outside message can identify a file, never a new search
+            // root. Don't silently substitute a same-named project file.
+            if cwd.is_some_and(|p| file_server::resolve_under_roots(p, &roots).is_none()) {
+                return Err(err);
+            }
             match file_search::lookup(&path, &roots, cwd, all) {
                 file_search::Lookup::Missing => return Err(err),
                 file_search::Lookup::Choose(choices) => {
@@ -1193,7 +1218,7 @@ fn browser_open_local_path(
                     }));
                 }
                 file_search::Lookup::Open(file) => {
-                    resolve_local_link_target(&state, &pane_id, &file.to_string_lossy())?
+                    resolve_local_link_target(&state, &pane_id, &file.to_string_lossy(), None)?
                 }
             }
         }
@@ -1211,7 +1236,7 @@ fn browser_open_terminal_path(
     pane_id: String,
     path: String,
 ) -> Result<serde_json::Value, String> {
-    let resolved = resolve_local_link_target(&state, &pane_id, &path)?;
+    let resolved = resolve_local_link_target(&state, &pane_id, &path, None)?;
     open_local_link(&state, &pane_id, resolved, None)
 }
 
@@ -1222,13 +1247,17 @@ fn resolve_local_os_action_path(
     state: &AppState,
     pane_id: &str,
     path: &str,
+    message_cwd: Option<&str>,
 ) -> Result<std::path::PathBuf, String> {
     // Remote and missing panes have no local roots. Never interpret a remote
     // host's path as a same-named local file.
     if state.pane_file_roots(pane_id).is_empty() {
         return Err("local file actions require a local pane".to_string());
     }
-    let cwd = state.inheritable_pane_cwd(pane_id);
+    let cwd = message_cwd
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| state.inheritable_pane_cwd(pane_id));
     canonical_os_action_path(path, cwd.as_deref())
 }
 
@@ -1240,15 +1269,19 @@ fn canonical_os_action_path(
         return Err("nothing to open".to_string());
     }
     let requested = std::path::Path::new(path);
-    let requested = if requested.is_absolute() {
+    let requested = if requested.starts_with("~") {
+        config::expand_home(requested, dirs::home_dir().as_deref())
+            .ok_or("cannot resolve a path without a home directory")?
+    } else if requested.is_absolute() {
         requested.to_path_buf()
     } else {
         cwd.ok_or_else(|| "cannot resolve a relative path without a working directory".to_string())?
             .join(requested)
     };
-    requested
-        .canonicalize()
-        .map_err(|err| format!("cannot access '{}': {err}", requested.display()))
+    requested.canonicalize().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound => format!("'{path}' was not found"),
+        _ => format!("cannot access '{}': {err}", requested.display()),
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -1289,8 +1322,9 @@ fn browser_reveal_local_path(
     state: tauri::State<'_, AppState>,
     pane_id: String,
     path: String,
+    message_cwd: Option<String>,
 ) -> Result<(), String> {
-    let source = resolve_local_os_action_path(&state, &pane_id, &path)?;
+    let source = resolve_local_os_action_path(&state, &pane_id, &path, message_cwd.as_deref())?;
     reveal_path_in_file_manager(&source)
 }
 
@@ -1302,8 +1336,9 @@ fn browser_open_local_path_external(
     state: tauri::State<'_, AppState>,
     pane_id: String,
     path: String,
+    message_cwd: Option<String>,
 ) -> Result<(), String> {
-    let source = resolve_local_os_action_path(&state, &pane_id, &path)?;
+    let source = resolve_local_os_action_path(&state, &pane_id, &path, message_cwd.as_deref())?;
     open_path_with_default_app(&source)
 }
 
@@ -4374,6 +4409,7 @@ fn main() {
             remote_preview_close,
             remote_file_download,
             browser_open_local_path,
+            browser_confirm_local_preview,
             browser_open_terminal_path,
             browser_reveal_local_path,
             research_file_action,

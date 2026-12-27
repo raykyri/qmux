@@ -25,15 +25,6 @@ pub enum Lookup {
     Missing,
 }
 
-pub fn message_target(name: &str, cwd: Option<&str>, roots: &[PathBuf]) -> Option<PathBuf> {
-    let cwd = Path::new(cwd?);
-    if !cwd.is_absolute() || roots.is_empty() || Path::new(name).is_absolute() {
-        return None;
-    }
-    let base = file_server::resolve_under_roots(cwd, roots)?;
-    file_server::resolve_under_roots(&base.join(name), roots)
-}
-
 pub fn lookup(name: &str, roots: &[PathBuf], cwd: Option<&Path>, all: bool) -> Lookup {
     let roots: Vec<_> = roots
         .iter()
@@ -139,23 +130,11 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn message_directory_is_confined_and_preserved() {
+    fn message_directory_is_preserved() {
         let turn = crate::adapters::parse_claude_native_transcript_value(
             "agent", 1, &serde_json::json!({"cwd":"/project/a", "message":{"role":"assistant","content":"see preview.html"}})
         ).unwrap();
         assert_eq!(turn.message_cwd.as_deref(), Some("/project/a"));
-        let project = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .canonicalize()
-            .unwrap();
-        let src = project.join("src");
-        let roots = std::slice::from_ref(&src);
-        assert_eq!(
-            message_target("main.rs", src.to_str(), roots),
-            Some(src.join("main.rs"))
-        );
-        assert!(message_target("../Cargo.toml", src.to_str(), roots).is_none());
-        assert!(message_target("src/main.rs", project.to_str(), roots).is_none());
-        assert!(message_target("main.rs", src.to_str(), &[]).is_none());
     }
 
     #[test]

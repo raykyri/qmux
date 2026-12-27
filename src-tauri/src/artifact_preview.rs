@@ -37,6 +37,9 @@ pub struct Grant {
     /// None preserves the explicit CLI bundle policy.
     pub settings: Option<Settings>,
     pub configurable: bool,
+    /// A confirmed outside link starts offline and never inherits or saves
+    /// site preferences from another workspace.
+    pub session_only: bool,
     pub blocked: HashSet<PathBuf>,
     pub network_blocked: bool,
     pub replaces: Option<String>,
@@ -84,6 +87,7 @@ pub struct Info {
     pub folder: String,
     pub settings: Settings,
     pub remembered: bool,
+    pub session_only: bool,
     pub blocked_assets: usize,
     pub blocked_paths: Vec<String>,
     pub blocked_styles_and_scripts: bool,

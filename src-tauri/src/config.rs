@@ -799,7 +799,7 @@ fn resolve_root(
 /// forms are not supported (`strip_prefix` matches whole components, so a
 /// `~user/…` path does not strip). Returns `None` — falling through to relative
 /// resolution — when the path doesn't start with `~` or no home is known.
-fn expand_home(path: &Path, home: Option<&Path>) -> Option<PathBuf> {
+pub(crate) fn expand_home(path: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let home = home.filter(|home| !home.as_os_str().is_empty())?;
     let stripped = path.strip_prefix("~").ok()?;
     Some(home.join(stripped))

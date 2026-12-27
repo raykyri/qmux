@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import {
+  browserConfirmLocalPreview,
   browserOpenLocalPath,
   browserOpenLocalPathExternal,
   browserRevealLocalPath,
@@ -11,11 +12,13 @@ import {
 export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | null>>) {
   const latest = useRef(0);
   const lastError = useRef<string | null>(null);
-  const [outsideFile, setOutsideFile] = useState<{ paneId: string; path: string } | null>(null);
+  const [outsideFile, setOutsideFile] = useState<{
+    paneId: string; path: string; folder: string | null; artifactId?: string;
+  } | null>(null);
   const runLocalLinkAction = useCallback(async (
     paneId: string,
     path: string,
-    action: "preview" | "terminal" | "defaultApp" | "reveal",
+    action: "preview" | "terminal" | "defaultApp" | "reveal" | { confirm: true; folder?: string },
     messageCwd?: string,
     artifactId?: string,
   ) => {
@@ -26,14 +29,15 @@ export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | nu
       lastError.current = null;
     }
     try {
-      if (action === "defaultApp") return await browserOpenLocalPathExternal(paneId, path);
-      if (action === "reveal") return await browserRevealLocalPath(paneId, path);
+      if (action === "defaultApp") return await browserOpenLocalPathExternal(paneId, path, messageCwd);
+      if (action === "reveal") return await browserRevealLocalPath(paneId, path, messageCwd);
+      if (typeof action === "object") return await browserConfirmLocalPreview(paneId, path, action.folder, artifactId);
       const result = action === "terminal"
         ? await browserOpenTerminalPath(paneId, path)
         : await browserOpenLocalPath(paneId, path, artifactId, messageCwd);
       if (request !== latest.current) return;
       if (result.disposition === "outsidePreviewFolders") {
-        setOutsideFile({ paneId, path: result.path });
+        setOutsideFile({ paneId, path: result.path, folder: result.folder, artifactId });
         return;
       }
       return result;
@@ -47,10 +51,14 @@ export function useLocalLinkAction(setError: Dispatch<SetStateAction<string | nu
 
   const outsidePreviewDialog = outsideFile && {
     path: outsideFile.path,
+    folder: outsideFile.folder,
     onDismiss: () => setOutsideFile(null),
-    onAction: (action: "defaultApp" | "reveal") => {
+    onAction: (action: "defaultApp" | "reveal" | "preview", remember = false) => {
       setOutsideFile(null);
-      void runLocalLinkAction(outsideFile.paneId, outsideFile.path, action);
+      const { paneId, path, folder, artifactId } = outsideFile;
+      void runLocalLinkAction(paneId, path, action === "preview"
+        ? { confirm: true, folder: remember && folder ? folder : undefined }
+        : action, undefined, artifactId);
     },
   };
   return { runLocalLinkAction, outsidePreviewDialog };

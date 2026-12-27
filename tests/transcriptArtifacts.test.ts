@@ -69,6 +69,22 @@ test("transcript file links omit source positions and sentence periods from the 
   assert.doesNotMatch(withPeriod, /href="[^"]*example\.html\./u);
 });
 
+test("sibling and home links work as Markdown and backtick paths, including directories and source positions", () => {
+  for (const [input, path] of [
+    ["~/Code/other-proj", "~/Code/other-proj"],
+    ["../other-proj", "../other-proj"],
+    ["~/Code/other-proj/report.html", "~/Code/other-proj/report.html"],
+    ["../other-proj/src/main.ts:42", "../other-proj/src/main.ts"],
+    ["src/main.ts:42", "src/main.ts"],
+    ["main.ts:42:7", "main.ts"],
+    ["/Users/me/Code/other-proj/src/main.ts:42:7", "/Users/me/Code/other-proj/src/main.ts"],
+  ]) {
+    const html = render("[go](" + input + ") `" + input + "`");
+    assert.equal(html.split('href="qmux-file:' + path + '"').length - 1, 2, html);
+    assert.ok(html.includes(">" + input + "</a>"));
+  }
+});
+
 test("relative transcript links cannot expose the dummy parsing origin", () => {
   const html = render("[docs](/docs/intro) [guide](guide/intro)");
   assert.doesNotMatch(html, /qmux\.invalid/u);

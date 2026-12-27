@@ -51,6 +51,18 @@ test("static site always allows JSON and network; remember defaults on", async (
   assert.deepEqual(applied, { settings: { staticSite: true, allowJson: true, allowNetwork: true }, remember: true });
 });
 
+test("outside previews can explicitly load a site without saving a folder preference", async () => {
+  await act(() => root.render(h(ArtifactPreviewMode, {
+    info: { ...info, sessionOnly: true }, open: true, onOpenChange: () => {}, busy: false, error: null,
+    onApply: (settings, remember) => { applied = { settings, remember }; },
+  })));
+  const dialog = document.querySelector('[role="dialog"]')!;
+  assert.equal(dialog.querySelector('[id$="-remember"]'), null);
+  await click(dialog.querySelector('input[value="site"]')!);
+  await click([...dialog.querySelectorAll("button")].find(button => button.textContent === "Reload")!);
+  assert.deepEqual(applied, { settings: { staticSite: true, allowJson: true, allowNetwork: true }, remember: false });
+});
+
 test("single file can opt out of remembering and keeps its network choice", async () => {
   await act(() => root.render(h(Harness)));
   await click(container.querySelector("button")!);

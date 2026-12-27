@@ -531,20 +531,27 @@ test("Command-click retries a sibling HTML link in the default app without a sta
   ]);
 });
 
-test("outside previews offer reveal by default and open only on explicit selection", async () => {
+test("outside links offer a single preview or optional pane-specific folder approval", async () => {
   const { useState } = await import("react");
   const { useLocalLinkAction } = await import("../src/domains/browser/hooks/useLocalLinkAction");
   const { default: OutsidePreviewDialog } = await import("../src/components/OutsidePreviewDialog");
   const { IS_MAC } = await import("../src/lib/appHelpers");
   const path = "/other folder/Session-index-plan.md";
+  const folder = "/other folder";
   const actions: string[] = [];
+  const approvals: unknown[] = [];
   mockIPC(async (command, args) => {
     assert.equal(args.paneId, "pane");
     if (command === "browser_open_local_path" || command === "browser_open_terminal_path") {
-      return { disposition: "outsidePreviewFolders", path };
+      assert.equal(args.messageCwd, command === "browser_open_local_path" ? "/other folder/docs" : undefined);
+      return { disposition: "outsidePreviewFolders", path, folder };
     }
     assert.equal(args.path, path);
     actions.push(command);
+    if (command === "browser_confirm_local_preview") {
+      approvals.push(args.folder);
+      return { disposition: "preview", sandbox: true, url: "http://preview.localhost/" };
+    }
   });
   function Viewer() {
     const [error, setError] = useState<string | null>(null);
@@ -552,7 +559,7 @@ test("outside previews offer reveal by default and open only on explicit selecti
     return h("div", {},
       ...(["preview", "terminal"] as const).map((action) => h("button", {
         key: action,
-        onClick: () => void runLocalLinkAction("pane", "../Session-index-plan.md", action),
+        onClick: () => void runLocalLinkAction("pane", "../Session-index-plan.md", action, "/other folder/docs"),
       }, action)),
       h("output", {}, error),
       outsidePreviewDialog && h(OutsidePreviewDialog, outsidePreviewDialog),
@@ -567,18 +574,31 @@ test("outside previews offer reveal by default and open only on explicit selecti
   assert.equal(container.querySelector("output")!.textContent, "");
   const buttons = Array.from(dialog.querySelectorAll("button"));
   assert.deepEqual(buttons.map((button) => button.textContent), [
-    "Cancel", "Open in default app", IS_MAC ? "Reveal in Finder" : "Reveal in file manager",
+    "Cancel", "Open in default app", IS_MAC ? "Reveal in Finder" : "Reveal in file manager", "Preview",
   ]);
-  assert.equal(document.activeElement, buttons[2]);
+  assert.equal(document.activeElement, buttons[3]);
+  const checkbox = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  assert.equal(checkbox.checked, false);
+  assert.ok(checkbox.labels![0].textContent?.includes(folder));
+  await key("Tab");
+  assert.equal(document.activeElement, checkbox);
+  await click(checkbox);
   await key("Escape");
   assert.equal(document.activeElement, preview);
   assert.deepEqual(actions, []);
   await click(terminal);
-  await click(document.activeElement!);
+  await click(document.querySelectorAll('[role="dialog"] button')[2]);
   assert.deepEqual(actions, ["browser_reveal_local_path"]);
   await click(preview);
   await click(document.querySelectorAll('[role="dialog"] button')[1]);
   assert.deepEqual(actions, ["browser_reveal_local_path", "browser_open_local_path_external"]);
+  await click(preview);
+  await click(document.activeElement!);
+  assert.deepEqual(approvals, [undefined]);
+  await click(terminal);
+  await click(document.querySelector('[role="dialog"] input')!);
+  await click(document.querySelectorAll('[role="dialog"] button')[3]);
+  assert.deepEqual(approvals, [undefined, folder]);
   assert.equal(document.querySelector('[role="dialog"]'), null);
 });
 

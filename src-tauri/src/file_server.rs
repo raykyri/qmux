@@ -2445,6 +2445,195 @@ mod tests {
     }
 
     #[test]
+    fn outside_links_resolve_from_the_message_and_confirm_only_the_displayed_path() {
+        use crate::{LocalLinkTarget, resolve_local_link_target, resolve_local_os_action_path};
+        let base = non_temp_test_dir("outside-links");
+        let project = base.join("project");
+        let other = base.join("other");
+        let docs = other.join("docs");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(other.join(".git"), "gitdir: example").unwrap();
+        fs::write(project.join("report.html"), "wrong").unwrap();
+        let report = docs.join("report.html");
+        fs::write(&report, "right").unwrap();
+        let state = test_state(&project, &base, "pane");
+        state.set_file_server(8123);
+        for (name, cwd) in [
+            ("report.html", docs.to_str()),
+            ("../other/docs/report.html", None),
+            ("../docs/report.html", docs.to_str()),
+            (report.to_str().unwrap(), None),
+        ] {
+            assert_eq!(
+                resolve_local_os_action_path(&state, "pane", name, cwd).unwrap(),
+                report
+            );
+            let target = resolve_local_link_target(&state, "pane", name, cwd).unwrap();
+            let prompt = crate::open_local_link(&state, "pane", target, None).unwrap();
+            assert_eq!(
+                prompt,
+                serde_json::json!({
+                    "disposition": "outsidePreviewFolders", "path": report, "folder": other,
+                })
+            );
+        }
+        assert!(
+            matches!(resolve_local_link_target(&state, "pane", "../other", None),
+            Ok(LocalLinkTarget::Reveal(path)) if path == other)
+        );
+        assert_eq!(
+            resolve_local_os_action_path(&state, "pane", "~/", docs.to_str()).unwrap(),
+            dirs::home_dir().unwrap().canonicalize().unwrap()
+        );
+        assert!(
+            state
+                .outside_link_folder(&dirs::home_dir().unwrap().join("report.html"))
+                .is_none()
+        );
+        assert!(
+            state
+                .outside_link_preview_token("pane", &report, Some(&base))
+                .is_err()
+        );
+        assert!(
+            state
+                .outside_link_preview_token("missing", &report, None)
+                .is_err()
+        );
+        assert!(
+            state
+                .outside_link_preview_token("pane", &other, None)
+                .is_err()
+        );
+        let once = state
+            .outside_link_preview_token("pane", &report, None)
+            .unwrap();
+        assert!(state.exact_file_for_preview_token(&once).is_some());
+        assert!(!state.preview_click_approved("pane", &report));
+        #[cfg(unix)]
+        {
+            fs::remove_file(&report).unwrap();
+            std::os::unix::fs::symlink(project.join("report.html"), &report).unwrap();
+            assert!(
+                state
+                    .outside_link_preview_token("pane", &report, Some(&other))
+                    .is_err()
+            );
+            assert!(resolve_file_request_path(&state, &once, &report, None).is_none());
+        }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn outside_folder_approval_only_suppresses_prompts_for_this_panes_clicks() {
+        use crate::{LocalLinkTarget, resolve_local_link_target};
+        let base = non_temp_test_dir("approved-links");
+        let project = base.join("project");
+        let other = base.join("other");
+        let report = other.join("docs/report.html");
+        let asset = other.join("assets/app.js");
+        let outside = base.join("other-extra.md");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(report.parent().unwrap()).unwrap();
+        fs::create_dir_all(other.join(".git")).unwrap();
+        fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        for path in [&report, &asset, &outside] {
+            fs::write(path, "test").unwrap();
+        }
+        let state = test_state(&project, &base, "pane");
+        state.set_file_server(8123);
+        let token = state
+            .outside_link_preview_token("pane", &report, Some(&other))
+            .unwrap();
+        let info = state.artifact_preview_info(&token).unwrap();
+        assert!(info.session_only && !info.remembered && !info.settings.allow_network);
+        assert!(state.preview_click_approved("pane", &asset));
+        assert!(!state.preview_click_approved("another-pane", &asset));
+        assert!(
+            matches!(resolve_local_link_target(&state, "pane", "../other/assets/app.js", None),
+            Ok(LocalLinkTarget::Preview(target)) if target.sandbox && target.path.as_ref() == Some(&asset))
+        );
+        assert!(matches!(
+            resolve_local_link_target(&state, "pane", "../other-extra.md", None),
+            Ok(LocalLinkTarget::OutsidePreviewFolders(_))
+        ));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, other.join("linked.md")).unwrap();
+            assert!(
+                matches!(resolve_local_link_target(&state, "pane", "../other/linked.md", None),
+                Ok(LocalLinkTarget::OutsidePreviewFolders(path)) if path == outside)
+            );
+        }
+        assert!(resolve_under_roots(&asset, &state.pane_file_search_roots("pane")).is_none());
+        assert!(
+            crate::control_socket::resolve_browser_target(
+                &state,
+                "pane",
+                asset.to_str().unwrap(),
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            resolve_file_request_path(
+                &state,
+                &state.pane_file_token("pane").unwrap(),
+                &asset,
+                None
+            )
+            .is_none()
+        );
+        assert!(resolve_file_request_path(&state, &token, &report, None).is_some());
+        assert!(resolve_file_request_path(&state, &token, &asset, Some("script")).is_none());
+        state.record_blocked_preview_asset(&token, &asset);
+        assert_eq!(
+            state.artifact_preview_info(&token).unwrap().suggested_root,
+            Some(other.clone())
+        );
+        assert!(
+            state
+                .configure_artifact_preview(
+                    &token,
+                    crate::artifact_preview::Settings {
+                        static_site: true,
+                        site_root: Some(base.clone()),
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .is_err()
+        );
+        let site_url = state
+            .configure_artifact_preview(
+                &token,
+                crate::artifact_preview::Settings {
+                    static_site: true,
+                    site_root: Some(other.clone()),
+                    ..Default::default()
+                },
+                true,
+            )
+            .unwrap();
+        let site = state
+            .artifact_policy_token(&url::Url::parse(&site_url).unwrap())
+            .unwrap();
+        assert!(resolve_file_request_path(&state, &site, &asset, Some("script")).is_some());
+        assert!(resolve_file_request_path(&state, &site, &outside, None).is_none());
+        assert!(
+            !crate::persistence::load_preferences(&state.config().workspace_root)
+                .unwrap()
+                .artifact_preview_folders
+                .contains_key(report.parent().unwrap().to_str().unwrap())
+        );
+        state.remove_pane("pane").unwrap();
+        assert!(!state.preview_click_approved("pane", &asset));
+        assert!(state.exact_file_for_preview_token(&site).is_none());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn static_site_suggests_only_the_shared_project_folder_and_requires_approval() {
         use crate::artifact_preview::Settings;
         let base = non_temp_test_dir("site-suggestion");

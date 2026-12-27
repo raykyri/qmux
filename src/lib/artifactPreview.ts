@@ -11,6 +11,7 @@ export interface ArtifactPreviewInfo {
   folder: string;
   settings: ArtifactPreviewSettings;
   remembered: boolean;
+  sessionOnly?: boolean;
   blockedAssets: number;
   blockedPaths?: string[];
   blockedStylesAndScripts?: boolean;

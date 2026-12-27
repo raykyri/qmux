@@ -2313,6 +2313,7 @@ mod tests {
             &state,
             "pane-local",
             existing_outside.to_str().unwrap(),
+            None,
         )
         .unwrap();
         assert!(
@@ -3208,6 +3209,29 @@ mod tests {
         assert!(state.preview_resource_scope(preview_token).is_none());
         let sibling = grants[0].with_file_name("other.html");
         fs::write(&sibling, "private snapshot").unwrap();
+        assert!(
+            state
+                .outside_link_preview_token("pane-remote", &sibling, None)
+                .is_err()
+        );
+        assert!(
+            crate::resolve_local_link_target(
+                &state,
+                "pane-remote",
+                "other.html",
+                sibling.parent().unwrap().to_str()
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            crate::resolve_local_link_target(
+                &state,
+                "pane-remote",
+                grants[0].to_str().unwrap(),
+                None
+            ),
+            Ok(crate::LocalLinkTarget::Preview(_))
+        ));
         assert!(
             resolve_browser_target(&state, "pane-remote", sibling.to_str().unwrap(), None).is_err()
         );
