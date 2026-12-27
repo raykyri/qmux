@@ -81,9 +81,13 @@
   animation: spinner-spin 0.9s linear infinite;
 }
 
-.confirm-dialog-actions button:not(.danger):not(:disabled):hover {
+.confirm-dialog-actions button:not(.danger, .is-primary):not(:disabled):hover {
   background: var(--control-bg-hover);
   border-color: var(--control-border-hover);
+}
+
+.confirm-dialog-actions .is-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent-color) 12%, var(--accent-shadow));
 }
 
 .confirm-dialog-actions .danger {
