@@ -639,6 +639,75 @@ final class NativeTerminalLayoutTests: XCTestCase {
         }
     }
 
+    func testDividerPressKeepsWebResponderUntilMouseUp() async throws {
+        final class DividerWindow: NSWindow {
+            var lastEventType: NSEvent.EventType?
+            override func sendEvent(_ event: NSEvent) {
+                lastEventType = event.type
+                super.sendEvent(event)
+            }
+        }
+        let app = WKWebView(frame: CGRect(x: 0, y: 0, width: 1200, height: 800))
+        let window = DividerWindow(contentRect: app.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        try await Self.withPane(appWebView: app, window: window) { paneID, frame in
+            let host = NativeTerminalHost.shared
+            let root = try XCTUnwrap(app.superview)
+            let terminal = try XCTUnwrap(Self.terminalView(in: root))
+            XCTAssertTrue(host.prepareForWebViewReload())
+            defer { _ = host.prepareForWebViewReload() }
+            let divider = CGRect(x: frame.maxX - 4, y: frame.minY, width: 8, height: frame.height)
+            XCTAssertTrue(host.setWebOverlayRegion(id: "divider", frame: divider))
+            @MainActor func send(_ type: NSEvent.EventType, x: CGFloat) throws {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: NSPoint(x: x, y: root.bounds.height - divider.midY),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                    clickCount: 1, pressure: 1
+                ))
+                NSApplication.shared.sendEvent(event)
+                XCTAssertEqual(window.lastEventType, type, "Native terminal consumed \(type)")
+            }
+            func drainRestores() async {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+            }
+
+            XCTAssertTrue(host.setDesiredKeyboardOwner(id: paneID, revision: 1))
+            // The right pane registers a rectangle. A split can also have a
+            // sticky hover claim by the time its mouse-down arrives.
+            for claim in [TerminalWebPointerClaim.released, .overlay] {
+                XCTAssertTrue(host.setWebPointerRoutingClaim(claim))
+                XCTAssertTrue(window.firstResponder === terminal)
+                try send(.leftMouseDown, x: divider.midX - 1)
+                XCTAssertTrue(window.makeFirstResponder(app))
+                // The window-focus callback can race the DOM pointer-down
+                // and request terminal focus before React blocks keyboard input.
+                XCTAssertTrue(host.focusPane(id: paneID))
+                XCTAssertTrue(window.firstResponder === app, "Focus interrupted \(claim) drag")
+                // Synthetic drags have a zero live button mask, as can a
+                // quick flick whose release is already queued by AppKit.
+                try send(.leftMouseDragged, x: frame.midX)
+                await drainRestores()
+                XCTAssertTrue(window.firstResponder === app, "Early restore during \(claim) drag")
+                try send(.leftMouseUp, x: frame.midX)
+                await drainRestores()
+                XCTAssertTrue(window.firstResponder === terminal, "Lost focus after \(claim) drag")
+            }
+
+            // A web editor or the geometry blocker may have revoked ownership
+            // while dragging. The queued restore must respect that decision.
+            try send(.leftMouseDown, x: divider.midX)
+            XCTAssertTrue(window.makeFirstResponder(app))
+            XCTAssertTrue(host.setDesiredKeyboardOwner(id: nil, revision: 2))
+            try send(.leftMouseUp, x: frame.midX)
+            await drainRestores()
+            XCTAssertTrue(window.firstResponder === app)
+            XCTAssertTrue(host.setDesiredKeyboardOwner(id: paneID, revision: 3))
+            XCTAssertTrue(window.firstResponder === terminal)
+        }
+    }
+
     func testKeyboardFocusReturnsAfterGeometryDragBlockerClears() async throws {
         do {
             let paneID = "native-resize-focus-test-pane"
@@ -871,6 +940,7 @@ final class NativeTerminalLayoutTests: XCTestCase {
 
     private static func withPane(
         appWebView: WKWebView? = nil,
+        window: NSWindow? = nil,
         _ body: (_ paneID: String, _ frame: CGRect) async throws -> Void
     ) async rethrows {
         let paneID = "native-layout-test-pane"
@@ -879,7 +949,7 @@ final class NativeTerminalLayoutTests: XCTestCase {
         NativeTerminalCallbackRecorder.shared.reset()
         layoutRevisionCounter = 0
         let root = NSView(frame: CGRect(x: 0, y: 0, width: 1200, height: 800))
-        let window = NSWindow(contentRect: root.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = window ?? NSWindow(contentRect: root.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = root
         if let appWebView { root.addSubview(appWebView) }

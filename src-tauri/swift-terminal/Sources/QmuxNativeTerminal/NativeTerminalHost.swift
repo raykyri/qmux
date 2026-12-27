@@ -964,7 +964,18 @@ final class NativeTerminalHost {
 
         pane.isFocused = true
         pane.acceptsKeyboardInput = true
+        return restoreTerminalResponder(for: pane)
+    }
+
+    /// WebKit can announce window focus before the page gets pointer-down.
+    /// A focus recovery or layout claim in that gap must not interrupt the
+    /// web gesture. Keep the logical owner and recheck it after mouse-up.
+    private func restoreTerminalResponder(for pane: NativeTerminalPane) -> Bool {
         guard let window else { return false }
+        if webGesturePointerActive {
+            deferKeyboardRestore(to: pane)
+            return true
+        }
         if window.firstResponder === pane.view {
             return true
         }
@@ -1087,15 +1098,14 @@ final class NativeTerminalHost {
         deferredKeyboardRestoreGeneration &+= 1
     }
 
-    /// Records the pane that owned the keyboard when a press was handed to
-    /// WebKit. A press outside every terminal frame does not call this: that
-    /// click belongs to web chrome and must keep whatever focus it moved.
+    /// Record the owner of a shared press or an explicit focus request
+    /// during a web gesture. Ordinary web chrome gets no automatic restore.
     private func deferKeyboardRestore(to pane: NativeTerminalPane) {
         guard pane.acceptsKeyboardInput else { return }
         deferredKeyboardRestorePane = pane
     }
 
-    private func scheduleDeferredKeyboardRestore(for event: NSEvent) {
+    private func scheduleDeferredKeyboardRestore(for event: NSEvent, missedRelease: Bool) {
         // A new press retires a restore whose release never arrived. Applying
         // it on this click's mouse-up would pull focus back to the terminal
         // after the user had clicked web chrome. The press below records a
@@ -1108,7 +1118,7 @@ final class NativeTerminalHost {
             restorePending: deferredKeyboardRestorePane != nil,
             isPointerDown: false,
             isPointerUp: isPointerUp(event),
-            noButtonsPressed: NSEvent.pressedMouseButtons == 0
+            noButtonsPressed: missedRelease
         ) else { return }
         guard !deferredKeyboardRestoreScheduled else { return }
         deferredKeyboardRestoreScheduled = true
@@ -1516,6 +1526,7 @@ final class NativeTerminalHost {
             return nil
         }
         if window?.firstResponder !== pane.view {
+            guard !webGesturePointerActive else { return nil }
             // The webview holding first responder is a signal, not a stray: a
             // click or programmatic focus() just landed in web content and
             // React's ownership revocation is still crossing the IPC bridge.
@@ -1790,25 +1801,27 @@ final class NativeTerminalHost {
 
     private func routePointerEvent(_ event: NSEvent) -> NSEvent? {
         guard event.window === window else { return event }
+        // The live button mask can be ahead of the events in AppKit's
+        // queue. A drag is still part of the gesture even if its mouse-up
+        // is already queued. Wait for the release or an unrelated event.
+        let pressedButtons = NSEvent.pressedMouseButtons
+        let missedRelease = pressedButtons == 0 && !isPointerContinuation(event)
         // A press handed to WebKit restores the terminal only after the button
         // is up. Doing it at the start lets the release reach the page before
         // the async restore runs, including when a claim short-circuits below.
-        scheduleDeferredKeyboardRestore(for: event)
+        scheduleDeferredKeyboardRestore(for: event, missedRelease: missedRelease)
         // WKWebView owns the complete gesture while a web control claims pointer
         // routing (resize drags, open menus over the terminal, etc.). Returning
         // the event is essential: consuming it here would bypass DOM hit-testing
         // as soon as the cursor crossed a terminal surface.
-        if webPointerClaim.routeToWeb(isPointerUp: isPointerUp(event)) {
-            return event
-        }
+        let claimedByWeb = webPointerClaim.routeToWeb(isPointerUp: isPointerUp(event))
         if webGesturePointerActive {
-            let pressedButtons = NSEvent.pressedMouseButtons
             if isPointerDown(event), pressedButtons == 1 << event.buttonNumber {
                 // A fresh press with no other button held starts a new gesture;
                 // route it normally instead of leaking the finished gesture's
                 // routing into it.
                 webGesturePointerActive = false
-            } else if pressedButtons == 0, !isPointerUp(event) {
+            } else if missedRelease {
                 // No buttons are down and this is not the gesture's own release:
                 // the release never reached this window (it landed in another
                 // window or was consumed elsewhere). Drop the stale state so
@@ -1821,6 +1834,10 @@ final class NativeTerminalHost {
                 return event
             }
         }
+        // A split divider can already have a hover claim on mouse-down.
+        // Still register the press below, and always process the end of a
+        // gesture above, even when a sticky claim covers the whole drag.
+        if claimedByWeb && !isPointerDown(event) { return event }
         guard let container else { return event }
         let pane: NativeTerminalPane?
         if isPointerContinuation(event), let pointerCapturePane {
@@ -1831,13 +1848,14 @@ final class NativeTerminalHost {
             // outside an active terminal drag: returning the event keeps DOM
             // hit-testing (and the button's click) working, while a gesture
             // that started inside the terminal stays captured above.
-            if webOverlayRegions.values.contains(where: { $0.contains(point) }) {
+            let overWebControl = webOverlayRegions.values.contains { $0.contains(point) }
+            if claimedByWeb || overWebControl {
                 if isPointerDown(event) {
                     webGesturePointerActive = true
                     // The scrubber overlaps a terminal frame. Remember the
                     // keyboard owner so mouse-up can return focus, but do not
                     // reassert it on this press: that cancels the drag.
-                    if event.type == .leftMouseDown, let keyboardOwnerPane {
+                    if overWebControl, event.type == .leftMouseDown, let keyboardOwnerPane {
                         deferKeyboardRestore(to: keyboardOwnerPane)
                     }
                 }
@@ -1918,7 +1936,7 @@ final class NativeTerminalHost {
                           self.panes[pane.paneID] === pane,
                           self.window?.firstResponder !== pane.view
                     else { return }
-                    self.window?.makeFirstResponder(pane.view)
+                    _ = self.restoreTerminalResponder(for: pane)
                 }
             }
             return event.type == .leftMouseDown && !shareLeftPress ? nil : event
